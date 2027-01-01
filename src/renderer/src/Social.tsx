@@ -1429,11 +1429,11 @@ export function Dashboard() {
             <span className="quickIcon">
               <Send />
             </span>
-            <span className="quickTitle">{t('Markdown content library', 'Markdown 内容库')}</span>
+            <span className="quickTitle">{t('Content chat sessions', '对话内容创作')}</span>
             <small>
               {t(
-                'Browse local .md files, preview rendered posts, and send to DSphere Publish Queue.',
-                '浏览与渲染本机 .md 文档，一键交由智能体通过 DSphere 批量发布。'
+                'Create content with an agent or LLM, attach reference files, and publish through DSphere.',
+                '与本地智能体或大模型对话创作内容，拖拽附加文件，并通过 DSphere 批量发布。'
               )}
             </small>
           </button>

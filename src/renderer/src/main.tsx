@@ -312,7 +312,9 @@ function App() {
           </button>
         </div>
       )}
-      {queueDraft.open && <PrepareModal key={queueDraft.contentPath + queueDraft.accounts.join(',')} />}
+      {queueDraft.open && (
+        <PrepareModal key={queueDraft.sessionId + '|' + queueDraft.accounts.join(',')} />
+      )}
       {busy && (
         <div className="working">
           <button onClick={() => window.social.cancel()}>{t('Stop request', '停止请求')}</button>

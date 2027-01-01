@@ -1,6 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -116,7 +116,7 @@ test('queue drawer selects markdown from content library, opens native picker, a
   assert(!doc.querySelector('dialog[open] input[name="queueTitle"]'))
   assert(!doc.querySelector('dialog[open] textarea[name="queueBody"]'))
   assert(!doc.querySelector('dialog[open] button[role="combobox"][aria-label="Media attachments"]'))
-  assert(q('dialog[open] button[role="combobox"][aria-label="Markdown content"]'))
+  assert(q('dialog[open] button[role="combobox"][aria-label="Content source"]'))
   const actions = () => Array.from(doc.querySelectorAll('.drawerActions button'), (b) => b.textContent)
   assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
   const selector = 'dialog[open] input[type="datetime-local"]'
@@ -132,59 +132,8 @@ test('queue drawer selects markdown from content library, opens native picker, a
   await click('Cancel')
   await click('简体中文')
   await click('新建发布任务')
-  assert(q('dialog[open] button[role="combobox"][aria-label="Markdown 文档"]'))
+  assert(q('dialog[open] button[role="combobox"][aria-label="待发内容"]'))
   assert.deepEqual(actions(), ['取消', '通过 DSphere 立即发布…'])
-})
-
-test('markdown content library renders local files with images, exports packages, and hands off to Publish Queue', async (t) => {
-  const png1x1 = Buffer.from(
-    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
-    'hex'
-  )
-  const { doc, q, click, ready, f } = await desktop(t, async (f) => {
-    const folder = join(f.dir, 'md-posts')
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, 'hero.png'), png1x1)
-    writeFileSync(
-      join(folder, 'launch.md'),
-      [
-        '---',
-        'title: Autumn Launch',
-        'tags: [release, notes]',
-        '---',
-        '# Autumn Launch',
-        '',
-        'Ready for **DSphere** distribution \\(90\\.5%\\).',
-        '',
-        '![Hero](./hero.png)'
-      ].join('\n')
-    )
-    f.ports.selectFolder = async () => folder
-  })
-  await click('Content')
-  await click('Link folder')
-  assert.match(q('.contentList table').textContent!, /Autumn Launch/)
-  assert(!doc.querySelector('.mdArticle'))
-  q('.contentList tr[role="button"]').click()
-  await ready()
-  assert.match(q('dialog[open] .mdArticle').textContent!, /Ready for DSphere distribution \(90\.5%\)/)
-  const img = q('dialog[open] .mdArticle img') as HTMLImageElement
-  assert.match(img.src, /^data:image\/png;base64,/)
-
-  await click('Publish via DSphere…')
-  assert.match(
-    q('dialog[open] button[role="combobox"][aria-label="Markdown content"]').textContent!,
-    /Autumn Launch/
-  )
-  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /1 local media/)
-  await click('Cancel')
-
-  await click('Content')
-  f.ports.selectFolder = async () => f.dir
-  await click('Export')
-  const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
-  assert(out)
-  assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Autumn Launch/)
 })
 test('operations-first UI omits saved payloads, binds DSphere accounts, configures tray and monitors', async (t) => {
   const { doc, q, ready, enter, click, f } = await desktop(t, async (f) => {
@@ -538,4 +487,80 @@ test('Publish Queue deletes blocked jobs directly from the job card and protects
   await click('Delete job')
   assert(!doc.body.textContent?.includes('Blocked before submission'))
   assert.equal((await f.call('social.list', { brand })).jobs.length, 1)
+})
+
+test('Content chat workspace manages chat-only content, attaches files into session folder, previews Markdown, and queues full session', async (t) => {
+  let scanResult: Output<'agent.scan'> = []
+  const { doc, q, enter, click, ready, f } = await desktop(
+    t,
+    async (f) => {
+      const fakeCodex = join(f.dir, 'codex')
+      writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
+      chmodSync(fakeCodex, 0o755)
+      const note = join(f.dir, 'notes.md')
+      writeFileSync(note, '# Release Notes\n\nShip fast.')
+      scanResult = saveInventory(f.app.state.db, [
+        { id: 'codex', locations: [fakeCodex], version: '1.0.0' }
+      ])
+      f.ports.agentPaths = async (_signal, id) => (id === 'codex' ? [fakeCodex] : [])
+      f.ports.agentModels = async (id) => ({
+        agentId: id,
+        defaultModel: 'gpt-6.3-astra',
+        models: [
+          { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', isDefault: true },
+          { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }
+        ],
+        source: '~/.codex/models_cache.json'
+      })
+      f.ports.selectChatFiles = async () => [note]
+      f.ports.planAgent = async () =>
+        '# Launch Story\n\nCrafted together in **FreeSocial** chat \\(99\\.9%\\).'
+    },
+    async () => ({ ok: true, result: scanResult })
+  )
+  await click('Content')
+  assert(!doc.body.textContent?.includes('Link folder'))
+  assert(!doc.body.textContent?.includes('Add .md files'))
+  await click('New chat')
+  q('.chatEnginePicker button[role="combobox"]').click()
+  await ready()
+  const codexOpt = Array.from(doc.querySelectorAll('.chatEnginePicker [role="option"]')).find((el) =>
+    el.textContent?.includes('Codex')
+  ) as HTMLButtonElement
+  assert(codexOpt)
+  codexOpt.click()
+  await ready()
+  // Local agent shows its companion Model combobox populated from real local discovery
+  q('.chatModelPicker button[role="combobox"]').click()
+  await ready()
+  const modelOpt = Array.from(doc.querySelectorAll('.chatModelPicker [role="option"]')).find((el) =>
+    el.textContent?.includes('GPT-6.2-Sol')
+  ) as HTMLButtonElement
+  assert(modelOpt)
+  modelOpt.click()
+  await ready()
+  assert.match(q('.chatModelPicker button[role="combobox"]').textContent!, /GPT-6\.2-Sol/)
+  // Attach file via composer + button
+  q('button[aria-label="Add files"]').click()
+  await ready()
+  assert.match(q('.ewAttachmentRail').textContent!, /notes\.md/)
+  await enter('textarea[name="chatPrompt"]', 'Draft a launch story for social media')
+  q('button[aria-label="Send"]').click()
+  await ready()
+  assert.match(q('.chatMessages').textContent!, /Crafted together in FreeSocial chat \(99\.9%\)/)
+  assert.match(q('.chatPreviewBody').textContent!, /Launch Story/)
+  // Export session package
+  f.ports.selectFolder = async () => f.dir
+  await click('Export')
+  const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
+  assert(out)
+  assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Launch Story/)
+  // Hand off to Publish Queue
+  await click('Publish via DSphere…')
+  assert.match(
+    q('dialog[open] button[role="combobox"][aria-label="Content source"]').textContent!,
+    /Launch Story/
+  )
+  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /1 files/)
+  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /entire chat session history/i)
 })

@@ -1,12 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, FileText, Paperclip, Search, X } from 'lucide-react'
-import { tools } from '../../shared/catalog'
-import { agentFor } from '../../shared/agents'
+import { Check, ChevronDown, Cpu, MessageSquare, Paperclip, Plus, Search, X } from 'lucide-react'
+import { providers, tools } from '../../shared/catalog'
+import { agentFor, SAFE_MODEL_RE } from '../../shared/agents'
 import { channelFor } from '../../shared/channels'
-import { state, t } from './state'
+import { call, go, state, t } from './state'
 import { AccountName, DS, Model, ProfileName, Tool } from './Identity'
 import type { Account, Asset, BrowserStatus } from '../../shared/types'
-import type { ContentItem } from '../../features/content'
+import type { ContentSessionSummary } from '../../features/content'
+import type { AgentModelsResult } from '../../features/setup/models'
 
 type EngineOption =
   | {
@@ -49,11 +50,15 @@ function useComboboxDismiss(open: boolean, close: () => void) {
 export function EngineCombobox({
   value,
   onChange,
-  ariaLabel
+  ariaLabel,
+  compact = false,
+  placement = 'down'
 }: {
   value: string
   onChange: (id: string) => void
   ariaLabel?: string
+  compact?: boolean
+  placement?: 'down' | 'up'
 }) {
   const { data, agentResults, agentScan } = state()
   const [open, setOpen] = useState(false)
@@ -84,14 +89,18 @@ export function EngineCombobox({
         }
       ]
     })
-    const models: EngineOption[] = data.profiles.map((profile) => ({
-      kind: 'profile' as const,
-      id: profile.id,
-      label: `${profile.provider} ${profile.model}`,
-      disabled: false,
-      ready: true,
-      profile
-    }))
+    const models: EngineOption[] = data.profiles.map((profile) => {
+      const prov = providers.find((p) => p.id === profile.provider)
+      const provNames = prov ? `${prov.name.en} ${prov.name['zh-CN']}` : profile.provider
+      return {
+        kind: 'profile' as const,
+        id: profile.id,
+        label: `${provNames} ${profile.model}`,
+        disabled: false,
+        ready: true,
+        profile
+      }
+    })
     return [...local, ...models]
   }, [data, agentResults, agentScan])
 
@@ -110,10 +119,10 @@ export function EngineCombobox({
   const selectedTool = value ? agentFor(value.replace(/^guided:/, '')) : undefined
 
   return (
-    <div className="combobox" ref={rootRef}>
+    <div className={'combobox' + (compact ? ' comboboxCompact' : '')} ref={rootRef}>
       <button
         type="button"
-        className="comboboxTrigger"
+        className={'comboboxTrigger' + (compact ? ' compact' : '')}
         role="combobox"
         aria-label={ariaLabel || t('Local agent or model', '本地智能体或模型')}
         aria-expanded={open}
@@ -128,7 +137,9 @@ export function EngineCombobox({
             <ProfileName p={selectedProfile} />
           ) : (
             <span className="comboboxPlaceholder">
-              {t('Select local agent or model…', '选择本地智能体或模型…')}
+              {compact
+                ? t('Agent / Model', '智能体 / 模型')
+                : t('Select local agent or model…', '选择本地智能体或模型…')}
             </span>
           )}
         </span>
@@ -136,7 +147,13 @@ export function EngineCombobox({
       </button>
 
       {open && (
-        <div className="comboboxMenu" role="listbox" id={listboxId}>
+        <div
+          className={
+            'comboboxMenu' + (placement === 'up' ? ' upward' : '') + (compact ? ' alignEnd' : '')
+          }
+          role="listbox"
+          id={listboxId}
+        >
           {options.length > 3 && (
             <label className="search comboboxSearch">
               <Search />
@@ -207,6 +224,195 @@ export function EngineCombobox({
                     : t(
                         'No local agent or model ready yet. Scan local agents or add a model.',
                         '暂无可用智能体或模型，请先扫描本地智能体或添加模型配置。'
+                      )}
+                </small>
+              </div>
+            )}
+          </div>
+          <div className="comboboxFooter">
+            <button
+              type="button"
+              className="sm ghost comboboxFooterBtn"
+              onClick={() => {
+                setOpen(false)
+                go('engines', 'providers')
+              }}
+            >
+              <Plus />
+              {t('Add or manage LLM models…', '添加或管理 LLM 模型…')}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function AgentModelCombobox({
+  agentId,
+  value,
+  onChange,
+  placement = 'up'
+}: {
+  agentId: string
+  value: string
+  onChange: (model: string) => void
+  placement?: 'down' | 'up'
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [info, setInfo] = useState<AgentModelsResult | null>(null)
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    let active = true
+    setInfo(null)
+    void call('agent.models', { id: agentId })
+      .then((res) => {
+        if (active) setInfo(res)
+      })
+      .catch(() => {
+        if (active) setInfo({ agentId, defaultModel: null, models: [], source: null })
+      })
+    return () => {
+      active = false
+    }
+  }, [agentId])
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const discovered = useMemo(() => {
+    const base = info?.models ?? []
+    if (value && !base.some((m) => m.id === value)) {
+      return [{ id: value, name: value }, ...base]
+    }
+    return base
+  }, [info, value])
+
+  const trimmed = query.trim()
+  const filtered = useMemo(() => {
+    const q = trimmed.toLowerCase()
+    if (!q) return discovered
+    return discovered.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+  }, [discovered, trimmed])
+
+  const canUseCustom =
+    !!trimmed && SAFE_MODEL_RE.test(trimmed) && !discovered.some((m) => m.id === trimmed)
+
+  const selectedOption = discovered.find((m) => m.id === value)
+  const defaultOption = info?.defaultModel
+    ? discovered.find((m) => m.id === info.defaultModel)
+    : undefined
+  const triggerLabel = value
+    ? selectedOption?.name || value
+    : defaultOption?.name || info?.defaultModel || t('Default model', '默认模型')
+
+  return (
+    <div className="combobox comboboxCompact" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger compact"
+        role="combobox"
+        aria-label={t('Model', '模型')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          <span className="identity">
+            <Cpu style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
+            <span>{triggerLabel}</span>
+          </span>
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div
+          className={'comboboxMenu alignEnd' + (placement === 'up' ? ' upward' : '')}
+          role="listbox"
+          id={listboxId}
+        >
+          <label className="search comboboxSearch">
+            <Search />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('Filter or type model ID…', '搜索或输入模型 ID…')}
+              aria-label={t('Filter or enter model ID', '搜索或输入模型 ID')}
+            />
+          </label>
+          <div className="comboboxList">
+            {!trimmed && (
+              <button
+                type="button"
+                role="option"
+                className="comboboxOption"
+                aria-selected={!value}
+                onClick={() => {
+                  onChange('')
+                  setOpen(false)
+                }}
+              >
+                <span>{t('Agent default', '跟随智能体默认')}</span>
+                <span className="comboboxMeta">
+                  {info?.defaultModel && <small>{info.defaultModel}</small>}
+                  {!value && <Check className="comboboxCheck" aria-hidden />}
+                </span>
+              </button>
+            )}
+            {filtered.map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                role="option"
+                className="comboboxOption"
+                aria-selected={value === m.id}
+                onClick={() => {
+                  onChange(m.id)
+                  setOpen(false)
+                }}
+              >
+                <span>{m.name}</span>
+                <span className="comboboxMeta">
+                  {m.name !== m.id && <small>{m.id}</small>}
+                  {value === m.id && <Check className="comboboxCheck" aria-hidden />}
+                </span>
+              </button>
+            ))}
+            {canUseCustom && (
+              <button
+                type="button"
+                role="option"
+                className="comboboxOption"
+                aria-selected={value === trimmed}
+                onClick={() => {
+                  onChange(trimmed)
+                  setOpen(false)
+                }}
+              >
+                <span>
+                  {t('Use model: ', '使用模型：')}
+                  <b>{trimmed}</b>
+                </span>
+              </button>
+            )}
+            {!filtered.length && !canUseCustom && (
+              <div className="comboboxEmpty">
+                <small>
+                  {discovered.length
+                    ? t('No matching model', '没有匹配的模型')
+                    : t(
+                        'No local model list detected on this machine. Uses agent default, or type a model ID above.',
+                        '本机未检测到该智能体的本地模型列表，将使用默认模型或在上方手动输入模型 ID。'
                       )}
                 </small>
               </div>
@@ -837,14 +1043,14 @@ export function ModelCombobox({
 }
 
 export function ContentCombobox({
-  items,
+  sessions,
   value,
   onChange,
   ariaLabel
 }: {
-  items: ContentItem[]
+  sessions: ContentSessionSummary[]
   value: string
-  onChange: (path: string) => void
+  onChange: (sessionId: string) => void
   ariaLabel?: string
 }) {
   const [open, setOpen] = useState(false)
@@ -858,16 +1064,18 @@ export function ContentCombobox({
     else setQuery('')
   }, [open])
 
-  const available = useMemo(() => items.filter((i) => !i.missing), [items])
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return available
-    return available.filter((i) =>
-      [i.title, i.fileName, i.relativePath, ...i.tags].join(' ').toLowerCase().includes(q)
-    )
-  }, [available, query])
+  const readySessions = useMemo(
+    () => sessions.filter((s) => s.messageCount > 0 || s.fileCount > 0),
+    [sessions]
+  )
 
-  const selected = available.find((i) => i.path === value)
+  const filteredSessions = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return readySessions
+    return readySessions.filter((s) => [s.title, s.excerpt].join(' ').toLowerCase().includes(q))
+  }, [readySessions, query])
+
+  const selectedSession = readySessions.find((s) => s.id === value)
 
   return (
     <div className="combobox" ref={rootRef}>
@@ -875,27 +1083,32 @@ export function ContentCombobox({
         type="button"
         className="comboboxTrigger"
         role="combobox"
-        aria-label={ariaLabel || t('Markdown content', 'Markdown 文档')}
+        aria-label={ariaLabel || t('Content source', '待发内容')}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
-        disabled={!available.length}
+        disabled={!readySessions.length}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="comboboxValue">
-          {selected ? (
+          {selectedSession ? (
             <span className="identity">
-              <FileText />
-              <span>{selected.title}</span>
-              <small style={{ fontWeight: 400 }}>{selected.fileName}</small>
+              <MessageSquare />
+              <span>{selectedSession.title}</span>
+              <small style={{ fontWeight: 400 }}>
+                {selectedSession.messageCount} {t('msgs', '条')}
+                {selectedSession.fileCount > 0
+                  ? ` · ${selectedSession.fileCount} ${t('files', '文件')}`
+                  : ''}
+              </small>
             </span>
           ) : (
             <span className="comboboxPlaceholder">
-              {available.length
-                ? t('Select a Markdown file from Content…', '从内容库选择一个 Markdown 文档…')
+              {readySessions.length
+                ? t('Select a content chat session…', '选择一个对话内容…')
                 : t(
-                    'No Markdown files linked · add them in Content',
-                    '暂无 Markdown 文档 · 请先在“内容库”添加'
+                    'No content sessions yet · create a chat in Content',
+                    '暂无对话内容 · 请先在“内容库”新建对话'
                   )}
             </span>
           )}
@@ -905,7 +1118,7 @@ export function ContentCombobox({
 
       {open && (
         <div className="comboboxMenu" role="listbox" id={listboxId}>
-          {available.length > 3 && (
+          {readySessions.length > 3 && (
             <label className="search comboboxSearch">
               <Search />
               <input
@@ -913,39 +1126,44 @@ export function ContentCombobox({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('Filter Markdown files…', '搜索 Markdown 文档…')}
-                aria-label={t('Filter Markdown files', '搜索 Markdown 文档')}
+                placeholder={t('Filter content sessions…', '搜索对话内容…')}
+                aria-label={t('Filter content', '搜索内容')}
               />
             </label>
           )}
           <div className="comboboxList">
-            {filtered.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                role="option"
-                className="comboboxOption"
-                aria-selected={value === item.path}
-                onClick={() => {
-                  onChange(item.path)
-                  setOpen(false)
-                }}
-              >
-                <span className="identity">
-                  <FileText />
-                  <span>{item.title}</span>
-                </span>
-                <span className="comboboxMeta">
-                  <small>
-                    {item.fileName} · {item.wordCount} {t('words', '字')}
-                  </small>
-                  {value === item.path && <Check className="comboboxCheck" aria-hidden />}
-                </span>
-              </button>
-            ))}
-            {!filtered.length && (
+            {filteredSessions.map((s) => {
+              const picked = value === s.id
+              return (
+                <button
+                  type="button"
+                  key={s.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  onClick={() => {
+                    onChange(s.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="identity">
+                    <MessageSquare />
+                    <span>{s.title}</span>
+                  </span>
+                  <span className="comboboxMeta">
+                    <small>
+                      {s.messageCount} {t('msgs', '条')}
+                      {s.fileCount > 0 ? ` · ${s.fileCount} ${t('files', '文件')}` : ''} · {s.wordCount}{' '}
+                      {t('words', '字')}
+                    </small>
+                    {picked && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
+            {!filteredSessions.length && (
               <div className="comboboxEmpty">
-                <small>{t('No matching Markdown files', '没有匹配的 Markdown 文档')}</small>
+                <small>{t('No matching content sessions', '没有匹配的对话内容')}</small>
               </div>
             )}
           </div>

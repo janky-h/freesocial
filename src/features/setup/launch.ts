@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { mkdtemp, mkdir, rm, writeFile, stat } from 'node:fs/promises'
 import { join, delimiter } from 'node:path'
 import { Issue, requireThat } from '../../main/runtime/core/storage'
+import { SAFE_MODEL_RE } from '../../shared/agents'
 
-export type LocalLaunch = { id: string; exe: string; node?: string }
+export type LocalLaunch = { id: string; exe: string; node?: string; model?: string }
 export async function localLaunch(id: string, exe: string): Promise<LocalLaunch> {
   if (!/\.[cm]?js$/i.test(exe)) return { id, exe }
   // Use a full Node runtime for the Harness CLI. Its package requires modern Node.
@@ -42,7 +43,11 @@ const disabledRows = [
   'skill-filesystem',
   'agent-instructions'
 ]
-export function invocation(id: string) {
+export function invocation(id: string, model?: string) {
+  const cleanModel = model?.trim() || undefined
+  if (cleanModel) requireThat(SAFE_MODEL_RE.test(cleanModel), 'invalid')
+  const modelFlag = cleanModel ? ['--model', cleanModel] : []
+  const shortModelFlag = cleanModel ? ['-m', cleanModel] : []
   const text = [
     '--print',
     '--no-session-persistence',
@@ -60,6 +65,7 @@ export function invocation(id: string) {
       // The teams variant uses the same CLI in single-coordinator mode.
       return {
         args: [
+          ...modelFlag,
           '--safe-mode',
           '--restricted',
           '--disable-slash-commands',
@@ -72,6 +78,7 @@ export function invocation(id: string) {
     case 'pi':
       return {
         args: [
+          ...modelFlag,
           '--print',
           '--no-session',
           '--no-tools',
@@ -84,6 +91,7 @@ export function invocation(id: string) {
     case 'qwen-code':
       return {
         args: [
+          ...modelFlag,
           '--safe-mode',
           '--max-tool-calls',
           '0',
@@ -97,6 +105,7 @@ export function invocation(id: string) {
     case 'gemini':
       return {
         args: [
+          ...shortModelFlag,
           '--policy',
           './text-only.toml',
           '--extensions',
@@ -111,11 +120,15 @@ export function invocation(id: string) {
         credential: 'GEMINI_API_KEY'
       }
     case 'codebuddy':
-      return { args: [...text, '--permission-mode', 'dontAsk'], credential: 'CODEBUDDY_API_KEY' }
+      return {
+        args: [...modelFlag, ...text, '--permission-mode', 'dontAsk'],
+        credential: 'CODEBUDDY_API_KEY'
+      }
     case 'codex':
       return {
         args: [
           'exec',
+          ...shortModelFlag,
           '--ignore-user-config',
           '--ignore-rules',
           '--skip-git-repo-check',
@@ -144,6 +157,7 @@ export function invocation(id: string) {
       return {
         args: [
           'headless',
+          ...modelFlag,
           '--patch',
           './text-only.yml',
           '--permission-mode',
@@ -156,12 +170,22 @@ export function invocation(id: string) {
       }
     case 'cursor':
       return {
-        args: ['--print', '--mode', 'ask', '--sandbox', 'enabled', '--output-format', 'text'],
+        args: [
+          ...modelFlag,
+          '--print',
+          '--mode',
+          'ask',
+          '--sandbox',
+          'enabled',
+          '--output-format',
+          'text'
+        ],
         credential: 'CURSOR_API_KEY'
       }
     case 'antigravity':
       return {
         args: [
+          ...modelFlag,
           '--no-server',
           '--mode',
           'plan',
@@ -221,11 +245,11 @@ export function agentOutput(id: string, raw: string) {
 
 export async function runAgent(
   signal: AbortSignal,
-  { id, exe, node }: LocalLaunch,
+  { id, exe, node, model }: LocalLaunch,
   text: string,
   key?: string
 ) {
-  const { args, credential } = invocation(id)
+  const { args, credential } = invocation(id, model)
   const cwd = await mkdtemp(join(tmpdir(), 'freesocial-engine-'))
   try {
     const env: NodeJS.ProcessEnv = {}

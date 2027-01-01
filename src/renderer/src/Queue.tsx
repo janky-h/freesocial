@@ -36,8 +36,17 @@ import {
 } from './state'
 
 type Summary = Output<'social.list'>
-type ContentList = Output<'content.list'>
-type ContentDoc = Output<'content.read'>
+type ChatList = Output<'content.chatList'>
+type ChatDetail = Output<'content.chatRead'>
+
+const PUBLISHABLE_MEDIA_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'video/mp4',
+  'video/quicktime',
+  'video/webm'
+])
 
 function mediaRequirement(media: string) {
   switch (media) {
@@ -55,9 +64,9 @@ function mediaRequirement(media: string) {
 export function PrepareModal() {
   const { data, queueDraft, profile } = state()
   const browser = useBrowserStatus()
-  const [contentPath, setContentPath] = useState(queueDraft.contentPath)
-  const [contentList, setContentList] = useState<ContentList>({ sources: [], items: [] })
-  const [selectedDoc, setSelectedDoc] = useState<ContentDoc | null>(null)
+  const [sessionId, setSessionId] = useState(queueDraft.sessionId)
+  const [chatList, setChatList] = useState<ChatList>([])
+  const [selectedChat, setSelectedChat] = useState<ChatDetail | null>(null)
   const [docError, setDocError] = useState(false)
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(queueDraft.accounts)
   const [mode, setMode] = useState<'publish' | 'draft'>('publish')
@@ -68,13 +77,13 @@ export function PrepareModal() {
   useEffect(() => {
     if (!queueDraft.open || !data?.active) return
     let active = true
-    void call('content.list', { brand: data.active })
-      .then((res) => {
+    void call('content.chatList', { brand: data.active })
+      .then((chatsRes) => {
         if (!active) return
-        setContentList(res)
-        if (!contentPath && res.items.length > 0) {
-          const first = res.items.find((i) => !i.missing)
-          if (first) setContentPath(first.path)
+        setChatList(chatsRes)
+        if (!sessionId) {
+          const firstChat = chatsRes.find((s) => s.messageCount > 0 || s.fileCount > 0)
+          if (firstChat) setSessionId(firstChat.id)
         }
       })
       .catch(() => {})
@@ -84,35 +93,37 @@ export function PrepareModal() {
   }, [queueDraft.open, data?.active])
 
   useEffect(() => {
-    if (!queueDraft.open || !data?.active || !contentPath) {
-      setSelectedDoc(null)
+    if (!queueDraft.open || !data?.active || !sessionId) {
+      setSelectedChat(null)
       setDocError(false)
       return
     }
     let active = true
     setDocError(false)
-    void call('content.read', { brand: data.active, path: contentPath })
-      .then((doc) => {
-        if (active) setSelectedDoc(doc)
+    void call('content.chatRead', { brand: data.active, id: sessionId })
+      .then((chat) => {
+        if (active) setSelectedChat(chat)
       })
       .catch(() => {
         if (active) {
-          setSelectedDoc(null)
+          setSelectedChat(null)
           setDocError(true)
         }
       })
     return () => {
       active = false
     }
-  }, [queueDraft.open, data?.active, contentPath])
+  }, [queueDraft.open, data?.active, sessionId])
 
   useEffect(() => {
     setPermitted(false)
-  }, [selectedAccounts.join(','), engine, due, mode, contentPath])
+  }, [selectedAccounts.join(','), engine, due, mode, sessionId])
 
   if (!queueDraft.open || !data) return null
   const readyEngine = useEngineReady(engine)
-  const docMediaMimes = selectedDoc?.media.map((m) => m.mime) || []
+  const sessionMediaMimes = (selectedChat?.files || [])
+    .filter((f) => PUBLISHABLE_MEDIA_MIMES.has(f.mime))
+    .map((f) => f.mime)
 
   const chosenAccounts = data.accounts.filter((a) => selectedAccounts.includes(a.id))
   const automatedTargets = chosenAccounts.filter((a) => accountAutomated(a))
@@ -121,21 +132,21 @@ export function PrepareModal() {
   const validationIssues = automatedTargets.flatMap((a) => {
     const ch = channelFor(a.platform)
     if (!ch) {
-      if (docMediaMimes.length > 4)
+      if (sessionMediaMimes.length > 4)
         return [{ account: a, issue: t('Max 4 attachments', '最多 4 个附件') }]
       return []
     }
     if (mode === 'draft' && !ch.draft)
       return [{ account: a, issue: t('Platform draft save unsupported', '该平台不支持保存草稿') }]
-    if (!docMediaMimes.length) return []
-    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', docMediaMimes)
+    if (!sessionMediaMimes.length) return []
+    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', sessionMediaMimes)
     if (!problem) return []
     return [{ account: a, issue: mediaRequirement(ch.media) }]
   })
 
   const mediaHints = automatedTargets.flatMap((a) => {
     const ch = channelFor(a.platform)
-    if (!ch || docMediaMimes.length > 0) return []
+    if (!ch || sessionMediaMimes.length > 0) return []
     const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', [])
     if (!problem) return []
     return [{ account: a, hint: mediaRequirement(ch.media) }]
@@ -144,17 +155,22 @@ export function PrepareModal() {
   const missingBrowser = automatedTargets.filter(
     (a) => !browser?.instances.some((inst) => inst.id === a.instance)
   )
+  const contentReady =
+    !docError &&
+    !!sessionId &&
+    !!selectedChat &&
+    (selectedChat.messages.length > 0 || selectedChat.files.length > 0)
+
   const canSubmitAutomated =
     automatedTargets.length > 0 &&
     !validationIssues.length &&
     !missingBrowser.length &&
     readyEngine &&
     permitted &&
-    !!contentPath &&
-    !!selectedDoc &&
-    !docError
+    contentReady
 
   async function approveBatch() {
+    if (!sessionId) return
     const targets = automatedTargets.map((a) => ({
       account: a.id,
       engine,
@@ -162,13 +178,16 @@ export function PrepareModal() {
       mode,
       due: due ? new Date(due).getTime() : null
     }))
-    const snapshotDraft = { contentPath, attachments: [], accounts: selectedAccounts }
+    const snapshotDraft = {
+      sessionId,
+      accounts: selectedAccounts
+    }
     closeQueueComposer()
     await runBackground(async () => {
       try {
         const result = await call('delivery.approveBatch', {
           brand: brand(),
-          contentPath,
+          sessionId,
           attachments: [],
           audience: 'public',
           permitted: true,
@@ -223,41 +242,41 @@ export function PrepareModal() {
     >
       <div className="form queueComposer">
         <section className="formSection">
-          <h3>{t('1 · Markdown content', '1 · 选择 Markdown 文档')}</h3>
-          <ContentCombobox items={contentList.items} value={contentPath} onChange={setContentPath} />
+          <h3>{t('1 · Content session', '1 · 选择对话内容')}</h3>
+          <ContentCombobox sessions={chatList} value={sessionId} onChange={setSessionId} />
           {docError && (
             <strong className="alert" role="alert">
               {t(
-                'Could not read this Markdown file from disk. Refresh Content library.',
-                '无法从磁盘读取此 Markdown 文件，请刷新内容库。'
+                'Could not read the selected content session. Refresh Content library.',
+                '无法读取所选对话内容，请刷新内容库。'
               )}
             </strong>
           )}
-          {selectedDoc && (
+          {selectedChat && (
             <div className="contentCompactPreview">
               <div className="row">
-                <b>{selectedDoc.title}</b>
+                <b>{selectedChat.session.title}</b>
                 <span className="push" />
                 <small>
-                  {selectedDoc.wordCount} {t('words', '字')} · {selectedDoc.media.length}{' '}
-                  {t('local media', '个文档内本地素材')}
+                  {selectedChat.messages.length} {t('msgs', '条消息')}
+                  {selectedChat.files.length > 0
+                    ? ` · ${selectedChat.files.length} ${t('files', '个文件')}`
+                    : ''}{' '}
+                  · {selectedChat.session.wordCount} {t('words', '字')}
                 </small>
               </div>
-              {selectedDoc.excerpt && <p>{selectedDoc.excerpt}</p>}
+              {selectedChat.session.excerpt && <p>{selectedChat.session.excerpt}</p>}
               <small>
                 {t(
-                  'Your linked agent will read the full Markdown file, frontmatter, and local images to adapt each post for the selected platform.',
-                  '已绑定的智能体将读取完整 Markdown 原文、头部属性与本地图片，并按各目标平台规则自动适配后发布。'
+                  'The entire chat session history and attached files will be sent to your linked publishing agent to adapt for each selected platform.',
+                  '整段对话记录与附加文件将完整传给发布智能体，按所选平台规则自动适配并发布。'
                 )}
               </small>
             </div>
           )}
-          {!contentList.items.length && (
+          {!chatList.some((c) => c.messageCount > 0 || c.fileCount > 0) && (
             <small>
-              {t(
-                'Link a local Markdown folder or add .md files in Content first.',
-                '请先在“内容库”中关联本地 Markdown 目录或添加 .md 文件。'
-              )}
+              {t('Start a chat session in Content first.', '请先在“内容库”中新建对话内容。')}
             </small>
           )}
         </section>
@@ -865,8 +884,8 @@ export function PublishQueue() {
             <h2>{t('No delivery jobs in this view', '当前筛选下暂无发布任务')}</h2>
             <p>
               {t(
-                'Pick a Markdown file from Content to dispatch across Xiaohongshu, Douyin, Weixin Official Accounts and other connected DSphere accounts.',
-                '从“内容库”选择 Markdown 文档，即可通过已绑定的智能体批量分发至小红书、抖音、微信公众号等已连接的 DSphere 账号。'
+                'Pick a content chat session to dispatch across Xiaohongshu, Douyin, Weixin Official Accounts and other connected DSphere accounts.',
+                '从“内容库”选择对话内容，即可通过已绑定的智能体批量分发至小红书、抖音、微信公众号等已连接的 DSphere 账号。'
               )}
             </p>
             <button className="primary" onClick={() => openQueueComposer()}>

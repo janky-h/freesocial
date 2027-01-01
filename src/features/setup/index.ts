@@ -6,6 +6,9 @@ import { join, delimiter, isAbsolute, basename, dirname, sep } from 'node:path'
 import { operation } from '../../main/runtime/core/operation'
 import { tools } from '../../shared/catalog'
 import { readInventory, saveInventory, type AgentDetection } from './inventory'
+import { discoverAgentModels } from './models'
+import { agentFor } from '../../shared/agents'
+import { requireThat } from '../../main/runtime/core/storage'
 const aliases: Record<string, string[]> = {
   'mistral-vibe': ['vibe'],
   'qwen-code': ['qwen'],
@@ -207,6 +210,11 @@ export const setup = {
     const results = await searchAgents(process.env, homedir(), c.signal)
     c.signal.throwIfAborted()
     return saveInventory(c.db, results)
+  }),
+  'agent.models': operation(z.strictObject({ id: z.string().min(1).max(60) }), async (c, a) => {
+    requireThat(agentFor(a.id), 'invalid')
+    if (c.ports.agentModels) return c.ports.agentModels(a.id)
+    return discoverAgentModels(a.id, homedir())
   }),
   'browser.check': operation(z.strictObject({}), (c) => c.ports.detect(c.signal)),
   'browser.launch': operation(z.strictObject({}), async (c) => {

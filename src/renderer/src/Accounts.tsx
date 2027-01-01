@@ -10,8 +10,7 @@ import {
   Search,
   ArrowRightLeft,
   ShieldCheck,
-  Link2,
-  Send
+  Link2
 } from 'lucide-react'
 import { platforms } from '../../shared/catalog'
 import { channelFor } from '../../shared/channels'
@@ -19,7 +18,7 @@ import { readRoutes } from '../../shared/sources'
 import { AccountName } from './Identity'
 import { InstanceCombobox } from './Combobox'
 import { useBrowserStatus } from './browser'
-import { state, brand, call, run, t, refresh, notify, openQueueComposer } from './state'
+import { state, brand, call, run, t, refresh, notify } from './state'
 
 function capabilitiesFor(a: Account) {
   const ch = channelFor(a.platform)
@@ -85,116 +84,162 @@ export function Accounts() {
           </Drawer>
         )}
         {editing && (
-          <AccountDrawer account={editing === 'new' ? undefined : editing} close={() => show(null)} />
+          <AccountDrawer
+            account={editing === 'new' ? undefined : editing}
+            close={() => show(null)}
+            onBindBrowser={
+              editing !== 'new' && !editing.workId
+                ? () => {
+                    const target = editing
+                    show(null)
+                    setBinding(target)
+                  }
+                : undefined
+            }
+          />
         )}
         {binding && <BindBrowserDrawer account={binding} close={() => setBinding(null)} />}
         {data.accounts.length > 0 ? (
-          <div className="tableCard">
+          <div className="tableCard accountsTable">
             <table>
               <thead>
                 <tr>
                   <th>{t('Account', '账号')}</th>
-                  <th>{t('Public ID', '公开标识')}</th>
                   <th>{t('DSphere Binding', 'DSphere 绑定')}</th>
-                  <th>{t('Session', '会话状态')}</th>
                   <th>{t('Capabilities', '支持能力')}</th>
-                  <th />
+                  <th className="accountRightCol">{t('Session', '会话状态')}</th>
                 </tr>
               </thead>
               <tbody>
-                {data.accounts.map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <AccountName account={a} />
-                    </td>
-                    <td>
-                      <AccountName account={a} handle />
-                    </td>
-                    <td>
-                      <small>
-                        {a.pending
-                          ? t('Check pending push', '待核查')
-                          : a.workId
-                            ? t('Linked · Work Portal', '已关联 · 工作门户')
-                            : a.browserInstance
-                              ? t('Bound · DSphere Browser', '已绑定 · DSphere 浏览器')
-                              : t('Not bound', '未绑定')}
-                      </small>
-                    </td>
-                    <td>
-                      <span
-                        className={
-                          'pill ' +
-                          (a.sessionStatus === 'signed-in'
-                            ? 'ok'
-                            : a.sessionStatus === 'signed-out' || a.sessionStatus === 'offline'
-                              ? 'warn'
-                              : 'muted')
+                {data.accounts.map((a) => {
+                  const platform = platforms.find((p) => p.id === a.platform)
+                  const platformLabel = platform ? platform.name[data.locale] : a.platform
+                  const showHandle = !!a.handle && a.handle !== a.label
+                  const canBind = !a.workId && !a.browserInstance
+                  const canVerify = !!a.instance && !channelFor(a.platform)?.manual
+                  return (
+                    <tr
+                      key={a.id}
+                      className={'accountRow' + (a.pending ? '' : ' clickable')}
+                      role={a.pending ? undefined : 'button'}
+                      tabIndex={a.pending ? undefined : 0}
+                      onClick={() => {
+                        if (!a.pending) show(a)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget || a.pending) return
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          show(a)
                         }
-                      >
-                        <span
-                          className={
-                            'dot ' +
-                            (a.sessionStatus === 'signed-in'
-                              ? 'online'
-                              : a.sessionStatus === 'signed-out' || a.sessionStatus === 'offline'
-                                ? 'warn'
-                                : '')
-                          }
-                        />
-                        {sessionLabel(a)}
-                      </span>
-                    </td>
-                    <td>
-                      <small>{capabilitiesFor(a)}</small>
-                    </td>
-                    <td>
-                      <div className="accountActions">
-                        {!a.workId && (
-                          <button className="sm" onClick={() => setBinding(a)}>
-                            <Link2 />
-                            {a.browserInstance
-                              ? t('Change browser', '更换浏览器')
-                              : t('Bind DSphere', '绑定浏览器')}
-                          </button>
-                        )}
-                        {a.instance && !channelFor(a.platform)?.manual && (
-                          <button
-                            className="sm"
-                            onClick={() =>
-                              run(async () => {
-                                const res = await call('account.verifySession', {
-                                  brand: brand(),
-                                  id: a.id
-                                })
-                                await refresh()
-                                notify(
-                                  res.status === 'signed-in'
-                                    ? t(
-                                        'DSphere session verified: signed in',
-                                        '已核验 DSphere 会话：已登录'
-                                      )
-                                    : t('Session status: ', '会话状态：') + res.status
-                                )
-                              })
+                      }}
+                    >
+                      <td>
+                        <div className="accountPrimaryCell">
+                          <AccountName account={a} />
+                          <small className="accountSub">
+                            {platformLabel}
+                            {showHandle ? ` · ${a.handle}` : ''}
+                          </small>
+                        </div>
+                      </td>
+                      <td className="nowrapCell">
+                        <small>
+                          {a.pending
+                            ? t('Check pending push', '待核查')
+                            : a.workId
+                              ? t('Linked · Work Portal', '已关联 · 工作门户')
+                              : a.browserInstance
+                                ? t('Bound · DSphere Browser', '已绑定 · DSphere 浏览器')
+                                : t('Not bound', '未绑定')}
+                        </small>
+                      </td>
+                      <td className="nowrapCell">
+                        <small>{capabilitiesFor(a)}</small>
+                      </td>
+                      <td className="accountRightCol">
+                        <div className="accountRight">
+                          <span
+                            className={
+                              'accountStatus pill ' +
+                              (a.sessionStatus === 'signed-in'
+                                ? 'ok'
+                                : a.sessionStatus === 'signed-out' || a.sessionStatus === 'offline'
+                                  ? 'warn'
+                                  : 'muted')
                             }
                           >
-                            <ShieldCheck />
-                            {t('Verify', '核验')}
-                          </button>
-                        )}
-                        <button className="sm ghost" disabled={!!a.pending} onClick={() => show(a)}>
-                          <Pencil />
-                          {t('Edit', '编辑')}
-                        </button>
-                        <button className="sm" onClick={() => openQueueComposer({ accounts: [a.id] })}>
-                          <Send />
-                          {t('Queue post', '去发布')}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                            <span
+                              className={
+                                'dot ' +
+                                (a.sessionStatus === 'signed-in'
+                                  ? 'online'
+                                  : a.sessionStatus === 'signed-out' || a.sessionStatus === 'offline'
+                                    ? 'warn'
+                                    : '')
+                              }
+                            />
+                            {sessionLabel(a)}
+                          </span>
+                          <div className="accountHoverActions">
+                            {canBind && (
+                              <button
+                                type="button"
+                                className="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setBinding(a)
+                                }}
+                              >
+                                <Link2 />
+                                {t('Bind DSphere', '绑定浏览器')}
+                              </button>
+                            )}
+                            {!canBind && canVerify && (
+                              <button
+                                type="button"
+                                className="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void run(async () => {
+                                    const res = await call('account.verifySession', {
+                                      brand: brand(),
+                                      id: a.id
+                                    })
+                                    await refresh()
+                                    notify(
+                                      res.status === 'signed-in'
+                                        ? t(
+                                            'DSphere session verified: signed in',
+                                            '已核验 DSphere 会话：已登录'
+                                          )
+                                        : t('Session status: ', '会话状态：') + res.status
+                                    )
+                                  })
+                                }}
+                              >
+                                <ShieldCheck />
+                                {t('Verify', '核验')}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="sm"
+                              disabled={!!a.pending}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                show(a)
+                              }}
+                            >
+                              <Pencil />
+                              {t('Edit', '编辑')}
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -306,7 +351,15 @@ function BindBrowserDrawer({ account, close }: { account: Account; close: () => 
   )
 }
 
-function AccountDrawer({ account, close }: { account?: Account; close: () => void }) {
+function AccountDrawer({
+  account,
+  close,
+  onBindBrowser
+}: {
+  account?: Account
+  close: () => void
+  onBindBrowser?: () => void
+}) {
   const [picker, picking] = useState(!account),
     [query, filter] = useState(''),
     [selected, select] = useState(account?.platform || ''),
@@ -471,6 +524,24 @@ function AccountDrawer({ account, close }: { account?: Account; close: () => voi
                 maxLength={120}
               />
             </label>
+            {account && onBindBrowser && (
+              <div className="formSection">
+                <div className="row">
+                  <span>
+                    {account.browserInstance
+                      ? t('Bound · DSphere Browser', '已绑定 · DSphere 浏览器')
+                      : t('Not bound to DSphere Browser', '尚未绑定 DSphere 浏览器')}
+                  </span>
+                  <span className="push" />
+                  <button type="button" className="sm" onClick={onBindBrowser}>
+                    <Link2 />
+                    {account.browserInstance
+                      ? t('Change browser', '更换浏览器')
+                      : t('Bind DSphere', '绑定浏览器')}
+                  </button>
+                </div>
+              </div>
+            )}
             <small>
               {account
                 ? t(

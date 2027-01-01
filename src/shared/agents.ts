@@ -36,6 +36,8 @@ export function directExecutable(id: string, paths: string[], windows: boolean) 
   return candidates.length === 1 ? candidates[0] : undefined
 }
 
+export const SAFE_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/
+
 export type LocalOption = { id: string; detected: boolean; direct: boolean }
 export function canUseAgent(
   key: string,

@@ -14,8 +14,7 @@ export type Page =
   | 'browser'
 export type QueueDraft = {
   open: boolean
-  contentPath: string
-  attachments: string[]
+  sessionId: string
   accounts: string[]
 }
 const messages: Record<Code, [string, string]> = {
@@ -54,7 +53,7 @@ const messages: Record<Code, [string, string]> = {
   unexpected: ['Operation failed. No success was confirmed.', '操作失败，尚未确认成功。']
 }
 export function emptyQueueDraft(): QueueDraft {
-  return { open: false, contentPath: '', attachments: [], accounts: [] }
+  return { open: false, sessionId: '', accounts: [] }
 }
 export const state = create<{
   data: Snapshot | null
@@ -178,8 +177,7 @@ export function openQueueComposer(prefill?: Partial<Omit<QueueDraft, 'open'>>) {
     page: 'queue',
     queueDraft: {
       open: true,
-      contentPath: prefill?.contentPath ?? '',
-      attachments: prefill?.attachments ?? [],
+      sessionId: prefill?.sessionId ?? '',
       accounts: prefill?.accounts ?? []
     }
   })

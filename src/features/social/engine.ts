@@ -12,7 +12,7 @@ export type Engine = {
   destination: string
   ask: (text: string, choices?: string[]) => Promise<string>
 }
-export async function engine(c: Context, brand: string, key: string): Promise<Engine> {
+export async function engine(c: Context, brand: string, key: string, model?: string): Promise<Engine> {
   requireThat(brand === c.active, 'forbidden')
   const tool = agentFor(key)
   if (tool) {
@@ -20,6 +20,7 @@ export async function engine(c: Context, brand: string, key: string): Promise<En
     if (service) return service
     const local = await prepareAgent(c, brand, tool.id)
     requireThat(!local.key || local.key.binding === local.binding, 'stale')
+    const launch = model ? { ...local.launch, model } : local.launch
     return {
       key,
       signature: local.signature,
@@ -27,7 +28,7 @@ export async function engine(c: Context, brand: string, key: string): Promise<En
       ask: async (text) => {
         await local.check()
         const secret = local.key ? c.ports.readSecret(local.key.slot) : undefined
-        const result = await c.ports.planAgent(c.signal, local.launch, text, secret)
+        const result = await c.ports.planAgent(c.signal, launch, text, secret)
         await local.check()
         return result
       }

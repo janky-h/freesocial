@@ -11,7 +11,8 @@ import {
   Menu,
   Tray,
   safeStorage,
-  session
+  session,
+  shell
 } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -257,18 +258,12 @@ app
                 ]
               })
             ).filePaths[0],
-          selectMarkdownFiles: async () =>
-            (
-              await dialog.showOpenDialog(w, {
-                properties: ['openFile', 'multiSelections'],
-                filters: [
-                  {
-                    name: zh() ? 'Markdown 文档' : 'Markdown files',
-                    extensions: ['md', 'markdown', 'mdx']
-                  }
-                ]
-              })
-            ).filePaths,
+          selectChatFiles: async () =>
+            (await dialog.showOpenDialog(w, { properties: ['openFile', 'multiSelections'] })).filePaths,
+          sessionsDir: join(dir, 'sessions'),
+          openPath: async (p) => {
+            await shell.openPath(p)
+          },
           saveSecret: (id, key) => {
             try {
               if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux') throw new Error()

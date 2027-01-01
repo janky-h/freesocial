@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fixture } from './support'
+import { invocation } from '../src/features/setup/launch'
 
 // Minimal valid 1x1 PNG binary
 const PNG_1X1 = Buffer.from(
@@ -10,112 +11,156 @@ const PNG_1X1 = Buffer.from(
   'hex'
 )
 
-test('content library links folders and individual markdown files, renders local media, and blocks traversal', async (t) => {
+test('each chat session keeps its context and attached files in a separate disk folder and cleans up on delete', async (t) => {
   const f = fixture(t)
-  const brand = (await f.call('workspace.create', { name: 'Editorial' })).active
+  const brand = (await f.call('workspace.create', { name: 'IsolatedSessions' })).active
+  const fakeCodex = join(f.dir, 'codex')
+  writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
+  chmodSync(fakeCodex, 0o755)
+  f.ports.agentPaths = async (_signal, id) => (id === 'codex' ? [fakeCodex] : [])
 
-  const contentDir = join(f.dir, 'articles')
-  const nestedDir = join(contentDir, '2027')
-  const gitDir = join(contentDir, '.git')
-  const outsideDir = join(f.dir, 'outside')
-  mkdirSync(nestedDir, { recursive: true })
-  mkdirSync(gitDir, { recursive: true })
-  mkdirSync(outsideDir, { recursive: true })
+  const prompts: string[] = []
+  f.ports.planAgent = async (_signal, _launch, prompt) => {
+    prompts.push(prompt)
+    return '# Summary Draft\n\nSynthesized from attached notes.'
+  }
 
-  writeFileSync(join(outsideDir, 'secret.md'), '# Secret\n\nShould not be readable.')
-  writeFileSync(join(outsideDir, 'leak.png'), PNG_1X1)
-  writeFileSync(join(gitDir, 'ignored.md'), '# Ignored')
+  // Create two separate sessions and verify isolated folders on disk
+  const s1 = await f.call('content.chatCreate', { brand, engine: 'codex', title: 'Session One' })
+  const s2 = await f.call('content.chatCreate', { brand, engine: 'codex', title: 'Session Two' })
+  assert.notEqual(s1.folderPath, s2.folderPath)
+  assert.equal(existsSync(join(s1.folderPath, 'session.json')), true)
+  assert.equal(existsSync(join(s2.folderPath, 'session.json')), true)
 
-  writeFileSync(join(nestedDir, 'cover.png'), PNG_1X1)
-  const postPath = join(nestedDir, 'spring-launch.md')
-  writeFileSync(
-    postPath,
-    [
-      '---',
-      'title: Spring Launch Notes',
-      'tags: [product, launch]',
-      'cover: ./cover.png',
-      '---',
-      '# Spring Launch Notes',
-      '',
-      'Fresh release notes with **bold** highlights and an image.',
-      '',
-      '![Cover](./cover.png)',
-      '![Blocked escape](../../outside/leak.png)'
-    ].join('\n')
+  // Attach a local Markdown reference file via picker to s1
+  const srcNote = join(f.dir, 'brief.md')
+  writeFileSync(srcNote, '# Product Brief\n\nKey metric: 99.9% uptime.')
+  f.ports.selectChatFiles = async () => [srcNote]
+  const afterPicker = await f.call('content.chatAttachFiles', {
+    brand,
+    sessionId: s1.session.id,
+    engine: 'codex'
+  })
+  assert(afterPicker)
+  assert.equal(afterPicker.files.length, 1)
+  assert.equal(existsSync(afterPicker.files[0].path), true)
+  assert(afterPicker.files[0].path.startsWith(join(s1.folderPath, 'files')))
+
+  // Attach a dropped PNG image via bytes to s1
+  const afterDrop = await f.call('content.chatAttachBytes', {
+    brand,
+    sessionId: s1.session.id,
+    engine: 'codex',
+    name: 'cover.png',
+    mime: 'image/png',
+    bytes: new Uint8Array(PNG_1X1)
+  })
+  assert.equal(afterDrop.files.length, 2)
+  const imgFile = afterDrop.files.find((x) => x.name === 'cover.png')!
+  assert.match(imgFile.previewUrl || '', /^data:image\/png;base64,/)
+  assert.equal(existsSync(imgFile.path), true)
+
+  // Sending a chat message includes attached text file context and writes transcript.md & latest.md
+  const replied = await f.call('content.chatSend', {
+    brand,
+    sessionId: s1.session.id,
+    engine: 'codex',
+    message: 'Summarize the attached product brief.'
+  })
+  assert.equal(replied.messages.length, 2)
+  assert(prompts[0].includes('Key metric: 99.9% uptime.'))
+  assert(prompts[0].includes('cover.png'))
+  assert(readFileSync(join(s1.folderPath, 'transcript.md'), 'utf8').includes('Summary Draft'))
+  assert(
+    readFileSync(join(s1.folderPath, 'latest.md'), 'utf8').includes('Synthesized from attached notes')
   )
 
-  const singleFile = join(f.dir, 'standalone.md')
-  writeFileSync(singleFile, '# Standalone Note\n\nSingle linked markdown file.')
+  // Remove one file and confirm it is deleted from disk
+  const afterRemove = await f.call('content.chatRemoveFile', {
+    brand,
+    sessionId: s1.session.id,
+    fileId: imgFile.id
+  })
+  assert.equal(afterRemove.files.length, 1)
+  assert.equal(existsSync(imgFile.path), false)
 
-  f.ports.selectFolder = async () => contentDir
-  const folderSource = await f.call('content.addFolder', { brand })
-  assert.equal(folderSource?.kind, 'folder')
-
-  f.ports.selectMarkdownFiles = async () => [singleFile]
-  const addedFiles = await f.call('content.addFiles', { brand })
-  assert.equal(addedFiles.length, 1)
-
-  const listed = await f.call('content.list', { brand })
-  assert.equal(listed.sources.length, 2)
-  assert.equal(listed.items.length, 2)
-  assert(listed.items.every((i) => !i.relativePath.includes('.git')))
-
-  const springItem = listed.items.find((i) => i.fileName === 'spring-launch.md')!
-  assert.equal(springItem.title, 'Spring Launch Notes')
-  assert.deepEqual(springItem.tags, ['product', 'launch'])
-
-  const doc = await f.call('content.read', { brand, path: springItem.path })
-  assert.equal(doc.title, 'Spring Launch Notes')
-  assert.equal(doc.media.length, 1)
-  assert.equal(doc.media[0].name, 'cover.png')
-  assert.match(doc.images['./cover.png'], /^data:image\/png;base64,/)
-  assert.equal(doc.images['../../outside/leak.png'], undefined)
-
-  // Path outside approved sources must be rejected.
-  await assert.rejects(
-    f.call('content.read', { brand, path: join(outsideDir, 'secret.md') }),
-    /forbidden/
-  )
-
-  // Removing a source unlinks it without deleting files from disk.
-  await f.call('content.removeSource', { brand, id: addedFiles[0].id })
-  const afterRemove = await f.call('content.list', { brand })
-  assert.equal(afterRemove.items.length, 1)
-  assert.equal(existsSync(singleFile), true)
+  // Delete s1 removes its entire disk folder while leaving s2 intact
+  await f.call('content.chatDelete', { brand, id: s1.session.id })
+  assert.equal(existsSync(s1.folderPath), false)
+  assert.equal(existsSync(s2.folderPath), true)
+  await assert.rejects(f.call('content.chatRead', { brand, id: s1.session.id }), /forbidden/)
 })
 
-test('delivery.approveBatch adapts linked markdown through the operator agent and stages local media', async (t) => {
+test('chat session publishes full transcript + attached media via agent with model override', async (t) => {
   const f = fixture(t)
-  const brand = (await f.call('workspace.create', { name: 'Publisher' })).active
+  const brand = (await f.call('workspace.create', { name: 'ChatPublish' })).active
+  const fakeCodex = join(f.dir, 'codex')
+  writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
+  chmodSync(fakeCodex, 0o755)
+  f.ports.agentPaths = async (_signal, id) => (id === 'codex' ? [fakeCodex] : [])
 
-  const contentDir = join(f.dir, 'posts')
-  mkdirSync(contentDir, { recursive: true })
-  writeFileSync(join(contentDir, 'photo.png'), PNG_1X1)
-  const mdPath = join(contentDir, 'xhs-note.md')
-  writeFileSync(
-    mdPath,
-    [
-      '---',
-      'title: Deep Dive on Browser Automation Workflow With Very Long Heading Beyond Platform Limit',
-      'tags: [automation, dsphere]',
-      '---',
-      '# Deep Dive',
-      '',
-      '![Hero](./photo.png)',
-      '',
-      'Full markdown draft body explaining how FreeSocial automates publishing cleanly.'
-    ].join('\n')
-  )
+  const prompts: string[] = []
+  const launchModels: Array<string | undefined> = []
+  f.ports.planAgent = async (_signal, launch, prompt) => {
+    prompts.push(prompt)
+    launchModels.push(launch.model)
+    if (prompt.includes('based on the full content creation chat session below')) {
+      return JSON.stringify({
+        title: 'AI 自动化运营实战',
+        body: '通过对话打磨最终文案，附带原图自动适配小红书并发布。'
+      })
+    }
+    if (prompt.includes('Make the tone sharper')) {
+      return '# AI 自动化运营实战\n\n更精炼的第二版文案：三步完成多平台自动发布。'
+    }
+    if (prompt.includes('collaborating with the user')) {
+      return '# 初始草稿\n\n第一版草稿内容。'
+    }
+    const jsonStart = prompt.indexOf('{"purpose"')
+    const payload = jsonStart >= 0 ? JSON.parse(prompt.slice(jsonStart)) : { choices: ['stop'] }
+    return JSON.stringify({ choice: payload.choices[0] })
+  }
 
-  f.ports.selectFolder = async () => contentDir
-  await f.call('content.addFolder', { brand })
-  const listed = await f.call('content.list', { brand })
-  const item = listed.items[0]
+  // Turn 1 with explicit model override
+  const turn1 = await f.call('content.chatSend', {
+    brand,
+    engine: 'codex',
+    model: 'gpt-5.4',
+    message: 'Draft a post about social media automation.'
+  })
+  assert.equal(turn1.messages.length, 2)
+  assert.equal(turn1.session.title, '初始草稿')
+  assert.equal(turn1.session.model, 'gpt-5.4')
+  assert.equal(launchModels[0], 'gpt-5.4')
+  assert.deepEqual(invocation('codex', 'gpt-5.4').args.slice(0, 3), ['exec', '-m', 'gpt-5.4'])
+  assert.throws(() => invocation('codex', '--evil-flag'), /invalid/)
 
-  // Bind a Work-imported Xiaohongshu account & local Codex agent
+  // Attach a PNG image into the session folder
+  await f.call('content.chatAttachBytes', {
+    brand,
+    sessionId: turn1.session.id,
+    engine: 'codex',
+    model: 'gpt-5.4',
+    name: 'hero.png',
+    mime: 'image/png',
+    bytes: new Uint8Array(PNG_1X1)
+  })
+
+  // Turn 2 continues the same session with full prior context
+  const turn2 = await f.call('content.chatSend', {
+    brand,
+    sessionId: turn1.session.id,
+    engine: 'codex',
+    model: 'gpt-5.4',
+    message: 'Make the tone sharper and focus on 3 steps.'
+  })
+  assert.equal(turn2.messages.length, 4)
+  assert(prompts[1].includes('Draft a post about social media automation.'))
+  assert(prompts[1].includes('第一版草稿内容'))
+
+  // Publish using the chat session to Xiaohongshu
   const remote = {
-    accountId: 'xhs-acc-1',
+    accountId: 'xhs-chat-1',
     appId: 'app-xhs',
     appName: '小红书',
     accountName: 'brandxhs',
@@ -128,29 +173,10 @@ test('delivery.approveBatch adapts linked markdown through the operator agent an
     brand,
     instance: 'ds-1',
     appId: 'app-xhs',
-    accountId: 'xhs-acc-1',
+    accountId: 'xhs-chat-1',
     accountName: 'brandxhs',
     handle: 'brandxhs'
   })
-
-  const fakeCodex = join(f.dir, 'codex')
-  writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
-  chmodSync(fakeCodex, 0o755)
-
-  const agentPrompts: string[] = []
-  f.ports.agentPaths = async (_signal, id) => (id === 'codex' ? [fakeCodex] : [])
-  f.ports.planAgent = async (_signal, _launch, prompt) => {
-    agentPrompts.push(prompt)
-    if (prompt.includes('Prepare this finished Markdown post for publishing on')) {
-      return JSON.stringify({
-        title: 'DSphere 自动化发布指南',
-        body: '用 Markdown 管理内容，由本地 Agent 自动适配小红书并发布。 #automation #dsphere'
-      })
-    }
-    const jsonStart = prompt.indexOf('{"purpose"')
-    const payload = jsonStart >= 0 ? JSON.parse(prompt.slice(jsonStart)) : { choices: ['stop'] }
-    return JSON.stringify({ choice: payload.choices[0] })
-  }
   f.ports.approve = async () => true
   let rev = 1
   let submitted = false
@@ -158,8 +184,8 @@ test('delivery.approveBatch adapts linked markdown through the operator agent an
     run(async (method, args) => {
       if (method === 'page.open') {
         return {
-          pageContextId: 'ctx-1',
-          accountId: 'xhs-acc-1',
+          pageContextId: 'ctx-xhs',
+          accountId: 'xhs-chat-1',
           accountSite: 'own',
           url: 'https://creator.xiaohongshu.com/publish/publish',
           revision: 'r1',
@@ -169,8 +195,8 @@ test('delivery.approveBatch adapts linked markdown through the operator agent an
       if (method === 'page.observe') {
         if (!submitted) {
           return {
-            pageContextId: 'ctx-1',
-            accountId: 'xhs-acc-1',
+            pageContextId: 'ctx-xhs',
+            accountId: 'xhs-chat-1',
             accountSite: 'own',
             url: 'https://creator.xiaohongshu.com/publish/publish',
             revision: 'r' + rev,
@@ -188,14 +214,14 @@ test('delivery.approveBatch adapts linked markdown through the operator agent an
           }
         }
         return {
-          pageContextId: 'ctx-1',
-          accountId: 'xhs-acc-1',
+          pageContextId: 'ctx-xhs',
+          accountId: 'xhs-chat-1',
           accountSite: 'own',
-          url: 'https://creator.xiaohongshu.com/explore/post-123',
+          url: 'https://creator.xiaohongshu.com/explore/post-456',
           revision: 'r' + rev,
           authentication: { status: 'no-wall' },
-          semanticText: 'brandxhs DSphere 自动化发布指南 用 Markdown 管理内容',
-          dom: { content: '<main>DSphere 自动化发布指南</main>' }
+          semanticText: 'brandxhs AI 自动化运营实战 通过对话打磨最终文案',
+          dom: { content: '<main>AI 自动化运营实战</main>' }
         }
       }
       if (method === 'page.action') {
@@ -203,51 +229,57 @@ test('delivery.approveBatch adapts linked markdown through the operator agent an
         if (args.targetId === 's1') submitted = true
         return { success: true, contentVerified: true, revision: 'r' + rev }
       }
-      if (method === 'upload') return { success: true }
+      if (method === 'upload') return { uploadId: 'up-1' }
       return { success: true }
     })
 
-  const res = await f.call('delivery.approveBatch', {
+  const pub = await f.call('delivery.approveBatch', {
     brand,
-    contentPath: item.path,
+    sessionId: turn1.session.id,
     attachments: [],
     audience: 'public',
     permitted: true,
-    targets: [
-      {
-        account: accountId,
-        engine: 'codex',
-        instance: 'ds-1',
-        mode: 'publish',
-        due: null
-      }
-    ]
+    targets: [{ account: accountId, engine: 'codex', instance: 'ds-1', mode: 'publish', due: null }]
   })
-
-  assert.equal(res.jobs.length, 1)
-  assert(
-    agentPrompts.some((p) => p.includes('Prepare this finished Markdown post for publishing on')),
-    'linked agent should receive Markdown adaptation prompt'
+  assert.equal(pub.jobs.length, 1)
+  const adaptPrompt = prompts.find((p) =>
+    p.includes('based on the full content creation chat session below')
   )
+  assert(adaptPrompt, 'publishing agent must receive full chat session prompt')
+  assert(adaptPrompt.includes('Draft a post about social media automation.'))
+  assert(adaptPrompt.includes('Make the tone sharper and focus on 3 steps.'))
+  assert(adaptPrompt.includes('hero.png'))
+
+  // Attached PNG from session folder was auto-staged into workspace media assets
   const snap = await f.call('workspace.list', {})
   assert.equal(snap.media.length, 1)
-  assert.equal(snap.media[0].name, 'photo.png')
-  const social = await f.call('social.list', { brand })
-  assert.equal(social.jobs.length, 1)
-  assert.equal(social.jobs[0].docTitle, 'DSphere 自动化发布指南')
-  assert.equal(social.jobs[0].attachmentCount, 1)
+  assert.equal(snap.media[0].name, 'hero.png')
 })
 
-test('text-only markdown without local cover can publish to Weixin Official Account via linked agent', async (t) => {
+test('text-only chat session without images can save draft to Weixin Official Account', async (t) => {
   const f = fixture(t)
   const brand = (await f.call('workspace.create', { name: 'WeixinTextOnly' })).active
-  const dir = join(f.dir, 'notes')
-  mkdirSync(dir, { recursive: true })
-  const mdPath = join(dir, 'report.md')
-  writeFileSync(mdPath, '# 生产排查记录\n\n无本地封面图的纯文字 Markdown 文章。')
-  f.ports.selectFolder = async () => dir
-  await f.call('content.addFolder', { brand })
-  const item = (await f.call('content.list', { brand })).items[0]
+  const fakeCodex = join(f.dir, 'codex')
+  writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
+  chmodSync(fakeCodex, 0o755)
+  f.ports.agentPaths = async (_signal, id) => (id === 'codex' ? [fakeCodex] : [])
+  f.ports.planAgent = async (_signal, _launch, prompt) => {
+    if (prompt.includes('based on the full content creation chat session below')) {
+      return JSON.stringify({ title: '生产排查记录', body: '无本地封面图的纯文字对话内容。' })
+    }
+    if (prompt.includes('collaborating with the user')) {
+      return '# 生产排查记录\n\n无本地封面图的纯文字对话内容。'
+    }
+    const jsonStart = prompt.indexOf('{"purpose"')
+    const payload = jsonStart >= 0 ? JSON.parse(prompt.slice(jsonStart)) : { choices: ['stop'] }
+    return JSON.stringify({ choice: payload.choices[0] })
+  }
+
+  const chat = await f.call('content.chatSend', {
+    brand,
+    engine: 'codex',
+    message: '写一篇生产排查记录'
+  })
 
   const remote = {
     accountId: 'wx-1',
@@ -267,18 +299,6 @@ test('text-only markdown without local cover can publish to Weixin Official Acco
     accountName: '连续创业的 Janky',
     handle: '连续创业的 Janky'
   })
-  const fakeCodex = join(f.dir, 'codex')
-  writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
-  chmodSync(fakeCodex, 0o755)
-  f.ports.agentPaths = async (_signal, id) => (id === 'codex' ? [fakeCodex] : [])
-  f.ports.planAgent = async (_signal, _launch, prompt) => {
-    if (prompt.includes('Prepare this finished Markdown post for publishing on')) {
-      return JSON.stringify({ title: '生产排查记录', body: '无本地封面图的纯文字 Markdown 文章。' })
-    }
-    const jsonStart = prompt.indexOf('{"purpose"')
-    const payload = jsonStart >= 0 ? JSON.parse(prompt.slice(jsonStart)) : { choices: ['stop'] }
-    return JSON.stringify({ choice: payload.choices[0] })
-  }
   f.ports.approve = async () => true
   let rev = 1
   let submitted = false
@@ -335,7 +355,7 @@ test('text-only markdown without local cover can publish to Weixin Official Acco
 
   const res = await f.call('delivery.approveBatch', {
     brand,
-    contentPath: item.path,
+    sessionId: chat.session.id,
     attachments: [],
     audience: 'public',
     permitted: true,

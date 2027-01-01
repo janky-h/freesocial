@@ -5,12 +5,14 @@ import { z } from 'zod'
 import type { BrowserStatus, Locale } from '../../../shared/types'
 import { requireThat } from './storage'
 import type { LocalLaunch } from '../../../features/setup/launch'
+import type { AgentModelsResult } from '../../../features/setup/models'
 import type { InstanceQueue } from './queue'
 export type Ports = {
   site: typeof siteFor
   session: Session
   approve: (a: Approval) => Promise<boolean>
   agentPaths: (signal: AbortSignal, id: string) => Promise<string[]>
+  agentModels?: (id: string) => Promise<AgentModelsResult>
   planAgent: (signal: AbortSignal, launch: LocalLaunch, prompt: string, key?: string) => Promise<string>
   work: (
     signal: AbortSignal,
@@ -22,7 +24,9 @@ export type Ports = {
   confirmWork: (value: string, platform: string) => Promise<boolean>
   selectFolder: () => Promise<string | undefined>
   selectMedia: () => Promise<string | undefined>
-  selectMarkdownFiles?: () => Promise<string[]>
+  selectChatFiles?: () => Promise<string[]>
+  sessionsDir: string
+  openPath?: (path: string) => Promise<void>
   saveSecret: (id: string, key: string) => void
   readSecret: (id: string) => string
   deleteSecret: (id: string) => void

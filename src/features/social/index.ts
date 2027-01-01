@@ -8,7 +8,12 @@ import { z } from 'zod'
 import { briefKey, id, operation, scope, type Context } from '../../main/runtime/core/operation'
 import { Issue, pref, requireThat, setPref, transaction } from '../../main/runtime/core/storage'
 import { current } from '../studio'
-import { readApprovedMarkdown, stageLocalMedia, type ContentDocument } from '../content'
+import {
+  buildSessionPublishTranscript,
+  readContentSession,
+  stageSessionMedia,
+  type ContentSessionDetail
+} from '../content'
 import { workPlatform, platforms } from '../../shared/catalog'
 import { engine, engineId, planner, type Engine } from './engine'
 import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
@@ -631,29 +636,30 @@ function validatePayloadForAccount(
     )
   }
 }
-async function adaptMarkdownForPlatform(
+async function adaptSessionForPlatform(
   e: Engine,
-  doc: ContentDocument,
+  detail: ContentSessionDetail,
   platform: string
 ): Promise<{ title: string; body: string }> {
   const ch = channelFor(platform)
   const titleLimit = ch?.title || 0
   const bodyLimit = ch?.limit || (platform === 'bluesky' ? 300 : 500)
-  const fallbackTitle = doc.title.slice(0, titleLimit || 240)
-  const cleanedFallbackBody = doc.body
+  const fallbackTitle = detail.session.title.slice(0, titleLimit || 240)
+  const fullTranscript = await buildSessionPublishTranscript(detail)
+  const cleanedFallbackBody = (detail.latestMarkdown || fullTranscript)
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/!\[\[[^\]]*\]\]/g, '')
     .trim()
     .slice(0, bodyLimit)
   try {
     const prompt = [
-      `Prepare this finished Markdown post for publishing on ${platform}.`,
-      'Preserve the author meaning and tone. Remove raw YAML frontmatter and local markdown image syntax.',
+      `Prepare a finished social post for publishing on ${platform} based on the full content creation chat session below.`,
+      'Follow the user goals, revisions, attached files, tone, and final agreed version from the conversation history. Remove meta-discussion and chat wrappers.',
       titleLimit
         ? `Return a JSON object {"title":"<= ${titleLimit} chars","body":"<= ${bodyLimit} chars"} with no extra prose.`
         : `Return a JSON object {"title":"","body":"<= ${bodyLimit} chars"} with no extra prose.`,
       '',
-      doc.markdown.slice(0, 24000)
+      fullTranscript.slice(0, 48000)
     ].join('\n')
     const raw = await e.ask(prompt)
     const match = raw.match(/\{[\s\S]*\}/)
@@ -668,11 +674,11 @@ async function adaptMarkdownForPlatform(
       }
     }
   } catch {
-    // Fall back to clean Markdown extraction if agent adaptation is unavailable.
+    // Fall back to latest session markdown if agent adaptation is unavailable.
   }
   return {
     title: fallbackTitle,
-    body: cleanedFallbackBody || doc.title.slice(0, bodyLimit)
+    body: cleanedFallbackBody || detail.session.title.slice(0, bodyLimit)
   }
 }
 
@@ -853,7 +859,7 @@ export const social = {
   'delivery.approveBatch': operation(
     z.strictObject({
       ...scope,
-      contentPath: z.string().min(1).max(2048).optional(),
+      sessionId: id.optional(),
       title: z.string().max(240).optional().default(''),
       body: z.string().max(250000).optional().default(''),
       attachments: z.array(id).max(12).optional().default([]),
@@ -876,19 +882,20 @@ export const social = {
     }),
     async (c, a) => {
       requireThat(new Set(a.targets.map((t) => t.account)).size === a.targets.length, 'duplicate')
-      requireThat(!!a.contentPath || !!a.body.trim())
+      requireThat(!!a.sessionId || !!a.body.trim())
       for (const asset of a.attachments)
         requireThat(
           c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(a.brand, asset),
           'forbidden'
         )
-      const mdDoc = a.contentPath
-        ? await readApprovedMarkdown(c.db, a.brand, a.contentPath, false)
+      const chatSession = a.sessionId
+        ? await readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, false)
         : null
-      const stagedMedia = mdDoc ? await stageLocalMedia(c, a.brand, mdDoc.media) : []
+      if (chatSession) requireThat(chatSession.messages.length > 0 || chatSession.files.length > 0)
+      const stagedMedia = chatSession ? await stageSessionMedia(c, a.brand, chatSession.files) : []
       const attachments = [...new Set([...stagedMedia, ...a.attachments])].slice(0, 12)
-      const baseTitle = mdDoc ? mdDoc.title : a.title
-      const baseBody = mdDoc ? mdDoc.body.trim() || mdDoc.title : a.body
+      const baseTitle = chatSession ? chatSession.session.title : a.title
+      const baseBody = chatSession ? chatSession.latestMarkdown.trim() || chatSession.transcript : a.body
       const prepared: Array<{
         t: (typeof a.targets)[number]
         l: Link
@@ -906,9 +913,8 @@ export const social = {
         if (t.mode === 'draft') requireThat(channel?.draft, 'unsupported')
         const title = t.customTitle ?? baseTitle
         const body = t.customBody ?? baseBody
-        if (!mdDoc) validatePayloadForAccount(c, a.brand, l.platform, title, body, attachments)
+        if (!chatSession) validatePayloadForAccount(c, a.brand, l.platform, title, body, attachments)
         else if (channel && attachments.length > 0) {
-          // Verify attached media compatibility upfront; 0-media Markdown is handled by the linked agent/platform editor.
           const files = attachments.map((assetId) =>
             String(
               c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)?.mime
@@ -924,6 +930,9 @@ export const social = {
         ({ t, l, e }) =>
           `${l.label} (${l.platform}) · ${t.mode === 'draft' ? 'Draft' : 'Public'} · ${e.destination} · ${t.due ? new Date(t.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '现在'}`
       )
+      const sourceLabel = chatSession
+        ? `${chatSession.session.title} (${chatSession.messages.length} msgs · ${chatSession.files.length} files)\n`
+        : ''
       requireThat(
         await c.ports.approve({
           purpose: prepared.every((p) => p.t.mode === 'draft') ? 'draft' : 'publish',
@@ -931,18 +940,14 @@ export const social = {
           engine: prepared.map((p) => p.e.destination).join(', '),
           target: `${prepared.length} accounts`,
           destination: prepared.map((p) => p.site.url).join('\n'),
-          description:
-            (mdDoc ? `${mdDoc.fileName}\n` : '') +
-            summaryLines.join('\n') +
-            '\n\n' +
-            baseBody.slice(0, 400)
+          description: sourceLabel + summaryLines.join('\n') + '\n\n' + baseBody.slice(0, 400)
         }),
         'canceled'
       )
-      if (mdDoc) {
+      if (chatSession) {
         for (const item of prepared) {
           if (item.t.customTitle !== undefined || item.t.customBody !== undefined) continue
-          const adapted = await adaptMarkdownForPlatform(item.e, mdDoc, item.l.platform)
+          const adapted = await adaptSessionForPlatform(item.e, chatSession, item.l.platform)
           item.title = adapted.title
           item.body = adapted.body
           const ch = channelFor(item.l.platform)

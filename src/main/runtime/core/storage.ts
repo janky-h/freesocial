@@ -1,7 +1,7 @@
 import { upgradeProfiles } from '../../../features/providers/schema'
 import { agentInventorySchema } from '../../../features/setup/schema'
 import { upgrade, applyUpgradeV5, ensureDeliveryProgress } from '../../../features/social/schema'
-import { contentSchema } from '../../../features/content/schema'
+import { contentSchema, ensureContentSessionModel } from '../../../features/content/schema'
 import { DatabaseSync } from 'node:sqlite'
 import type { Code } from '../../../shared/types'
 export class Issue extends Error {
@@ -56,6 +56,7 @@ export function openDb(file: string) {
   ensureDeliveryProgress(db)
   db.exec(agentInventorySchema)
   db.exec(contentSchema)
+  ensureContentSessionModel(db)
   return db
 }
 export function pref(db: DatabaseSync, k: string) {
