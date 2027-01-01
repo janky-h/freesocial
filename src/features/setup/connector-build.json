@@ -1,0 +1,35 @@
+{
+  "version": "2.1.11",
+  "builds": [
+    {
+      "os": "windows",
+      "arch": "x64",
+      "path": "windows-x64/dsphere-native-agent.exe",
+      "sha256": "b76fa1b63b3e8d92168f5e215332c962b82183b34f6e9fc59cb3cd7072848d49"
+    },
+    {
+      "os": "windows",
+      "arch": "ia32",
+      "path": "windows-x86/dsphere-native-agent.exe",
+      "sha256": "38f937658e1cd0b17ccaeb12a74099684e933186b0a25867c2f43962e65002fb"
+    },
+    {
+      "os": "windows",
+      "arch": "arm64",
+      "path": "windows-arm64/dsphere-native-agent.exe",
+      "sha256": "7269f93b42925fbbf7d3e9a8f16b31e5aab81361a72633ff8345636bfb0fc2c8"
+    },
+    {
+      "os": "darwin",
+      "arch": "x64",
+      "path": "macos-x64/dsphere-native-agent",
+      "sha256": "8d04e91952f308e57086550df5691980c320b834316058d21129b10711163563"
+    },
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "path": "macos-arm64/dsphere-native-agent",
+      "sha256": "a8d88dc7fe76ca509bf022c1354bbb72b41fdc067f13e8f572652a5410f9597c"
+    }
+  ]
+}

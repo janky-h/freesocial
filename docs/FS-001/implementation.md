@@ -1,0 +1,74 @@
+# FreeSocial desktop preview 0.1.0
+
+[Product brief](product.md) · [Delivery plan and T01](delivery.md) · [Architecture](architecture.md) · [Standards and gates](../engineering-standards/adoption.md) · [Original design checks](verification.md)
+
+See [direct local agents in 0.6](FS-001-T10.md) for current compatibility. For the current operations-first publishing and monitoring automation build (schema 5), see [FS-001-T10](FS-001-T10.md). For 0.5, see [local agent workflows](FS-001-T08.md) and [automatic browser setup](FS-001-T09.md). See [right-side drawers](FS-001-T05.md), [Agents & models and profile editing](FS-001-T06.md) and [background agent discovery](FS-001-T07.md) for earlier interface milestones. This page preserves the 0.1 baseline. See [0.2 publishing, monitoring and Work sync](social-implementation.md) and [0.3 platform workflows](channels.md) for intermediate builds.
+
+The first local workflow runs on macOS Apple silicon. Windows x64 has a local build awaiting a Windows run. The two screenshots below come from the built desktop renderer with disposable data. The [interactive design study](studio.html) continues to simulate later features.
+
+| Make a cover and a title clip | Reopen the saved draft and export |
+|---|---|
+| ![Desktop media designer](desktop/media.png) | ![Studio after relaunch](desktop/studio.png) |
+
+## What works
+
+- A brand workspace owns its local accounts, drafts, account versions, media and model profiles. English and Simplified Chinese share the same data. Change language from the status bar.
+- Add accounts from the local directory of 60 platforms. A local entry carries no login authority. Save a source draft, make independent account versions, inspect history, attach files and add calendar reminders. Media supports file import, PNG covers and short WebM title clips in three aspect ratios.
+- Review an exact revision and choose a destination through a native folder picker. The app verifies staged files before renaming the folder. The result contains UTF-8 Markdown, a JSON manifest with the revision and optional target, and numbered attachments. It contains user content and may identify the target account. Export creates no social action.
+- Model setup uses a 20-provider directory and custom HTTPS profiles. The app can send text using supported Responses, Messages and Chat Completions formats after confirmation. Provider credentials use Electron safeStorage with encrypted files under the user profile. No live key or paid request was used for verification. Availability, provider compatibility, costs and OS vault behavior still require real-environment checks.
+- The local agent page scans for 47 catalog entries and variants using paths and available package metadata. A version can be unknown. Discovery never executes a candidate.
+- Browser setup locates a supported installed dsphere-agent 2.1.11 connector, checks its binary against the [pinned build descriptors](../../src/features/setup/connector-build.json) and requests the DSphere instance list over stdio MCP. A missing or unrecognized build leaves local editing available.
+- Accounts includes a separate Work Portal flow for comparing and linking existing records. It permits a local remark, a pull or an explicitly confirmed remark push. After an uncertain write the app blocks duplicate pushes and reads the remote state on preview. A persistent mismatch stays blocked for investigation. This is a limited integration with fixture coverage. It does not create remote accounts, copy credentials, authorize a social identity or collect social activity.
+
+## Change ownership and persistence
+
+One implementer integrated the following scopes in the original local workspace. No Git baseline, independent reviewer, merge or release is recorded.
+
+| Class and owner | Implementation |
+|---|---|
+| Core · desktop runtime | [Dispatch](../../src/main/runtime/core/dispatch.ts) validates a versioned request and checks a static operation. [Operations](../../src/main/runtime/core/operation.ts) validate inputs and active workspace. Window lifetime and deadline signals reach cancellable adapters. |
+| Declaration and composition · runtime maintainer | [Seven registered feature groups](../../src/main/runtime/composition/index.ts) own schemas and behavior. [Bridge types](../../src/shared/api.ts) derive inputs and results from those declarations. Duplicate keys fail registration. |
+| UI and shell · desktop maintainer | [Renderer](../../src/renderer/src/main.tsx) → [isolated preload](../../src/preload/index.ts) → [main-frame IPC and native dialogs](../../src/main/index.ts) → dispatch. The app loads local production assets. No backend service is required. |
+| Feature · Studio | [Workspaces](../../src/features/workspaces/index.ts), [Studio](../../src/features/studio/index.ts), [media](../../src/features/media/index.ts) and [delivery](../../src/features/delivery/index.ts) own local changes, optimistic revision checks, storage readback and separate export. |
+| Feature · integration experiments | [Setup](../../src/features/setup/index.ts), [providers](../../src/features/providers/index.ts) and [Work](../../src/features/work/index.ts) add operations through registration without feature-specific dispatch branches. |
+| Derived output · integrator | Electron Vite embeds the catalogs and a source build marker. The [desktop workflow](../../.github/workflows/desktop.yml) defines validation on macOS and Windows. Generated bundles and local packages stay ignored. |
+
+[SQLite](../../src/main/runtime/core/storage.ts) is shared infrastructure because every feature must agree on workspace isolation and durable revisions. The application user data directory holds `workspace.sqlite` with WAL and foreign keys, plus a separate `vault` directory. The database contains plaintext drafts and media. Schema 1 establishes workspaces and content. Schema 2 adds Work links. Unknown versions are refused. Back up the full profile with the application closed before upgrades. For rollback close the app and restore the previous profile and matching build together. There is no downgrade migration. Never replay an uncertain external operation from a restored profile.
+
+## Verification on macOS arm64
+
+Run from the project root with Node 22.23.5, pnpm 12.21.0 and Electron 44.7.0. No standing test accounts or credentials are needed for local tests.
+
+```sh
+pnpm install --registry=https://registry.npmjs.org --frozen-lockfile
+pnpm lint
+pnpm test
+pnpm smoke
+FREESOCIAL_INTERACTION=1 pnpm smoke
+pnpm exec electron-builder --mac --arm64 --dir --publish never
+pnpm smoke:packaged
+pnpm exec electron-builder --win --x64 --dir --publish never -c.win.signExecutable=false
+```
+
+- All 11 [tests](../../tests) passed after type checking and production compilation. Checks include a built UI with a local DOM harness, bilingual input, platform search, account versions, two independent database connections, a refused write, schema migration, cancellation, stale export, persistence, media bytes, provider consent, registry rejection and Work conflict recovery. The provider and Work tests use test doubles.
+- The native smoke test checks isolation, preload, production file loading and workspace identity across two launches. The optional interaction path uses the tested English macOS layout at a 1440-point window width. It enters bilingual text, saves, renders both media formats, reopens and verifies exported text and file signatures. It supplies a disposable export directory in place of a user-selected path. It does not test an IME composition session or every screen size.
+- With a connected test browser, `FREESOCIAL_INTERACTION=1 FREESOCIAL_CHECK_DSPHERE=1 pnpm smoke` exercised the desktop connection button through the production connector. One online instance was detected. The check records only status and count. It opens no websites.
+- The unpacked macOS application launched twice against an isolated profile and restored the same workspace. The host intermittently logged an Electron helper resource permission warning. The sandbox, preload and persistence checks passed. Node also reported its experimental SQLite warning.
+- Local build marker `1d32301e7e42`. Both packages contained all compiled output files and identical `app.asar` SHA-256 `0d3f82484bb3246ce719643552f6c2eb51b9315657892fa59cb9b70ce9e0ad0e`. The Windows x64 executable was inspected and the ZIP passed `unzip -tq`. Archive SHA-256 was `9cce4755805ae0af874cda346af0b208e48dadb603bf9d7aee545beb3ea1688f`. These are local unsigned artifacts. No Windows machine or hosted CI run was available.
+
+## Defects and verification gaps
+
+- Setup owner · The standalone connector initially missed the online browser because the user temporary directory was absent from the child environment. Discovery must use the same local runtime. [Environment regression](../../tests/connector-discovery.test.ts) checks selective forwarding. A fresh connector check and the native button both found one instance.
+- Work owner · An unknown remote platform could inherit the selected local identity. [Platform regression](../../tests/work-platform.test.ts) initially failed with a missing rejection. The UI and runtime now require one recognized platform match and reject generic aliases, unknown apps and a different platform. Preview and apply tests pass.
+
+| Gate | Status and remaining work |
+|---|---|
+| G0 | PASS for local implementation. The starting workspace contained design material and a working agreement. No production changes, live account edits or distribution were requested. |
+| G1–G2 | PASS for the first local workflow against the existing brief, T01 contract and architecture. Later integration and pilot decisions remain open. |
+| G3 | BLOCKED for independent review. Local composition, schema, type, formatting, build and focused tests passed. |
+| G4 | BLOCKED for both-platform and live integration acceptance. Mac desktop and discovery evidence above is scoped. A controlled DSphere publisher, test organization, provider access and Windows execution are still needed. |
+| G5 | BLOCKED for full integration. Local combined checks passed. No hosted matrix run or independent review has occurred. |
+| G6 | NOT APPLICABLE to this private build. Distribution requires authorization, dependency and [asset review](../../NOTICE.md), signing and release checks. |
+| G7 | PASS for local handoff only. Temporary profiles were removed. Source, records and reproducible commands remain available. |
+
+Next, verify the local workflow on Windows and reserve a controlled DSphere fixture before implementing the first selected-engine publishing path. Automatic local agent execution, social scraping, publication receipts, scheduled delivery, trend collection, post metrics and comments remain outside this build. Every future social operation must use DSphere Browser through dsphere-agent MCP. A selected agent or LLM must drive each publication.

@@ -1,0 +1,191 @@
+import { services } from '../setup/service'
+import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { id, operation, scope, type Context } from '../../main/runtime/core/operation'
+import { setPref, pref, requireThat, transaction } from '../../main/runtime/core/storage'
+import { drafts } from '../studio'
+import { platforms } from '../../shared/catalog'
+import type { AutomationBinding, Snapshot } from '../../shared/types'
+function readBinding(db: Context['db'], brand: string): AutomationBinding | null {
+  if (!brand) return null
+  const raw = pref(db, 'automation_binding:' + brand)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Partial<AutomationBinding>
+    if (typeof parsed.engine === 'string' && typeof parsed.instance === 'string') {
+      return {
+        engine: parsed.engine,
+        instance: parsed.instance,
+        status: parsed.status === 'verified' || parsed.status === 'error' ? parsed.status : 'bound',
+        verifiedAt: typeof parsed.verifiedAt === 'number' ? parsed.verifiedAt : null
+      }
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+function snapshot({ db, active, locale }: Context): Snapshot {
+  return {
+    active,
+    locale,
+    trayMode: pref(db, 'tray_mode') === '1',
+    automationBinding: readBinding(db, active),
+    brands: db.prepare('SELECT id,name FROM brands ORDER BY rowid').all(),
+    drafts: drafts(db, active),
+    accounts: db
+      .prepare(
+        `SELECT a.id,a.platform,a.label,a.handle,w.accountId workId,w.appId application,coalesce(w.instance,b.instance) instance,w.local remark,w.pending,b.instance browserInstance,b.session_status sessionStatus,b.verified_at verifiedAt
+         FROM accounts a
+         LEFT JOIN work_links w ON w.id=a.id AND w.brand=a.brand
+         LEFT JOIN browser_bindings b ON b.id=a.id AND b.brand=a.brand
+         WHERE a.brand=? ORDER BY a.rowid`
+      )
+      .all(active),
+    media: db
+      .prepare('SELECT id,name,mime,length(bytes) size FROM assets WHERE brand=? ORDER BY rowid DESC')
+      .all(active),
+    agentServices: services(db, active),
+    profiles: db
+      .prepare('SELECT id,provider,region,model,baseUrl,protocol,revision FROM profiles WHERE brand=?')
+      .all(active)
+  } as unknown as Snapshot
+}
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[^\p{Cc}]+$/u)
+const accountFields = {
+  ...scope,
+  platform: z.string(),
+  label,
+  handle: z.string().trim().min(1).max(120)
+}
+function publicId(platform: string, handle: string) {
+  const p = platforms.find((p) => p.id === platform)
+  const canonical = handle.normalize('NFKC').replace(/^@/, '').trim().toLowerCase()
+  requireThat(p && canonical && !/[\p{Cc}\/\\]/u.test(canonical))
+  if (p.identifier === 'federated') requireThat(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(canonical))
+  return canonical
+}
+export const workspaces = {
+  'workspace.list': operation(z.strictObject({}), snapshot),
+  'workspace.create': operation(z.strictObject({ name: label }), (c, { name }) => {
+    const key = randomUUID()
+    transaction(c.db, () => {
+      requireThat(
+        c.db.prepare('INSERT OR IGNORE INTO brands VALUES(?,?)').run(key, name).changes,
+        'duplicate'
+      )
+      setPref(c.db, 'active', key)
+    })
+    c.active = key
+    c.changed()
+    return snapshot(c)
+  }),
+  'workspace.select': operation(z.strictObject({ id }), (c, { id }) => {
+    requireThat(c.db.prepare('SELECT id FROM brands WHERE id=?').get(id), 'forbidden')
+    setPref(c.db, 'active', id)
+    c.active = id
+    return snapshot(c)
+  }),
+  'workspace.language': operation(
+    z.strictObject({ locale: z.enum(['en', 'zh-CN']) }),
+    (c, { locale }) => {
+      setPref(c.db, 'locale', locale)
+      c.locale = locale
+      return locale
+    }
+  ),
+  'workspace.tray': operation(z.strictObject({ enabled: z.boolean() }), (c, { enabled }) => {
+    setPref(c.db, 'tray_mode', enabled ? '1' : '0')
+    c.changed()
+    return enabled
+  }),
+  'account.bindBrowser': operation(
+    z.strictObject({ ...scope, id, instance: z.string().min(1).max(180).nullable() }),
+    (c, a) => {
+      requireThat(c.active === a.brand, 'forbidden')
+      requireThat(
+        c.db.prepare('SELECT 1 FROM accounts WHERE brand=? AND id=?').get(a.brand, a.id),
+        'forbidden'
+      )
+      requireThat(
+        !c.db
+          .prepare(
+            "SELECT 1 FROM deliveries WHERE brand=? AND account=? AND state IN ('preparing','uncertain')"
+          )
+          .get(a.brand, a.id),
+        'denied'
+      )
+      transaction(c.db, () => {
+        if (a.instance)
+          c.db
+            .prepare(
+              `INSERT INTO browser_bindings(brand,id,instance,session_status,verified_at) VALUES(?,?,?,'unchecked',NULL)
+               ON CONFLICT(brand,id) DO UPDATE SET instance=excluded.instance,session_status='unchecked',verified_at=NULL`
+            )
+            .run(a.brand, a.id, a.instance)
+        else c.db.prepare('DELETE FROM browser_bindings WHERE brand=? AND id=?').run(a.brand, a.id)
+      })
+      c.changed()
+      return true
+    }
+  ),
+  'account.update': operation(
+    z.strictObject({
+      ...accountFields,
+      id,
+      before: z.strictObject({ label: z.string(), handle: z.string() })
+    }),
+    (c, a) => {
+      requireThat(c.active === a.brand, 'forbidden')
+      const canonical = publicId(a.platform, a.handle)
+      transaction(c.db, () => {
+        const old = c.db
+          .prepare(
+            'SELECT a.platform,a.label,a.handle,w.pending FROM accounts a LEFT JOIN work_links w ON w.brand=a.brand AND w.id=a.id WHERE a.brand=? AND a.id=?'
+          )
+          .get(a.brand, a.id)
+        requireThat(old && old.platform === a.platform, 'forbidden')
+        requireThat(old.label === a.before.label && old.handle === a.before.handle, 'stale')
+        requireThat(
+          !old.pending &&
+            !c.db.prepare('SELECT 1 FROM work_creations WHERE brand=? AND id=?').get(a.brand, a.id),
+          'denied'
+        )
+        requireThat(
+          !c.db
+            .prepare(
+              "SELECT 1 FROM deliveries WHERE brand=? AND account=? AND state IN ('preparing','uncertain','scheduled')"
+            )
+            .get(a.brand, a.id),
+          'denied'
+        )
+        requireThat(
+          c.db
+            .prepare('UPDATE OR IGNORE accounts SET label=?,handle=?,canonical=? WHERE brand=? AND id=?')
+            .run(a.label, a.handle, canonical, a.brand, a.id).changes,
+          'duplicate'
+        )
+      })
+      c.changed()
+      return a.id
+    }
+  ),
+  'account.add': operation(z.strictObject(accountFields), (c, a) => {
+    requireThat(c.active === a.brand, 'forbidden')
+    const key = randomUUID(),
+      canonical = publicId(a.platform, a.handle)
+    requireThat(
+      c.db
+        .prepare('INSERT OR IGNORE INTO accounts VALUES(?,?,?,?,?,?)')
+        .run(key, a.brand, a.platform, a.label, a.handle, canonical).changes,
+      'duplicate'
+    )
+    c.changed()
+    return { id: key, platform: a.platform, label: a.label, handle: a.handle }
+  })
+}

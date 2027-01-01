@@ -1,0 +1,37 @@
+export type Method =
+  | 'agent.work.state'
+  | 'wizard.cancel'
+  | 'wizard.choose'
+  | 'execution.run'
+  | 'execution.wait'
+  | 'execution.stop'
+  | 'artifacts.list'
+  | 'artifact.read'
+  | 'upload'
+  | 'page.open'
+  | 'page.observe'
+  | 'page.markdown'
+  | 'page.find'
+  | 'page.action'
+  | 'page.actions'
+  | 'page.wait'
+  | 'wizard.collect'
+  | 'agent.work.finish'
+  | 'agent.work.step'
+  | 'workflows.list'
+  | 'browser.sessions.list'
+  | 'site.knowledge.record'
+export type Invoke = (method: Method, payload: Record<string, unknown>, key?: string) => Promise<unknown>
+export type Session = <T>(
+  signal: AbortSignal,
+  instance: string,
+  run: (invoke: Invoke) => Promise<T>
+) => Promise<T>
+export type Approval = {
+  purpose: 'publish' | 'draft' | 'watch' | 'start' | 'agent' | 'reply'
+  target: string
+  destination: string
+  description: string
+  engine: string
+  platform?: string
+}

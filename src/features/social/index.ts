@@ -1,0 +1,1268 @@
+import { channelFor, channelProblem } from '../../shared/channels'
+import { readRoutes } from '../../shared/sources'
+import { randomUUID, createHash } from 'node:crypto'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, extname } from 'node:path'
+import { z } from 'zod'
+import { briefKey, id, operation, scope, type Context } from '../../main/runtime/core/operation'
+import { Issue, pref, requireThat, setPref, transaction } from '../../main/runtime/core/storage'
+import { current } from '../studio'
+import { workPlatform, platforms } from '../../shared/catalog'
+import { engine, engineId, planner, type Engine } from './engine'
+import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
+import type { Invoke } from './ports'
+import type { AutomationBinding, SessionStatus } from '../../shared/types'
+export type Link = {
+  platform: string
+  handle: string
+  instance: string
+  accountId: string
+  appId: string
+  baseName: string | null
+  token: string | null
+  pending: string | null
+  label: string
+  bindingKind?: 'work' | 'local'
+}
+type Plan = {
+  id: string
+  brand: string
+  account: string
+  engine: string
+  identity: string
+  binding: string
+}
+type Job = Plan & {
+  doc: string
+  revision: number
+  state: string
+  instance: string
+  due: number
+  reference: string | null
+  evidence: string | null
+  error: string | null
+  created: number
+  attempt: number | null
+  batch_id: string | null
+  mode: string
+}
+type Watch = Plan & {
+  anchor: string | null
+  url: string
+  kind: 'post' | 'trend' | 'account'
+  interval: number
+  due: number | null
+  error: string | null
+  threshold: number | null
+  workflow_id: string | null
+  alert_metric: string | null
+}
+const key = { ...scope, id }
+const mode = z.enum(['post', 'trend', 'account'])
+const deliveryMode = z.enum(['publish', 'draft'])
+const alertMetric = z.enum(['likes', 'views', 'reads', 'comments', 'shares', 'saves']).nullable()
+const interval = z.union([z.literal(0), z.literal(1), z.literal(24)])
+const url = z.string().url().max(1024)
+const threshold = z.number().int().min(1).max(1e9).nullable()
+const sum = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
+function link(c: Context, brand: string, id: string): Link {
+  requireThat(c.active === brand, 'forbidden')
+  const workRecord = c.db
+    .prepare(
+      'SELECT a.platform,a.handle,a.label,w.instance,w.accountId,w.appId,w.baseName,w.token,w.pending FROM accounts a JOIN work_links w ON a.id=w.id AND a.brand=w.brand WHERE a.brand=? AND a.id=?'
+    )
+    .get(brand, id) as Link | undefined
+  if (workRecord) {
+    requireThat(!workRecord.pending && workRecord.token && workRecord.baseName, 'denied')
+    return { ...workRecord, bindingKind: 'work' }
+  }
+  const localRecord = c.db
+    .prepare(
+      'SELECT a.platform,a.handle,a.label,b.instance FROM accounts a JOIN browser_bindings b ON a.id=b.id AND a.brand=b.brand WHERE a.brand=? AND a.id=?'
+    )
+    .get(brand, id) as { platform: string; handle: string; label: string; instance: string } | undefined
+  requireThat(localRecord, 'denied')
+  return {
+    platform: localRecord.platform,
+    handle: localRecord.handle,
+    label: localRecord.label,
+    instance: localRecord.instance,
+    accountId: '',
+    appId: '',
+    baseName: null,
+    token: null,
+    pending: null,
+    bindingKind: 'local'
+  }
+}
+function safeHandle(handle: string, allowSpaces = false) {
+  const clean = handle.normalize('NFKC').replace(/^@/, '').trim()
+  if (!clean || clean.length > 120) return null
+  if (/[\p{Cc}/\\?#&%:@'"<>`]|^\.+|\.\./u.test(clean)) return null
+  if (!allowSpaces && /\s/.test(clean)) return null
+  return clean
+}
+export function siteFor(l: Link): Site {
+  const user = l.handle.replace(/^@/, '').toLowerCase()
+  const accountId = l.accountId || undefined
+  if (l.platform === 'mastodon' && /^[a-z0-9_]+@mastodon\.social$/.test(user)) {
+    return {
+      origin: 'https://mastodon.social',
+      url: 'https://mastodon.social/publish',
+      profile: '/@' + user.split('@')[0],
+      handle: l.handle,
+      accountId
+    }
+  }
+  if (l.platform === 'bluesky' && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(user)) {
+    return {
+      origin: 'https://bsky.app',
+      url: 'https://bsky.app/intent/compose',
+      profile: '/profile/' + user,
+      handle: l.handle,
+      accountId
+    }
+  }
+  const channel = channelFor(l.platform)
+  if (channel) {
+    requireThat(!channel.manual, 'unsupported')
+    const raw = l.handle.replace(/^@/, '').trim()
+    const weixinBiz = l.platform === 'weixin-official' && /^[a-zA-Z0-9_-]{3,118}={1,2}$/.test(raw)
+    const allowSpaces = ['weixin-official', 'xiaohongshu', 'douyin'].includes(l.platform)
+    const handle = weixinBiz ? raw : safeHandle(raw, allowSpaces)
+    requireThat(!!handle && (weixinBiz || !handle.includes('=')))
+    const segment =
+      weixinBiz || /^[a-zA-Z0-9_.-]+$/.test(handle!) ? handle! : encodeURIComponent(handle!)
+    return {
+      origin: channel.origin,
+      url: channel.compose,
+      profile: channel.profile + segment,
+      handle: l.handle,
+      accountId,
+      channel: l.platform
+    }
+  }
+  const route = readRoutes[l.platform]
+  if (route) {
+    const handle = safeHandle(l.handle)
+    requireThat(!!handle && !handle.includes('='))
+    const segment = /^[a-zA-Z0-9_.-]+$/.test(handle!) ? handle! : encodeURIComponent(handle!)
+    const origin = new URL(platforms.find((p) => p.id === l.platform)!.home).origin
+    return {
+      origin,
+      url: origin + route.trend,
+      profile: route.profile + segment,
+      handle: l.handle,
+      accountId,
+      readOnly: l.platform
+    }
+  }
+  throw new Issue('unsupported')
+}
+function watchSite(site: Site, kind: Watch['kind'], url: string) {
+  if (kind === 'account') {
+    const channel = site.channel ? channelFor(site.channel) : undefined
+    const allowed = [channel?.feed, site.origin + site.profile].filter(Boolean) as string[]
+    requireThat(allowed.includes(url), 'unsupported')
+    return { ...site, url }
+  }
+  const trends = site.channel
+    ? [channelFor(site.channel)!.trend]
+    : site.readOnly
+      ? [readRoutes[site.readOnly].trend]
+      : site.profile.startsWith('/@')
+        ? ['/explore', '/explore/tags']
+        : ['/search', '/explore']
+  requireThat(
+    kind === 'post' ? postPath(site, url) : trends.some((path) => url === site.origin + path),
+    'unsupported'
+  )
+  return { ...site, url }
+}
+function validate(c: Context, p: Plan) {
+  const l = link(c, p.brand, p.account)
+  requireThat(sum(l) === p.binding, 'stale')
+  c.signal.throwIfAborted()
+  return l
+}
+async function live(c: Context, p: Plan) {
+  const l = validate(c, p)
+  const e = await engine(c, p.brand, p.engine)
+  requireThat(p.identity === sum(e.signature), 'stale')
+  if (l.bindingKind !== 'local') {
+    const raw = await c.ports.work(c.signal, l.instance, 'get', { accountId: l.accountId })
+    const check = z
+      .object({
+        account: z.object({
+          accountId: z.literal(l.accountId),
+          appId: z.literal(l.appId),
+          appName: z.string(),
+          enabled: z.literal(true),
+          allowedActions: z.array(z.string()),
+          accountName: z.string()
+        })
+      })
+      .safeParse(raw)
+    requireThat(
+      check.success &&
+        check.data.account.accountName === l.baseName &&
+        workPlatform(check.data.account.appName)?.id === l.platform &&
+        check.data.account.allowedActions.includes('open'),
+      'denied'
+    )
+  }
+  validate(c, p)
+  return { e, l, site: c.ports.site(l) }
+}
+function message(
+  l: Link,
+  e: Engine,
+  site: Site,
+  description: string,
+  purpose: 'publish' | 'draft' | 'watch' | 'start' | 'reply'
+) {
+  return {
+    purpose,
+    platform: l.platform,
+    engine: e.destination,
+    target: [l.label, l.handle, l.instance].join(' · '),
+    destination: site.url,
+    description
+  }
+}
+async function track(c: Context, w: Watch) {
+  try {
+    const { e, l, site } = await live(c, w)
+    const dest = {
+      ...watchSite(site, w.kind, w.url),
+      anchor: w.anchor || undefined,
+      workflowId: w.workflow_id || undefined
+    }
+    const data = await c.ports.session(c.signal, l.instance, (run) =>
+      monitor({ run, site: dest, decide: planner(e) }, w.kind)
+    )
+    validate(c, w)
+    persist(c, w, data, l.instance)
+  } catch (err) {
+    c.db
+      .prepare('UPDATE watches SET error=?,interval=0,due=NULL WHERE id=?')
+      .run(err instanceof Issue ? err.code : 'connection', w.id)
+    throw err
+  } finally {
+    c.changed()
+  }
+}
+function commentKey(row: { author: string; body: string; posted: string; remoteId?: string }) {
+  if (row.remoteId) return 'id:' + row.remoteId
+  return sum([row.author.trim().toLowerCase(), row.body.trim().replace(/\s+/g, ' ')])
+}
+function persist(c: Context, w: Watch, data: Observation, instance: string) {
+  const now = Date.now()
+  transaction(c.db, () => {
+    c.db
+      .prepare("INSERT INTO samples VALUES(?,?,?,'dsphere-agent',?,?,?,?,?,?,?)")
+      .run(
+        randomUUID(),
+        w.id,
+        now,
+        w.url,
+        data.revision,
+        instance,
+        w.engine,
+        JSON.stringify({ ...data.metrics, _display: data.display }),
+        JSON.stringify(data.items),
+        Number(data.partial)
+      )
+    for (const row of data.comments)
+      c.db
+        .prepare(
+          `INSERT INTO comments(watch,key,author,body,posted,firstSeen,lastSeen,remote_id)
+           VALUES(?,?,?,?,?,?,?,?)
+           ON CONFLICT(watch,key) DO UPDATE SET posted=excluded.posted,lastSeen=excluded.lastSeen`
+        )
+        .run(w.id, commentKey(row), row.author, row.body, row.posted, now, now, row.remoteId ?? null)
+    // Auto-enroll valid discovered post URLs as manual post monitors when running account discovery.
+    if (w.kind === 'account') {
+      const l = link(c, w.brand, w.account)
+      const site = c.ports.site(l)
+      for (const item of data.items) {
+        if (!item.url) continue
+        try {
+          if (postPath(site, item.url)) saveWatch(c, w, 'post', item.url, 0, null)
+        } catch {
+          // Ignore malformed discovered URLs.
+        }
+      }
+    }
+    c.db
+      .prepare(
+        'UPDATE watches SET error=NULL,due=CASE WHEN interval>0 THEN ?+interval*3600000 END WHERE id=?'
+      )
+      .run(now, w.id)
+  })
+}
+function saveWatch(
+  c: Context,
+  p: Plan,
+  kind: Watch['kind'],
+  url: string,
+  hours: number,
+  limit: number | null,
+  anchor: string | null = null,
+  workflowId: string | null = null,
+  metric: string | null = null
+) {
+  const existing = c.db
+    .prepare('SELECT id FROM watches WHERE brand=? AND account=? AND kind=? AND url=?')
+    .get(p.brand, p.account, kind, url)
+  const id = String(existing?.id || randomUUID())
+  c.db
+    .prepare(
+      `INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity,interval,due,threshold,anchor,workflow_id,alert_metric)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET binding=excluded.binding,engine=excluded.engine,identity=excluded.identity,interval=excluded.interval,due=excluded.due,threshold=excluded.threshold,anchor=excluded.anchor,workflow_id=excluded.workflow_id,alert_metric=excluded.alert_metric,error=NULL`
+    )
+    .run(
+      id,
+      p.brand,
+      kind,
+      url,
+      p.account,
+      p.binding,
+      p.engine,
+      p.identity,
+      hours,
+      hours ? Date.now() + hours * 3600000 : null,
+      limit,
+      anchor,
+      workflowId,
+      metric
+    )
+  return id
+}
+function receipt(c: Context, j: Job, r: { url: string; revision: string; drafted?: boolean }) {
+  transaction(c.db, () => {
+    const nextState = r.drafted ? 'drafted' : 'verified'
+    requireThat(
+      c.db
+        .prepare(
+          "UPDATE deliveries SET state=?,reference=?,evidence=?,error=NULL WHERE id=? AND state='uncertain'"
+        )
+        .run(nextState, r.url, r.revision, j.id).changes,
+      'stale'
+    )
+    if (!r.drafted) saveWatch(c, j, 'post', r.url, 0, null)
+  })
+}
+function job(c: Context, brand: string, id: string) {
+  const j = c.db.prepare('SELECT * FROM deliveries WHERE brand=? AND id=?').get(brand, id) as
+    Job | undefined
+  requireThat(j, 'forbidden')
+  return j
+}
+function watch(c: Context, brand: string, id: string) {
+  const w = c.db.prepare('SELECT * FROM watches WHERE brand=? AND id=?').get(brand, id) as
+    Watch | undefined
+  requireThat(w, 'forbidden')
+  return w
+}
+async function deliver(c: Context, j: Job, skipStartPrompt = false) {
+  const { db } = c
+  const attempt = Date.now()
+  requireThat(
+    db
+      .prepare(
+        "UPDATE deliveries SET state='preparing',attempt=? WHERE id=? AND state='scheduled' AND due<=?"
+      )
+      .run(attempt, j.id, attempt).changes,
+    'stale'
+  )
+  let dir = ''
+  const targetMode: 'publish' | 'draft' = j.mode === 'draft' ? 'draft' : 'publish'
+  try {
+    requireThat(attempt - j.due < 1800000, 'stale')
+    const { e, l, site } = await live(c, j)
+    const draft = current(db, j.brand, j.doc, j.revision)
+    const channel = channelFor(l.platform)
+    const files = draft.attachments.map((id) =>
+      String(db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(j.brand, id)?.mime)
+    )
+    if (channel) requireThat(!channelProblem(channel, draft.body, draft.title, files))
+    const stage = async (run: Invoke) => {
+      dir = await mkdtemp(join(tmpdir(), 'freesocial-send-'))
+      const uploads: string[] = []
+      for (const id of draft.attachments) {
+        const file = db.prepare('SELECT name,bytes FROM assets WHERE brand=? AND id=?').get(j.brand, id)
+        requireThat(file && file.bytes instanceof Uint8Array, 'storage')
+        const path = join(dir, id + extname(String(file.name)))
+        await writeFile(path, file.bytes, { mode: 0o600, flag: 'wx' })
+        uploads.push(z.object({ uploadId: z.string() }).parse(await run('upload', { path })).uploadId)
+      }
+      return uploads
+    }
+    const result = await c.ports.session(c.signal, l.instance, (run) =>
+      publish(
+        { site, run, decide: planner(e) },
+        draft.body,
+        async () => {
+          if (!skipStartPrompt && j.due === j.created && targetMode === 'publish')
+            requireThat(
+              await c.ports.approve(
+                message(l, e, site, (channel?.title ? draft.title + '\n' : '') + draft.body, 'start')
+              ),
+              'canceled'
+            )
+          await live(c, j)
+          current(db, j.brand, j.doc, j.revision)
+          validate(c, j)
+          requireThat(
+            db
+              .prepare("UPDATE deliveries SET state='uncertain' WHERE id=? AND state='preparing'")
+              .run(j.id).changes,
+            'stale'
+          )
+          return j.id
+        },
+        draft.attachments.length ? () => stage(run) : undefined,
+        files,
+        channel?.title ? draft.title : undefined,
+        targetMode
+      )
+    )
+    receipt(c, j, result)
+  } catch (e) {
+    const code = e instanceof Issue ? e.code : 'connection'
+    const nextState = code === 'needs-auth' ? 'needs_user' : 'blocked'
+    db.prepare(
+      "UPDATE deliveries SET state=CASE WHEN state='preparing' THEN ? ELSE state END,error=? WHERE id=?"
+    ).run(nextState, code, j.id)
+    throw e
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true })
+    c.changed()
+  }
+}
+function summary(c: Context, brand: string) {
+  const jobs = c.db
+    .prepare('SELECT * FROM deliveries WHERE brand=? ORDER BY created DESC LIMIT 100')
+    .all(brand) as Job[]
+  const watches = (
+    c.db.prepare('SELECT * FROM watches WHERE brand=? ORDER BY rowid DESC').all(brand) as Watch[]
+  ).map((w) => {
+    const history = c.db
+      .prepare(
+        'SELECT id,at,revision,partial,metrics,items FROM samples WHERE watch=? ORDER BY at DESC LIMIT 30'
+      )
+      .all(w.id)
+      .map((r) => {
+        const { _display: display, ...metrics } = JSON.parse(String(r.metrics))
+        return {
+          at: Number(r.at),
+          revision: String(r.revision),
+          partial: !!r.partial,
+          metrics: metrics as Observation['metrics'],
+          display: display as Observation['display'],
+          items: JSON.parse(String(r.items)) as Observation['items']
+        }
+      })
+    const comments = c.db
+      .prepare(
+        'SELECT key,author,body,posted,seen,firstSeen,lastSeen FROM comments WHERE watch=? ORDER BY firstSeen DESC LIMIT 100'
+      )
+      .all(w.id) as Array<{
+      key: string
+      author: string
+      body: string
+      posted: string
+      seen: number
+      firstSeen: number
+      lastSeen: number | null
+    }>
+    return { ...w, history, comments }
+  })
+  return { jobs, watches }
+}
+function enqueue<T>(
+  c: Context,
+  meta: {
+    id: string
+    brand: string
+    kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply'
+    account: string
+    instance: string
+  },
+  fn: (c: Context) => Promise<T>
+) {
+  return c.queue.enqueue(meta, c.signal, (signal) => {
+    const scoped = Object.create(c) as Context
+    Object.defineProperty(scoped, 'signal', { value: signal })
+    return fn(scoped)
+  })
+}
+function validatePayloadForAccount(
+  c: Context,
+  brand: string,
+  platform: string,
+  title: string,
+  body: string,
+  attachments: string[]
+) {
+  requireThat(body.trim())
+  const channel = channelFor(platform)
+  if (channel) {
+    const files = attachments.map((assetId) =>
+      String(c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(brand, assetId)?.mime)
+    )
+    requireThat(!channelProblem(channel, body, title, files))
+  } else {
+    requireThat(
+      Array.from(body).length <= (platform === 'bluesky' ? 300 : 500) && attachments.length <= 4
+    )
+  }
+}
+export const social = {
+  'social.list': operation(z.strictObject(scope), (c, a) => summary(c, a.brand)),
+  'social.scheduleAll': operation(z.strictObject({}), (c) => {
+    const deliveries = c.db
+      .prepare(
+        `SELECT d.id,d.brand,b.name brandName,d.account,a.platform,a.label accountLabel,a.handle,d.engine,d.due,d.state,d.mode,d.batch_id
+         FROM deliveries d
+         JOIN brands b ON b.id=d.brand
+         JOIN accounts a ON a.brand=d.brand AND a.id=d.account
+         WHERE d.state IN ('scheduled','needs_user','preparing','uncertain')
+         ORDER BY d.due ASC LIMIT 100`
+      )
+      .all() as Array<{
+      id: string
+      brand: string
+      brandName: string
+      account: string
+      platform: string
+      accountLabel: string
+      handle: string
+      engine: string
+      due: number
+      state: string
+      mode: string
+      batch_id: string | null
+    }>
+    const watches = c.db
+      .prepare(
+        `SELECT w.id,w.brand,b.name brandName,w.account,a.platform,a.label accountLabel,a.handle,w.kind,w.url,w.engine,w.interval,w.due,w.error
+         FROM watches w
+         JOIN brands b ON b.id=w.brand
+         JOIN accounts a ON a.brand=w.brand AND a.id=w.account
+         WHERE w.interval > 0
+         ORDER BY w.due ASC LIMIT 100`
+      )
+      .all() as Array<{
+      id: string
+      brand: string
+      brandName: string
+      account: string
+      platform: string
+      accountLabel: string
+      handle: string
+      kind: 'post' | 'trend' | 'account'
+      url: string
+      engine: string
+      interval: number
+      due: number | null
+      error: string | null
+    }>
+    return { deliveries, watches, activeJobs: c.queue.list() }
+  }),
+  'account.verifySession': operation(z.strictObject(key), async (c, a) => {
+    const l = link(c, a.brand, a.id)
+    const site = c.ports.site(l)
+    const browser = await c.ports.detect(c.signal)
+    let status: SessionStatus = 'offline'
+    if (browser.instances.some((inst) => inst.id === l.instance)) {
+      try {
+        const raw = await c.ports.session(c.signal, l.instance, (run) =>
+          run('browser.sessions.list', { site: site.origin })
+        )
+        const parsed = z
+          .object({
+            sessions: z
+              .array(
+                z
+                  .object({ status: z.string().optional(), signedIn: z.boolean().optional() })
+                  .passthrough()
+              )
+              .optional(),
+            status: z.string().optional()
+          })
+          .safeParse(raw)
+        if (
+          parsed.success &&
+          (parsed.data.status === 'signed-in' ||
+            parsed.data.sessions?.some((s) => s.status === 'signed-in' || s.signedIn === true))
+        )
+          status = 'signed-in'
+        else status = 'signed-out'
+      } catch {
+        status = 'offline'
+      }
+    }
+    const now = Date.now()
+    c.db
+      .prepare(
+        `INSERT INTO browser_bindings(brand,id,instance,session_status,verified_at) VALUES(?,?,?,?,?)
+         ON CONFLICT(brand,id) DO UPDATE SET instance=excluded.instance,session_status=excluded.session_status,verified_at=excluded.verified_at`
+      )
+      .run(a.brand, a.id, l.instance, status, now)
+    c.changed()
+    return { status, verifiedAt: now }
+  }),
+  'delivery.approve': operation(
+    z.strictObject({
+      ...briefKey,
+      account: id,
+      engine: engineId,
+      instance: z.string(),
+      audience: z.literal('public'),
+      due: z.number().int().nullable(),
+      permitted: z.literal(true),
+      mode: deliveryMode.optional().default('publish')
+    }),
+    async (c, a) => {
+      const l = link(c, a.brand, a.account),
+        site = c.ports.site(l)
+      requireThat(!site.readOnly, 'unsupported')
+      const draft = current(c.db, a.brand, a.id, a.revision)
+      const channel = channelFor(l.platform)
+      requireThat(draft.account === a.account && a.instance === l.instance && draft.body.trim())
+      if (a.mode === 'draft') requireThat(channel?.draft, 'unsupported')
+      validatePayloadForAccount(c, a.brand, l.platform, draft.title, draft.body, draft.attachments)
+      const e = await engine(c, a.brand, a.engine)
+      const when = a.due ? new Date(a.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '现在'
+      const description = [
+        when,
+        ...(channel?.title ? [draft.title] : []),
+        draft.body,
+        ...draft.attachments.map((id) =>
+          String(c.db.prepare('SELECT name FROM assets WHERE id=?').get(id)?.name)
+        )
+      ].join('\n')
+      requireThat(
+        await c.ports.approve(
+          message(l, e, site, description, a.mode === 'draft' ? 'draft' : 'publish')
+        ),
+        'canceled'
+      )
+      const created = Date.now()
+      requireThat(a.due === null || a.due > created, 'stale')
+      current(c.db, a.brand, a.id, a.revision)
+      requireThat(sum(link(c, a.brand, a.account)) === sum(l), 'stale')
+      c.signal.throwIfAborted()
+      const deliveryId = randomUUID()
+      requireThat(
+        c.db
+          .prepare(
+            `INSERT OR IGNORE INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,mode) VALUES(?,?,?,?,?,?,?,?,?,?,'scheduled',?,?)`
+          )
+          .run(
+            deliveryId,
+            a.brand,
+            a.id,
+            a.revision,
+            a.account,
+            sum(l),
+            a.engine,
+            sum(e.signature),
+            l.instance,
+            a.due ?? created,
+            created,
+            a.mode
+          ).changes,
+        'duplicate'
+      )
+      if (!a.due)
+        await enqueue(
+          c,
+          {
+            id: deliveryId,
+            brand: a.brand,
+            kind: a.mode,
+            account: a.account,
+            instance: l.instance
+          },
+          (scoped) => deliver(scoped, job(scoped, a.brand, deliveryId))
+        )
+      c.changed()
+      return deliveryId
+    }
+  ),
+  'delivery.approveBatch': operation(
+    z.strictObject({
+      ...scope,
+      title: z.string().max(240),
+      body: z.string().min(1).max(250000),
+      attachments: z.array(id).max(12),
+      audience: z.literal('public'),
+      permitted: z.literal(true),
+      targets: z
+        .array(
+          z.strictObject({
+            account: id,
+            engine: engineId,
+            instance: z.string().min(1).max(180),
+            mode: deliveryMode.default('publish'),
+            due: z.number().int().nullable(),
+            customTitle: z.string().max(240).optional(),
+            customBody: z.string().max(250000).optional()
+          })
+        )
+        .min(1)
+        .max(12)
+    }),
+    async (c, a) => {
+      requireThat(new Set(a.targets.map((t) => t.account)).size === a.targets.length, 'duplicate')
+      for (const asset of a.attachments)
+        requireThat(
+          c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(a.brand, asset),
+          'forbidden'
+        )
+      const prepared: Array<{
+        t: (typeof a.targets)[number]
+        l: Link
+        site: Site
+        e: Engine
+        title: string
+        body: string
+      }> = []
+      for (const t of a.targets) {
+        const l = link(c, a.brand, t.account)
+        requireThat(t.instance === l.instance, 'stale')
+        const site = c.ports.site(l)
+        requireThat(!site.readOnly, 'unsupported')
+        const channel = channelFor(l.platform)
+        if (t.mode === 'draft') requireThat(channel?.draft, 'unsupported')
+        const title = t.customTitle ?? a.title
+        const body = t.customBody ?? a.body
+        validatePayloadForAccount(c, a.brand, l.platform, title, body, a.attachments)
+        const e = await engine(c, a.brand, t.engine)
+        prepared.push({ t, l, site, e, title, body })
+      }
+      const summaryLines = prepared.map(
+        ({ t, l, e }) =>
+          `${l.label} (${l.platform}) · ${t.mode === 'draft' ? 'Draft' : 'Public'} · ${e.destination} · ${t.due ? new Date(t.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '现在'}`
+      )
+      requireThat(
+        await c.ports.approve({
+          purpose: prepared.every((p) => p.t.mode === 'draft') ? 'draft' : 'publish',
+          platform: prepared[0].l.platform,
+          engine: prepared.map((p) => p.e.destination).join(', '),
+          target: `${prepared.length} accounts`,
+          destination: prepared.map((p) => p.site.url).join('\n'),
+          description: summaryLines.join('\n') + '\n\n' + a.body.slice(0, 400)
+        }),
+        'canceled'
+      )
+      const created = Date.now()
+      const batchId = randomUUID()
+      const sourceDocId = randomUUID()
+      const createdJobs: Array<{
+        id: string
+        account: string
+        instance: string
+        immediate: boolean
+        mode: 'publish' | 'draft'
+      }> = []
+      transaction(c.db, () => {
+        c.db.prepare('INSERT INTO documents VALUES(?,?,NULL,NULL)').run(sourceDocId, a.brand)
+        c.db
+          .prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,NULL)')
+          .run(a.brand, sourceDocId, 1, a.title, a.body, created, JSON.stringify(a.attachments))
+        for (const p of prepared) {
+          requireThat(p.t.due === null || p.t.due > created, 'stale')
+          requireThat(sum(link(c, a.brand, p.t.account)) === sum(p.l), 'stale')
+          const docId = randomUUID()
+          c.db
+            .prepare('INSERT INTO documents VALUES(?,?,?,?)')
+            .run(docId, a.brand, sourceDocId, p.t.account)
+          c.db
+            .prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,NULL)')
+            .run(a.brand, docId, 1, p.title, p.body, created, JSON.stringify(a.attachments))
+          const deliveryId = randomUUID()
+          requireThat(
+            c.db
+              .prepare(
+                `INSERT OR IGNORE INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,batch_id,mode) VALUES(?,?,?,?,?,?,?,?,?,?,'scheduled',?,?,?)`
+              )
+              .run(
+                deliveryId,
+                a.brand,
+                docId,
+                1,
+                p.t.account,
+                sum(p.l),
+                p.t.engine,
+                sum(p.e.signature),
+                p.l.instance,
+                p.t.due ?? created,
+                created,
+                batchId,
+                p.t.mode
+              ).changes,
+            'duplicate'
+          )
+          createdJobs.push({
+            id: deliveryId,
+            account: p.t.account,
+            instance: p.l.instance,
+            immediate: p.t.due === null,
+            mode: p.t.mode
+          })
+        }
+      })
+      c.changed()
+      const outcomes = await Promise.all(
+        createdJobs.map(async (item) => {
+          if (!item.immediate) return { id: item.id, account: item.account, state: 'scheduled' }
+          try {
+            await enqueue(
+              c,
+              {
+                id: item.id,
+                brand: a.brand,
+                kind: item.mode,
+                account: item.account,
+                instance: item.instance
+              },
+              (scoped) => deliver(scoped, job(scoped, a.brand, item.id), true)
+            )
+            const done = job(c, a.brand, item.id)
+            return { id: item.id, account: item.account, state: done.state }
+          } catch (err) {
+            const failed = job(c, a.brand, item.id)
+            return {
+              id: item.id,
+              account: item.account,
+              state: failed.state,
+              error: err instanceof Issue ? err.code : 'connection'
+            }
+          }
+        })
+      )
+      return { batchId, jobs: outcomes }
+    }
+  ),
+  'delivery.resume': operation(z.strictObject(key), async (c, a) => {
+    const j = job(c, a.brand, a.id)
+    requireThat(j.state === 'needs_user', 'denied')
+    const now = Date.now()
+    requireThat(
+      c.db
+        .prepare(
+          "UPDATE deliveries SET state='scheduled',due=?,error=NULL WHERE brand=? AND id=? AND state='needs_user'"
+        )
+        .run(now, a.brand, a.id).changes,
+      'stale'
+    )
+    const resumed = job(c, a.brand, a.id)
+    await enqueue(
+      c,
+      {
+        id: resumed.id,
+        brand: a.brand,
+        kind: resumed.mode === 'draft' ? 'draft' : 'publish',
+        account: resumed.account,
+        instance: resumed.instance
+      },
+      (scoped) => deliver(scoped, resumed, true)
+    )
+    return true
+  }),
+  'delivery.cancel': operation(z.strictObject(key), (c, a) => {
+    c.queue.cancel(a.id)
+    requireThat(
+      c.db
+        .prepare(
+          "UPDATE deliveries SET state='cancelled' WHERE brand=? AND id=? AND state IN ('scheduled','preparing','needs_user')"
+        )
+        .run(a.brand, a.id).changes,
+      'stale'
+    )
+    c.changed()
+    return true
+  }),
+  'delivery.verify': operation(z.strictObject({ ...key, url }), async (c, a) => {
+    const j = job(c, a.brand, a.id)
+    requireThat(j.state === 'uncertain', 'denied')
+    const { l, e, site } = await live(c, j)
+    requireThat(postPath(site, a.url), 'denied')
+    const doc = c.db
+      .prepare('SELECT title,body,attachments FROM revisions WHERE brand=? AND id=? AND revision=?')
+      .get(j.brand, j.doc, j.revision)
+    const result = await enqueue(
+      c,
+      { id: 'verify:' + j.id, brand: a.brand, kind: 'verify', account: j.account, instance: l.instance },
+      (scoped) =>
+        scoped.ports.session(scoped.signal, l.instance, (run) =>
+          verify(
+            { run, decide: planner(e), site: { ...site, url: a.url } },
+            String(doc?.body),
+            JSON.parse(String(doc?.attachments)).length,
+            channelFor(l.platform)?.title ? String(doc?.title) : undefined
+          )
+        )
+    )
+    receipt(c, j, result)
+    c.changed()
+    return true
+  }),
+  'watch.save': operation(
+    z.strictObject({
+      ...scope,
+      account: id,
+      engine: engineId,
+      kind: mode,
+      url,
+      interval,
+      threshold,
+      alertMetric: alertMetric.optional(),
+      workflowId: z.string().trim().max(120).nullable().optional(),
+      anchor: z.string().trim().max(90).optional(),
+      permitted: z.literal(true)
+    }),
+    async (c, a) => {
+      const l = link(c, a.brand, a.account),
+        site = watchSite(c.ports.site(l), a.kind, a.url)
+      const e = await engine(c, a.brand, a.engine)
+      const p = { ...a, id: randomUUID(), binding: sum(l), identity: sum(e.signature) }
+      requireThat(
+        await c.ports.approve(
+          message(
+            l,
+            e,
+            site,
+            a.interval
+              ? c.locale === 'en'
+                ? 'Repeat every ' + a.interval + ' hours'
+                : '每 ' + a.interval + ' 小时刷新'
+              : c.locale === 'en'
+                ? 'Read once'
+                : '读取一次',
+            'watch'
+          )
+        ),
+        'canceled'
+      )
+      validate(c, p)
+      const watchId = saveWatch(
+        c,
+        p,
+        a.kind,
+        a.url,
+        a.interval,
+        a.threshold,
+        a.anchor || null,
+        a.workflowId || null,
+        a.alertMetric || (a.threshold ? 'likes' : null)
+      )
+      await enqueue(
+        c,
+        {
+          id: 'watch:' + watchId,
+          brand: a.brand,
+          kind: a.kind === 'account' ? 'discover' : 'watch',
+          account: a.account,
+          instance: l.instance
+        },
+        (scoped) => track(scoped, watch(scoped, a.brand, watchId))
+      )
+      return watchId
+    }
+  ),
+  'watch.refresh': operation(z.strictObject(key), async (c, a) => {
+    const w = watch(c, a.brand, a.id)
+    const l = link(c, a.brand, w.account)
+    await enqueue(
+      c,
+      {
+        id: 'watch:' + w.id,
+        brand: a.brand,
+        kind: w.kind === 'account' ? 'discover' : 'watch',
+        account: w.account,
+        instance: l.instance
+      },
+      (scoped) => track(scoped, w)
+    )
+    return true
+  }),
+  'watch.pause': operation(z.strictObject(key), (c, a) => {
+    requireThat(
+      c.db.prepare('UPDATE watches SET interval=0,due=NULL WHERE brand=? AND id=?').run(a.brand, a.id)
+        .changes
+    )
+    c.changed()
+    return true
+  }),
+  'comment.seen': operation(z.strictObject({ ...key, key: z.string() }), (c, a) => {
+    watch(c, a.brand, a.id)
+    requireThat(
+      c.db.prepare('UPDATE comments SET seen=1 WHERE watch=? AND key=?').run(a.id, a.key).changes
+    )
+    c.changed()
+    return true
+  }),
+  'comment.seenAll': operation(z.strictObject({ ...scope, id: id.optional() }), (c, a) => {
+    if (a.id) {
+      watch(c, a.brand, a.id)
+      c.db.prepare('UPDATE comments SET seen=1 WHERE watch=? AND seen=0').run(a.id)
+    } else {
+      c.db
+        .prepare(
+          'UPDATE comments SET seen=1 WHERE seen=0 AND watch IN (SELECT id FROM watches WHERE brand=?)'
+        )
+        .run(a.brand)
+    }
+    c.changed()
+    return true
+  }),
+  'comment.reply': operation(
+    z.strictObject({
+      ...key,
+      commentKey: z.string().min(1),
+      engine: engineId,
+      text: z.string().trim().min(1).max(1000),
+      permitted: z.literal(true)
+    }),
+    async (c, a) => {
+      const w = watch(c, a.brand, a.id)
+      requireThat(w.kind === 'post', 'unsupported')
+      const comment = c.db
+        .prepare('SELECT author,body FROM comments WHERE watch=? AND key=?')
+        .get(w.id, a.commentKey)
+      requireThat(comment, 'forbidden')
+      const l = link(c, a.brand, w.account)
+      const site = { ...c.ports.site(l), url: w.url }
+      requireThat(!site.readOnly && postPath(site, w.url), 'unsupported')
+      const e = await engine(c, a.brand, a.engine)
+      requireThat(
+        await c.ports.approve(
+          message(
+            l,
+            e,
+            site,
+            `${String(comment.author)}: ${String(comment.body).slice(0, 120)}\n→ ${a.text}`,
+            'reply'
+          )
+        ),
+        'canceled'
+      )
+      const replyId = 'reply:' + randomUUID()
+      const result = await enqueue(
+        c,
+        { id: replyId, brand: a.brand, kind: 'reply', account: w.account, instance: l.instance },
+        (scoped) =>
+          scoped.ports.session(scoped.signal, l.instance, (run) =>
+            replyToPost({ run, decide: planner(e), site }, a.text, async () => replyId)
+          )
+      )
+      c.db.prepare('UPDATE comments SET seen=1 WHERE watch=? AND key=?').run(w.id, a.commentKey)
+      c.changed()
+      return result
+    }
+  ),
+  'social.next': operation(
+    z.strictObject(scope),
+    (c, a) =>
+      !!c.db
+        .prepare(
+          "SELECT id FROM deliveries WHERE brand=? AND state='scheduled' AND due<=? UNION ALL SELECT id FROM watches WHERE brand=? AND due<=? AND interval>0 LIMIT 1"
+        )
+        .get(a.brand, Date.now(), a.brand, Date.now())
+  ),
+  'social.due': operation(z.strictObject(scope), async (c, a) => {
+    const now = Date.now()
+    const next = c.db
+      .prepare(
+        "SELECT * FROM deliveries WHERE brand=? AND state='scheduled' AND due<=? ORDER BY due LIMIT 1"
+      )
+      .get(a.brand, now) as Job | undefined
+    if (next) {
+      await enqueue(
+        c,
+        {
+          id: next.id,
+          brand: a.brand,
+          kind: next.mode === 'draft' ? 'draft' : 'publish',
+          account: next.account,
+          instance: next.instance
+        },
+        (scoped) => deliver(scoped, next)
+      )
+      return true
+    }
+    const w = c.db
+      .prepare('SELECT * FROM watches WHERE brand=? AND due<=? AND interval>0 ORDER BY due LIMIT 1')
+      .get(a.brand, now) as Watch | undefined
+    if (!w) return false
+    const l = link(c, a.brand, w.account)
+    await enqueue(
+      c,
+      {
+        id: 'watch:' + w.id,
+        brand: a.brand,
+        kind: w.kind === 'account' ? 'discover' : 'watch',
+        account: w.account,
+        instance: l.instance
+      },
+      (scoped) => track(scoped, w)
+    )
+    return true
+  }),
+  'automation.bind': operation(
+    z.strictObject({
+      ...scope,
+      engine: engineId.nullable(),
+      instance: z.string().trim().min(1).max(180).nullable()
+    }),
+    async (c, a) => {
+      const settingKey = 'automation_binding:' + a.brand
+      if (!a.engine || !a.instance) {
+        c.db.prepare('DELETE FROM settings WHERE name=?').run(settingKey)
+        c.changed()
+        return null
+      }
+      await engine(c, a.brand, a.engine)
+      const binding: AutomationBinding = {
+        engine: a.engine,
+        instance: a.instance,
+        status: 'bound',
+        verifiedAt: null
+      }
+      setPref(c.db, settingKey, JSON.stringify(binding))
+      c.changed()
+      return binding
+    }
+  ),
+  'automation.test': operation(z.strictObject(scope), async (c, a) => {
+    const settingKey = 'automation_binding:' + a.brand
+    const raw = pref(c.db, settingKey)
+    requireThat(raw, 'denied')
+    const binding = JSON.parse(raw) as AutomationBinding
+    try {
+      const browser = await c.ports.detect(c.signal)
+      const inst = browser.instances.find((x) => x.id === binding.instance)
+      requireThat(inst, 'connection')
+      const e = await engine(c, a.brand, binding.engine)
+      const decide = planner(e)
+      const answer = await decide(
+        'Confirm readiness to drive dsphere-agent MCP in DSphere Browser without opening any website',
+        ['ready'],
+        { instance: inst.name, transport: 'dsphere-agent-mcp' }
+      )
+      requireThat(answer === 'ready', 'denied')
+      const verifiedAt = Date.now()
+      const next: AutomationBinding = { ...binding, status: 'verified', verifiedAt }
+      setPref(c.db, settingKey, JSON.stringify(next))
+      c.changed()
+      return {
+        status: 'verified' as const,
+        verifiedAt,
+        engine: e.destination,
+        instanceName: inst.name
+      }
+    } catch (err) {
+      setPref(c.db, settingKey, JSON.stringify({ ...binding, status: 'error' }))
+      c.changed()
+      throw err
+    }
+  }),
+  'automation.sync': operation(z.strictObject(scope), async (c, a) => {
+    const settingKey = 'automation_binding:' + a.brand
+    const raw = pref(c.db, settingKey)
+    requireThat(raw, 'denied')
+    const binding = JSON.parse(raw) as AutomationBinding
+    const browser = await c.ports.detect(c.signal)
+    const inst = browser.instances.find((x) => x.id === binding.instance)
+    requireThat(inst, 'connection')
+    await engine(c, a.brand, binding.engine)
+    const accounts = c.db
+      .prepare(
+        `SELECT a.id,a.platform,a.handle,a.label,coalesce(w.instance,b.instance) instance
+         FROM accounts a
+         LEFT JOIN work_links w ON w.id=a.id AND w.brand=a.brand
+         LEFT JOIN browser_bindings b ON b.id=a.id AND b.brand=a.brand
+         WHERE a.brand=? AND coalesce(w.instance,b.instance)=?`
+      )
+      .all(a.brand, binding.instance) as Array<{
+      id: string
+      platform: string
+      handle: string
+      label: string
+      instance: string
+    }>
+    let verifiedAccounts = 0
+    for (const acc of accounts) {
+      if (channelFor(acc.platform)?.manual) continue
+      let status: SessionStatus = 'offline'
+      try {
+        const l = link(c, a.brand, acc.id)
+        const site = c.ports.site(l)
+        const sessionRaw = await c.ports.session(c.signal, binding.instance, (run) =>
+          run('browser.sessions.list', { site: site.origin })
+        )
+        const parsed = z
+          .object({
+            sessions: z
+              .array(
+                z
+                  .object({ status: z.string().optional(), signedIn: z.boolean().optional() })
+                  .passthrough()
+              )
+              .optional(),
+            status: z.string().optional()
+          })
+          .safeParse(sessionRaw)
+        status =
+          parsed.success &&
+          (parsed.data.status === 'signed-in' ||
+            parsed.data.sessions?.some((s) => s.status === 'signed-in' || s.signedIn === true))
+            ? 'signed-in'
+            : 'signed-out'
+        verifiedAccounts++
+      } catch {
+        status = 'offline'
+      }
+      c.db
+        .prepare(
+          `INSERT INTO browser_bindings(brand,id,instance,session_status,verified_at) VALUES(?,?,?,?,?)
+           ON CONFLICT(brand,id) DO UPDATE SET instance=excluded.instance,session_status=excluded.session_status,verified_at=excluded.verified_at`
+        )
+        .run(a.brand, acc.id, binding.instance, status, Date.now())
+    }
+    const watches = c.db
+      .prepare('SELECT * FROM watches WHERE brand=? ORDER BY rowid DESC LIMIT 10')
+      .all(a.brand) as Watch[]
+    let refreshedWatches = 0
+    let failedWatches = 0
+    for (const w of watches) {
+      try {
+        const l = link(c, a.brand, w.account)
+        if (l.instance !== binding.instance) continue
+        await enqueue(
+          c,
+          {
+            id: 'sync:' + w.id,
+            brand: a.brand,
+            kind: w.kind === 'account' ? 'discover' : 'watch',
+            account: w.account,
+            instance: l.instance
+          },
+          (scoped) => track(scoped, w)
+        )
+        refreshedWatches++
+      } catch {
+        failedWatches++
+      }
+    }
+    c.changed()
+    return { verifiedAccounts, refreshedWatches, failedWatches }
+  })
+}

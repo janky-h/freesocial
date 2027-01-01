@@ -1,0 +1,123 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { commands } from '../composition'
+import { Issue, pref, requireThat } from './storage'
+import type { Context, Ports } from './operation'
+import type { Key, Reply } from '../../../shared/api'
+import type { ActiveJob, Locale } from '../../../shared/types'
+import { InstanceQueue } from './queue'
+import { z } from 'zod'
+const request = z.strictObject({ v: z.literal(1), op: z.string().max(80), data: z.unknown() })
+export class Runtime {
+  readonly state: Context
+  readonly queue: InstanceQueue
+  private lifetime = new AbortController()
+  private running = new Set<AbortController>()
+  cancel(jobId?: string) {
+    if (jobId) {
+      this.queue.cancel(jobId)
+      return
+    }
+    this.queue.cancelAll()
+    for (const task of this.running) task.abort()
+  }
+  constructor(
+    db: DatabaseSync,
+    ports: Ports,
+    private readonly onChanged: (brand: string) => void,
+    locale: Locale = 'en',
+    onJobs: (jobs: ActiveJob[]) => void = () => {}
+  ) {
+    const stored = pref(db, 'locale')
+    this.queue = new InstanceQueue(onJobs)
+    this.state = {
+      db,
+      ports,
+      queue: this.queue,
+      locale: stored === 'zh-CN' || stored === 'en' ? stored : locale,
+      active: pref(db, 'active') ?? '',
+      signal: this.lifetime.signal,
+      changed: () => this.onChanged(this.state.active)
+    }
+  }
+  dispose() {
+    this.queue.cancelAll()
+    this.lifetime.abort()
+  }
+  async dispatchForBrand<K extends Key>(brand: string, op: K, data: unknown): Promise<Reply<unknown>> {
+    const task = new AbortController()
+    this.running.add(task)
+    try {
+      requireThat(Object.hasOwn(commands, op), 'forbidden')
+      const c = Object.create(this.state) as Context
+      Object.defineProperties(c, {
+        active: { value: brand, enumerable: true },
+        locale: {
+          get: () => this.state.locale,
+          set: (v: Locale) => {
+            this.state.locale = v
+          }
+        },
+        changed: { value: () => this.onChanged(brand) },
+        signal: {
+          value: AbortSignal.any([this.lifetime.signal, task.signal, AbortSignal.timeout(300000)])
+        }
+      })
+      const result = await commands[op].invoke(c, data)
+      return { ok: true, result }
+    } catch (e) {
+      return {
+        ok: false,
+        error:
+          e instanceof Issue
+            ? e.code
+            : e instanceof Error && e.name === 'AbortError'
+              ? 'canceled'
+              : 'storage'
+      }
+    } finally {
+      this.running.delete(task)
+    }
+  }
+  async dispatch(raw: unknown): Promise<Reply<unknown>> {
+    const task = new AbortController()
+    this.running.add(task)
+    try {
+      const parsed = request.safeParse(raw)
+      requireThat(parsed.success)
+      const { op, data } = parsed.data
+      requireThat(Object.hasOwn(commands, op), 'forbidden')
+      const c = Object.create(this.state) as Context
+      Object.defineProperties(c, {
+        active: {
+          get: () => this.state.active,
+          set: (v: string) => {
+            this.state.active = v
+          }
+        },
+        locale: {
+          get: () => this.state.locale,
+          set: (v: Locale) => {
+            this.state.locale = v
+          }
+        },
+        signal: {
+          value: AbortSignal.any([this.lifetime.signal, task.signal, AbortSignal.timeout(300000)])
+        }
+      })
+      const result = await commands[op as Key].invoke(c, data)
+      return { ok: true, result }
+    } catch (e) {
+      return {
+        ok: false,
+        error:
+          e instanceof Issue
+            ? e.code
+            : e instanceof Error && e.name === 'AbortError'
+              ? 'canceled'
+              : 'storage'
+      }
+    } finally {
+      this.running.delete(task)
+    }
+  }
+}

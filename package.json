@@ -1,0 +1,77 @@
+{
+  "name": "freesocial",
+  "productName": "FreeSocial",
+  "version": "0.6.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Local desktop workspace for social publishing",
+  "author": "FreeSocial contributors",
+  "main": "out/main/index.js",
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "pnpm build && tsx --test tests/*.test.ts",
+    "build": "pnpm typecheck && electron-vite build",
+    "pack": "pnpm build && electron-builder --dir",
+    "dist": "pnpm build && electron-builder",
+    "smoke": "node scripts/smoke.mjs",
+    "lint": "prettier --check src tests scripts electron.vite.config.ts",
+    "make-icon": "node scripts/icon.mjs",
+    "smoke:packaged": "node scripts/packaged-smoke.mjs",
+    "smoke:social": "tsx scripts/social-live.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/jsdom": "21.1.7",
+    "@types/node": "22.19.15",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "44.7.0",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "jsdom": "26.1.0",
+    "lucide-react": "1.98.0",
+    "parse5": "7.3.0",
+    "prettier": "3.10.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sharp": "0.34.5",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.18",
+    "typescript": "5.9.3",
+    "vite": "8.4.6",
+    "zod": "4.6.7",
+    "zustand": "5.1.1"
+  },
+  "build": {
+    "appId": "app.freesocial.desktop",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "NOTICE.md"
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ],
+      "identity": null
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "icon": "build/icon.png"
+  }
+}

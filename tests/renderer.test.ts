@@ -1,0 +1,392 @@
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { JSDOM } from 'jsdom'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fixture } from './support'
+import { saveInventory } from '../src/features/setup/inventory'
+import type { Output, Reply } from '../src/shared/api'
+async function desktop(
+  t: TestContext,
+  prepare?: (f: ReturnType<typeof fixture>) => Promise<void>,
+  scan: () => Promise<Reply<Output<'agent.scan'>>> = async () => ({ ok: true, result: [] })
+) {
+  const f = fixture(t)
+  await prepare?.(f)
+  const dom = new JSDOM('<html><body><div id="root"></div></body></html>', {
+    runScripts: 'outside-only',
+    url: 'https://offline.invalid/'
+  })
+  const w = dom.window
+  t.after(() => w.close())
+  Object.assign(w, {
+    social: {
+      dirty: () => {},
+      close: () => {},
+      cancel: () => {},
+      on: () => () => {},
+      call: (op: string, data: unknown) =>
+        op === 'agent.scan' ? scan() : f.app.dispatch({ op, v: 1, data })
+    }
+  })
+  const js = readdirSync('out/renderer/assets').find((n) => n.endsWith('.js'))!
+  const source = readFileSync('out/renderer/assets/' + js, 'utf8')
+  w.eval(source.replaceAll('import.meta.url', '"https://offline.invalid/entry.js"'))
+  const doc = w.document
+  const q = (s: string) => {
+    const el = doc.querySelector<HTMLElement>(s)
+    assert(el, s)
+    return el
+  }
+  async function ready() {
+    for (let i = 0; i < 80; i++) {
+      await delay(15)
+      if (doc.querySelector('[aria-busy=false]')) return
+    }
+    assert.fail(doc.body.textContent?.slice(0, 200))
+  }
+  async function enter(selector: string, text: string) {
+    const el = q(selector)
+    const input = el.tagName === 'TEXTAREA' ? w.HTMLTextAreaElement : w.HTMLInputElement
+    Object.getOwnPropertyDescriptor(input.prototype, 'value')!.set!.call(el, text)
+    el.dispatchEvent(new w.Event('input', { bubbles: true }))
+    await ready()
+  }
+  async function click(text: string) {
+    const surface = doc.querySelector('dialog[open]') ?? doc
+    const button = Array.from(surface.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === text
+    )
+    assert(button && !button.disabled, text + ' · ' + doc.body.textContent?.slice(-240))
+    button.click()
+    await ready()
+  }
+  await ready()
+  return { doc, q, enter, click, ready, f }
+}
+test('discovery restores the list without blocking navigation or opening an agent', async (t) => {
+  let count = 0
+  let finish!: (reply: Reply<Output<'agent.scan'>>) => void
+  const pending = new Promise<Reply<Output<'agent.scan'>>>((resolve) => {
+    finish = resolve
+  })
+  const { doc, q, ready, enter, click, f } = await desktop(
+    t,
+    async (f) => {
+      saveInventory(f.app.state.db, [{ id: 'codex', locations: ['/fixture/codex'], version: '1.0.0' }])
+    },
+    async () => (++count === 1 ? pending : { ok: false, error: 'storage' })
+  )
+  assert.equal(count, 1)
+  // Default landing is Operations Dashboard, without Studio or Media tabs in sidebar.
+  assert.match(doc.body.textContent!, /Operations Dashboard/)
+  assert.doesNotMatch(q('aside.sidebar').textContent!, /\bStudio\b|\bMedia\b/)
+  await click('Agents & models')
+  assert.match(q('.agentList button').textContent!, /Codex.*Previously detected/)
+  assert(!doc.querySelector('.agentList [aria-expanded=true], .agentsDirectory + .form, dialog[open]'))
+  finish({
+    ok: true,
+    result: saveInventory(f.app.state.db, [
+      { id: 'codex', locations: [], version: null },
+      { id: 'gemini', locations: ['/fixture/gemini'], version: '2.0.0' }
+    ])
+  })
+  await ready()
+  assert.match(q('.agentList button:first-child.detected').textContent!, /Gemini CLI.*Detected/)
+  assert(!doc.querySelector('dialog[open] .form'))
+  q('.agentList button').click()
+  await ready()
+  assert.match(q('dialog[open] .form h2').textContent!, /Gemini CLI/)
+  q('dialog[open] button[aria-label="Close"]').click()
+  await ready()
+  assert(!doc.querySelector('dialog, .agentsDirectory .pair'))
+  await click('Scan again')
+  assert.equal(count, 2)
+  assert(!doc.querySelector('dialog'))
+  assert.match(q('.agentList button').textContent!, /Previously detected/)
+  await enter('.agentsDirectory .search input', 'Codex')
+  assert(!doc.querySelector('dialog[open] .form'))
+  await enter('.agentsDirectory .search input', '')
+  assert(!doc.querySelector('dialog[open] .form'))
+})
+test('operations-first UI queues payloads, exports, binds DSphere accounts, configures tray and monitors', async (t) => {
+  const { doc, q, ready, enter, click, f } = await desktop(t)
+  await click('Queue post')
+  assert(doc.querySelector('dialog[open] textarea[name="queueBody"]'))
+  await enter('dialog[open] input[name="queueTitle"]', '海边')
+  await enter('dialog[open] textarea[name="queueBody"]', 'Quiet water. 安静的海面。')
+  await click('Export package…')
+  const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
+  assert(out)
+  assert.equal(
+    readFileSync(f.dir + '/' + out + '/post.md', 'utf8'),
+    '# 海边\n\nQuiet water. 安静的海面。'
+  )
+
+  await click('Accounts')
+  await click('Add account')
+  await enter('dialog input[type="search"]', '小红书')
+  q('.platformPicker button').click()
+  await ready()
+  await enter('form.form input[maxlength="80"]', '海边日记')
+  await enter('form.form input[maxlength="120"]', 'sample-id')
+  await click('Save account')
+  assert(!doc.querySelector('dialog'))
+  await click('Edit')
+  await enter('dialog input[maxlength="80"]', 'Temporary')
+  await click('Cancel')
+  assert(!doc.body.textContent?.includes('Temporary'))
+  await click('Edit')
+  await enter('dialog input[maxlength="80"]', '海边日记 2')
+  await click('Save changes')
+  assert(doc.body.textContent?.includes('海边日记 2'))
+
+  f.ports.detect = async () => ({
+    status: 'online',
+    installation: 'detected',
+    instances: [{ name: 'Test browser', id: 'fixture' }]
+  })
+  await click('Bind DSphere')
+  await click('Test browser')
+  await click('Save binding')
+  assert(doc.body.textContent?.includes('Bound · DSphere Browser'))
+
+  await click('Trends')
+  await click('Watch trends')
+  assert(doc.body.textContent?.includes('Monitoring engine'))
+  await click('Cancel')
+
+  await click('Monitors')
+  await click('Monitor post')
+  assert(doc.body.textContent?.includes('Exact post URL'))
+  await click('Cancel')
+
+  await click('Schedule')
+  await click('Tray mode: OFF')
+  assert(doc.body.textContent?.includes('Tray mode: ON'))
+
+  await click('Accounts')
+  const remote = {
+    accountId: 'a',
+    appId: 'b',
+    appName: 'Mastodon',
+    accountName: 'Test channel',
+    enabled: true,
+    allowedActions: ['get', 'open']
+  }
+  f.ports.work = async (_, __, op) =>
+    op === 'list' ? { records: [remote], total: 1 } : { account: remote, remark: 'Follow up' }
+  await click('Work Portal')
+  await click('Read Work accounts')
+  await click('Import')
+  await enter('.work input[maxlength="120"]', 'notes@mastodon.social')
+  await click('Import name and remark')
+  assert.equal((await f.call('workspace.list', {})).accounts.length, 2)
+  assert(doc.body.textContent?.includes('Linked'))
+  q('dialog .drawerTitle button').click()
+  await ready()
+  await click('简体中文')
+  assert(doc.body.textContent?.includes('账号管理'))
+  f.restart()
+  const data = await f.call('workspace.list', {})
+  assert.equal(data.locale, 'zh-CN')
+  assert.equal(data.trayMode, true)
+  assert.equal(data.drafts.length, 1)
+  assert.equal(data.drafts[0].body, 'Quiet water. 安静的海面。')
+})
+
+test('desktop source selection switches from approved discovery to manual handoff without carrying consent', async (t) => {
+  const { doc, q, click, ready } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Media' })).active
+    const remote = {
+      accountId: 'portal',
+      appId: 'app',
+      appName: 'Douyin',
+      accountName: 'Studio Bay',
+      enabled: true,
+      allowedActions: ['get', 'open']
+    }
+    f.ports.work = async () => ({ account: remote, remark: '' })
+    await f.call('work.import', {
+      brand,
+      instance: 'browser',
+      handle: 'bay',
+      accountId: 'portal',
+      accountName: 'Studio Bay',
+      appId: 'app'
+    })
+    await f.call('account.add', { brand, platform: 'linkedin', label: 'Hand off', handle: 'bay' })
+  })
+  await click('Trends')
+  await click('Watch trends')
+  const choose = async (label: string) => {
+    const button = Array.from(doc.querySelectorAll('dialog[open] button')).find((b) =>
+      b.textContent?.includes(label)
+    ) as HTMLButtonElement
+    assert(button, label)
+    button.click()
+    await ready()
+  }
+  await choose('Studio Bay')
+  assert.equal(
+    (q('dialog[open] input[type=url]') as HTMLInputElement).value,
+    'https://www.douyin.com/hot'
+  )
+  q('dialog[open] input[type=checkbox]').click()
+  await ready()
+  await choose('Hand off')
+  assert(!doc.body.textContent?.includes('Approve and read'))
+  assert.equal(
+    (q('dialog[open] input[readonly]') as HTMLInputElement).value,
+    'https://www.linkedin.com/news/'
+  )
+  await choose('Studio Bay')
+  assert.equal((q('dialog[open] input[type=checkbox]') as HTMLInputElement).checked, false)
+})
+
+test('browser setup automatically shows installation guidance only when missing and offers launch when offline', async (t) => {
+  let calls = 0
+  const { doc, click, f } = await desktop(t, async (f) => {
+    f.ports.detect = async () => {
+      calls++
+      return { status: 'browser-not-installed', installation: 'not-detected', instances: [] }
+    }
+  })
+  assert(calls >= 1)
+  await click('DSphere Browser')
+  assert.match(doc.body.textContent!, /Installation guide/)
+  assert.doesNotMatch(doc.body.textContent!, /Check connection|dsphere-agent|MCP/i)
+  await click('Dashboard')
+  f.ports.detect = async () => ({ status: 'offline', installation: 'detected', instances: [] })
+  await click('DSphere Browser')
+  assert.match(doc.body.textContent!, /Installed on this computer/)
+  assert.match(doc.body.textContent!, /Launch DSphere Browser/)
+  assert.doesNotMatch(doc.body.textContent!, /Installation guide/)
+  await click('Dashboard')
+  f.ports.detect = async () => ({
+    status: 'online',
+    installation: 'detected',
+    instances: [{ id: 'test', name: 'Browser one' }]
+  })
+  await click('DSphere Browser')
+  assert.match(doc.body.textContent!, /Browser one/)
+  assert.match(doc.body.textContent!, /Local Agent Binding/)
+  assert.doesNotMatch(doc.body.textContent!, /Installation guide/)
+})
+
+test('user can bind a configured engine to DSphere Browser from the DSphere Browser setup page', async (t) => {
+  const { doc, click, f } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'BindUI' })).active
+    await f.call('profile.save', {
+      brand,
+      provider: 'custom',
+      region: 'custom',
+      model: 'Local Runner',
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      protocol: 'chat-completions',
+      key: ''
+    })
+    f.ports.detect = async () => ({
+      status: 'online',
+      installation: 'detected',
+      instances: [{ id: 'ds-ui', name: 'DSphere UI Instance' }]
+    })
+  })
+  assert.match(doc.body.textContent!, /Bind Local Agent/)
+  await click('Bind Local Agent')
+  assert.match(doc.body.textContent!, /Local Agent Binding/)
+  const combobox = doc.querySelector('.bindingPanel button[role="combobox"]') as HTMLButtonElement
+  assert(combobox)
+  assert(!doc.querySelector('.bindingPanel [role="option"]'))
+  combobox.click()
+  await new Promise((r) => setTimeout(r, 30))
+  const modelOption = Array.from(doc.querySelectorAll('.bindingPanel [role="option"]')).find((b) =>
+    b.textContent?.includes('Local Runner')
+  ) as HTMLButtonElement
+  assert(modelOption)
+  modelOption.click()
+  await new Promise((r) => setTimeout(r, 30))
+  assert.match(combobox.textContent!, /Local Runner/)
+  await click('Save binding')
+  assert.match(doc.body.textContent!, /Bound · untested/)
+  const snap = await f.call('workspace.list', {})
+  assert.equal(snap.automationBinding?.instance, 'ds-ui')
+  assert.equal(snap.automationBinding?.status, 'bound')
+})
+
+test('one configuration page keeps both tab selections and edits a model through its drawer', async (t) => {
+  const { doc, q, enter, click, f } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Setup' })).active
+    await f.call('profile.save', {
+      brand,
+      provider: 'custom',
+      region: 'custom',
+      model: 'Test One',
+      baseUrl: 'https://model.example/v1',
+      protocol: 'chat-completions',
+      key: 'fixture-only'
+    })
+  })
+  await click('Agents & models')
+  assert.equal(doc.querySelectorAll('[role=tab]').length, 2)
+  await enter('[role=tabpanel]:not([hidden]) input', 'agent')
+  await click('LLM providers')
+  await click('Edit')
+  assert.equal((q('dialog input[name=model]') as HTMLInputElement).value, 'Test One')
+  assert.equal((q('dialog input[type=password]') as HTMLInputElement).value, '')
+  await enter('dialog input[name=model]', 'Draft change')
+  await click('Cancel')
+  await click('Edit')
+  assert.equal((q('dialog input[name=model]') as HTMLInputElement).value, 'Test One')
+  await enter('dialog input[name=model]', 'Test Two')
+  await click('Save changes')
+  assert(!doc.querySelector('dialog'))
+  const profiles = (await f.call('workspace.list', {})).profiles
+  assert.equal(profiles.length, 1)
+  assert.equal(profiles[0].model, 'Test Two')
+  await click('Local agents')
+  assert.equal((q('[role=tabpanel]:not([hidden]) input') as HTMLInputElement).value, 'agent')
+})
+
+test('Work Portal supports multi-selecting and batch importing social accounts', async (t) => {
+  const { doc, q, click, ready, f } = await desktop(t, async (f) => {
+    const records = [
+      {
+        accountId: 'w-xhs',
+        appId: 'a-xhs',
+        appName: '小红书',
+        accountName: 'BrandXHS',
+        enabled: true,
+        allowedActions: ['get', 'open']
+      },
+      {
+        accountId: 'w-dy',
+        appId: 'a-dy',
+        appName: '抖音',
+        accountName: 'BrandDY',
+        enabled: true,
+        allowedActions: ['get', 'open']
+      }
+    ]
+    f.ports.detect = async () => ({
+      status: 'online',
+      installation: 'detected',
+      instances: [{ id: 'ds-batch', name: 'dsphere · Default' }]
+    })
+    f.ports.work = async (_, __, op, args) => {
+      if (op === 'list') return { records, total: records.length }
+      const rec = records.find((r) => r.accountId === args.accountId)!
+      return { account: rec, remark: 'team' }
+    }
+  })
+  await click('Accounts')
+  await click('Work Portal')
+  await click('Read Work accounts')
+  q('dialog[open] input[aria-label="Select all importable accounts"]').click()
+  await ready()
+  await click('Import selected (2)')
+  await click('Import 2 accounts')
+  const snap = await f.call('workspace.list', {})
+  assert.equal(snap.accounts.length, 2)
+  assert.deepEqual(snap.accounts.map((a) => a.platform).sort(), ['douyin', 'xiaohongshu'])
+})

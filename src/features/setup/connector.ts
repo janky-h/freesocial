@@ -1,0 +1,269 @@
+import { browserResult, installedBrowser } from './browser'
+import type { Session, Method } from '../social/ports'
+import { randomUUID } from 'node:crypto'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import descriptor from './connector-build.json'
+import type { BrowserStatus } from '../../shared/types'
+import { z } from 'zod'
+const response = z.object({
+  ok: z.boolean(),
+  data: z
+    .array(
+      z.object({
+        instanceId: z.string(),
+        displayName: z.string().optional(),
+        browser: z
+          .object({
+            displayName: z.string().optional(),
+            product: z.unknown().optional()
+          })
+          .optional(),
+        product: z.unknown().optional()
+      })
+    )
+    .optional(),
+  setup: z.object({ status: z.string() }).optional()
+})
+export function parseInstances(raw: unknown): BrowserStatus {
+  const r = response.safeParse(raw)
+  if (!r.success || !r.data.ok) return { status: 'unavailable', instances: [] }
+  const instances = (r.data.data ?? []).map((v, i) => ({
+    id: v.instanceId,
+    name: v.browser?.displayName || v.displayName || 'DSphere ' + (i + 1)
+  }))
+  return { status: instances.length ? 'online' : r.data.setup?.status || 'offline', instances }
+}
+export function isRetryableWorkReadError(raw: unknown): boolean {
+  const err = z
+    .object({
+      ok: z.literal(false),
+      error: z.object({
+        retryable: z.literal(true),
+        dispatchStatus: z.literal('not-dispatched')
+      })
+    })
+    .safeParse(raw)
+  return err.success
+}
+export function parseWorkReply(
+  op: 'list' | 'get' | 'update' | 'create' | 'options.get' | 'operations.get',
+  raw: unknown
+) {
+  const gateway = z
+    .object({
+      ok: z.literal(true),
+      data: z.object({
+        status: z.string(),
+        data: z.unknown()
+      })
+    })
+    .safeParse(raw)
+  requireThat(gateway.success, 'connection')
+  if (op === 'create' || op === 'operations.get') {
+    const result = z
+      .object({
+        status: z.string(),
+        operationId: z.string().optional(),
+        accountId: z.string().optional()
+      })
+      .safeParse(gateway.data.data.data)
+    requireThat(result.success, 'connection')
+    return result.data
+  }
+  const inner = z
+    .object({
+      status: z.enum(['available', 'succeeded']),
+      data: z.record(z.string(), z.unknown())
+    })
+    .safeParse(gateway.data.data.data)
+  requireThat(inner.success, 'connection')
+  return inner.data.data
+}
+export function discoveryEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
+  return env.TMPDIR ? { TMPDIR: env.TMPDIR } : {}
+}
+import { Issue, requireThat } from '../../main/runtime/core/storage'
+async function withClient<T>(signal: AbortSignal, fn: (client: Client) => Promise<T>): Promise<T> {
+  const build = descriptor.builds.find(
+    (x) =>
+      x.os === (process.platform === 'win32' ? 'windows' : process.platform) && x.arch === process.arch
+  )
+  const result = (status: string): never => {
+    throw new Error(status)
+  }
+  if (!build) return result('unsupported')
+  let command = ''
+  for (const root of ['.agents', '.codex', '.claude', join('.gemini', 'config')]) {
+    const path = join(homedir(), root, 'skills', 'dsphere-agent', 'assets', 'native', build.path)
+    const info = await stat(path).catch(() => null)
+    if (!info?.isFile()) continue
+    if (
+      info.size > 64000000 ||
+      createHash('sha256')
+        .update(await readFile(path))
+        .digest('hex') !== build.sha256
+    )
+      return result('untrusted')
+    command = path
+    break
+  }
+  if (!command) return result('missing')
+  const client = new Client({ name: 'freesocial', version: '0.6.0' })
+  const transport = new StdioClientTransport({
+    command,
+    env: discoveryEnvironment(process.env),
+    args: ['mcp', 'serve', '--stdio'],
+    stderr: 'ignore',
+    maxBufferSize: 1024 * 1024
+  })
+  try {
+    await client.connect(transport, { timeout: 8000, signal })
+    return await fn(client)
+  } finally {
+    await client.close().catch(() => {})
+  }
+}
+export async function detect(signal: AbortSignal): Promise<BrowserStatus> {
+  const [connection, local] = await Promise.all([connectionStatus(signal), installedBrowser(signal)])
+  signal.throwIfAborted()
+  return browserResult(connection, local)
+}
+export async function launchBrowser(signal: AbortSignal): Promise<BrowserStatus> {
+  await withClient(signal, async (client) => {
+    await client.callTool({ name: 'dsagent_launch_browser', arguments: {} }, undefined, {
+      timeout: 20000,
+      signal
+    })
+  }).catch(() => {
+    throw new Issue('connection')
+  })
+  return detect(signal)
+}
+async function connectionStatus(signal: AbortSignal): Promise<BrowserStatus> {
+  const result = (status: string) => ({ status, instances: [] })
+  return withClient(signal, async (client) => {
+    const raw = await client.callTool({ name: 'dsagent_list_instances', arguments: {} }, undefined, {
+      timeout: 8000,
+      signal
+    })
+    return parseInstances(raw.structuredContent)
+  }).catch((e) =>
+    result(['missing', 'unsupported', 'untrusted'].includes(e.message) ? e.message : 'unavailable')
+  )
+}
+export async function workRequest(
+  signal: AbortSignal,
+  instance: string,
+  op: 'list' | 'get' | 'update' | 'create' | 'options.get' | 'operations.get',
+  args: Record<string, unknown>,
+  key?: string
+) {
+  try {
+    return await withClient(signal, async (client) => {
+      const write = op === 'update' || op === 'create'
+      requireThat(!write || !!key)
+      const invoke = () =>
+        client.callTool(
+          {
+            name: write ? 'dsagent_invoke' : 'dsagent_read',
+            arguments: {
+              instanceId: instance,
+              method: 'dsagent.accounts.' + op,
+              args,
+              ...(write ? { idempotencyKey: key } : {})
+            }
+          },
+          undefined,
+          { signal, timeout: op === 'create' ? 260000 : 30000 }
+        )
+      let raw = await invoke()
+      if (!write && isRetryableWorkReadError(raw.structuredContent) && !signal.aborted) {
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, 1500)
+          signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer)
+              reject(signal.reason)
+            },
+            { once: true }
+          )
+        })
+        raw = await invoke()
+      }
+      return parseWorkReply(op, raw.structuredContent)
+    })
+  } catch {
+    throw new Issue('connection')
+  }
+}
+
+const calls: Partial<Record<Method, string>> = {
+  'execution.wait': 'dsagent_execution_wait',
+  upload: 'dsagent_upload_file',
+  'page.open': 'dsagent_page_open',
+  'page.action': 'dsagent_page_act',
+  'page.actions': 'dsagent_page_act_many',
+  'page.find': 'dsagent_page_find',
+  'page.observe': 'dsagent_page_observe',
+  'page.markdown': 'dsagent_page_markdown',
+  'wizard.collect': 'dsagent_wizard_collect',
+  'wizard.choose': 'dsagent_wizard_choose',
+  'page.wait': 'dsagent_page_wait'
+}
+const effects = new Set<Method>([
+  'execution.run',
+  'execution.stop',
+  'wizard.cancel',
+  'wizard.choose',
+  'page.open',
+  'page.action',
+  'page.actions',
+  'wizard.collect',
+  'agent.work.step',
+  'agent.work.finish',
+  'site.knowledge.record'
+])
+export const browserSession: Session = (signal, instance, run) =>
+  withClient(signal, async (client) => {
+    return run(async (method, args, key) => {
+      const write = effects.has(method)
+      const cleanup = [
+        'agent.work.finish',
+        'agent.work.step',
+        'wizard.cancel',
+        'execution.stop'
+      ].includes(method)
+      if (!cleanup) signal.throwIfAborted()
+      const params = { instanceId: instance, ...(write ? { idempotencyKey: key || randomUUID() } : {}) }
+      const result = await client.callTool(
+        {
+          name: calls[method] ?? (write ? 'dsagent_invoke' : 'dsagent_read'),
+          arguments: calls[method]
+            ? { ...params, ...args }
+            : { ...params, method: 'dsagent.' + method, args }
+        },
+        undefined,
+        { timeout: cleanup ? 6000 : 45000, signal: cleanup ? undefined : signal }
+      )
+      if (method === 'upload') {
+        const file = z
+          .object({ ok: z.literal(true), data: z.object({ uploadId: z.string().min(1) }) })
+          .safeParse(result.structuredContent)
+        requireThat(file.success, 'connection')
+        return file.data.data
+      }
+      const reply = z
+        .object({ ok: z.literal(true), data: z.object({ data: z.unknown() }) })
+        .safeParse(result.structuredContent)
+      requireThat(reply.success, 'connection')
+      return reply.data.data.data
+    })
+  }).catch((e) => {
+    throw e instanceof Issue ? e : new Issue('connection')
+  })

@@ -1,0 +1,369 @@
+import { channelFor } from '../../shared/channels'
+import { readRoutes } from '../../shared/sources'
+import { z } from 'zod'
+import { parse, type DefaultTreeAdapterMap } from 'parse5'
+import { Issue, requireThat } from '../../main/runtime/core/storage'
+import type { Invoke } from './ports'
+import type { Decide } from './engine'
+
+export type Site = {
+  channel?: string
+  origin: string
+  accountId?: string
+  handle: string
+  profile: string
+  url: string
+  readOnly?: string
+  anchor?: string
+  workflowId?: string
+}
+export type PageTask = { site: Site; decide: Decide; run: Invoke }
+export const target = z.object({
+  id: z.string(),
+  placeholder: z.string().optional(),
+  fieldLabel: z.string().optional(),
+  label: z.string().optional().default(''),
+  role: z.string().optional(),
+  state: z.string().optional().default(''),
+  navigationUrl: z.string().optional(),
+  capabilities: z.array(z.string()).optional()
+})
+const view = z.object({
+  semanticText: z.string().optional(),
+  pageContextId: z.string().min(1),
+  revision: z.string().min(1),
+  url: z.string(),
+  accountId: z.string().optional(),
+  accountSite: z.string().optional(),
+  rendered: z.boolean().optional(),
+  authentication: z.object({ status: z.string(), waitingOn: z.string().optional() }).optional(),
+  targets: z.object({ added: z.array(target).default([]) }).optional(),
+  dom: z.object({ content: z.string(), truncated: z.boolean().optional() }).optional()
+})
+export type View = z.infer<typeof view>
+export type Element = DefaultTreeAdapterMap['element']
+export function elements(n: DefaultTreeAdapterMap['node']): Element[] {
+  return [...('tagName' in n ? [n] : []), ...('childNodes' in n ? n.childNodes.flatMap(elements) : [])]
+}
+export function text(n: DefaultTreeAdapterMap['node']): string {
+  if ('value' in n) return n.value
+  return 'childNodes' in n ? n.childNodes.map(text).join(' ').replace(/\s+/g, ' ').trim() : ''
+}
+export function attr(n: Element, k: string) {
+  return n.attrs.find((a) => a.name === k)?.value ?? ''
+}
+export function document(v: View) {
+  requireThat(v.dom?.content && !v.dom.truncated, 'unsupported')
+  return elements(parse(v.dom.content))
+}
+export function tryDocument(v: View): Element[] {
+  if (!v.dom?.content) return []
+  try {
+    return elements(parse(v.dom.content))
+  } catch {
+    return []
+  }
+}
+function safe(v: View, site: Site) {
+  requireThat(v.rendered !== false, 'denied')
+  if (v.authentication && v.authentication.status !== 'no-wall') {
+    throw new Issue('needs-auth')
+  }
+  const url = new URL(v.url)
+  requireThat(
+    [site.origin, new URL(site.url).origin].includes(url.origin) && !url.username && !url.password,
+    'denied'
+  )
+  return v
+}
+export type WorkflowSummary = { id: string; name?: string }
+function extractWorkflows(raw: unknown): WorkflowSummary[] {
+  const parsed = z
+    .object({
+      workflows: z
+        .array(z.object({ id: z.string(), name: z.string().optional() }).passthrough())
+        .optional(),
+      items: z.array(z.object({ id: z.string(), name: z.string().optional() }).passthrough()).optional()
+    })
+    .safeParse(raw)
+  if (!parsed.success) return []
+  return parsed.data.workflows ?? parsed.data.items ?? []
+}
+export async function task<T>(
+  { site, run, decide }: PageTask,
+  kind: 'publish' | 'draft' | 'trend' | 'post' | 'verify' | 'account' | 'reply',
+  action: (page: string, read: () => Promise<View>, workflows: WorkflowSummary[]) => Promise<T>
+) {
+  if (site.channel) {
+    const profile = channelFor(site.channel)
+    const testSite =
+      new URL(site.origin).hostname === '127.0.0.1' &&
+      new URL(site.url).origin === site.origin &&
+      !site.accountId
+    const feedOrigin = profile?.feed ? new URL(profile.feed).origin : profile?.origin
+    requireThat(
+      profile &&
+        (testSite ||
+          (!profile.manual &&
+            site.origin === profile.origin &&
+            (kind === 'publish' || kind === 'draft'
+              ? site.url === profile.compose
+              : kind === 'trend'
+                ? site.url === profile.origin + profile.trend
+                : kind === 'account'
+                  ? site.url === (profile.feed || profile.origin + site.profile) ||
+                    new URL(site.url).origin === feedOrigin
+                  : postPath(site, site.url)))),
+      'unsupported'
+    )
+  }
+  const collect = kind === 'trend' || kind === 'post' || kind === 'account'
+  const operation =
+    kind === 'publish'
+      ? 'Prepare and publish the approved public post once and verify its address'
+      : kind === 'draft'
+        ? 'Prepare and save the approved draft in the creator studio without publishing'
+        : kind === 'verify'
+          ? 'Read this post and verify the approved text and author'
+          : kind === 'reply'
+            ? 'Post one approved reply on this verified thread'
+            : kind === 'trend'
+              ? 'Collect up to 50 trending topics with volume'
+              : kind === 'account'
+                ? 'Discover recent published posts and URLs for this account'
+                : 'Read this post’s engagement metrics and up to 50 visible comments with author and time'
+  const steps = ['Check destination and account', operation]
+  await decide(operation, ['open'], { url: site.url, account: site.handle })
+  const listed = await run('workflows.list', { query: 'FreeSocial ' + kind, pageSize: 10 }).catch(
+    () => ({})
+  )
+  const workflows = extractWorkflows(listed)
+  if (site.accountId) await run('browser.sessions.list', { site: site.origin })
+  const raw = await run('page.open', {
+    url: site.url,
+    ...(site.accountId ? { accountId: site.accountId } : {}),
+    taskDescription:
+      operation + ' in FreeSocial at ' + site.url + '. Stop if sign-in or verification is required.',
+    taskKind: collect ? 'collection' : 'browser',
+    taskMode: 'continue',
+    taskSteps: steps,
+    recording: 'continue-without-recording',
+    waitUntil: 'settled'
+  })
+  const { pageContextId } = z.object({ pageContextId: z.string() }).parse(raw)
+  let step = 0,
+    passed = false
+  const report = async (status: string) => {
+    const title = steps[step++]
+    await run('agent.work.step', { pageContextId, step: title, status })
+  }
+  try {
+    const opened = safe(view.parse(raw), site)
+    requireThat(
+      (opened.url === site.url ||
+        (!!site.channel &&
+          isComposerAddress(site, opened.url) &&
+          (kind === 'publish' ||
+            kind === 'draft' ||
+            kind === 'account' ||
+            (kind === 'trend' && site.channel === 'weixin-official')))) &&
+        (!site.accountId || (opened.accountId === site.accountId && opened.accountSite === 'own')),
+      'denied'
+    )
+    await report('succeeded')
+    const read = async () => {
+      const observed = safe(
+        view.parse(await run('page.observe', { pageContextId, observationMode: 'dom' })),
+        site
+      )
+      requireThat(
+        observed.pageContextId === pageContextId &&
+          (!observed.accountId || !site.accountId || observed.accountId === site.accountId) &&
+          (!observed.accountSite || !site.accountId || observed.accountSite === 'own'),
+        'denied'
+      )
+      return observed
+    }
+    const result = await action(pageContextId, read, workflows)
+    await report('succeeded')
+    passed = true
+    return result
+  } finally {
+    while (step < steps.length) await report('failed').catch(() => {})
+    await run('agent.work.finish', {
+      pageContextId,
+      status: passed ? 'succeeded' : 'failed',
+      ...(!passed ? { reason: 'other' } : {}),
+      keep: []
+    })
+  }
+}
+export function isComposerAddress(site: Site, raw: string) {
+  const url = new URL(raw),
+    initial = new URL(site.url)
+  if (url.origin !== initial.origin || url.username || url.password) return false
+  if (url.href === initial.href) return true
+  if (site.channel === 'weixin-official')
+    return /^\/cgi-bin\/(home|appmsg|appmsg_edit|operate_appmsg|appmsgtask)$/.test(url.pathname)
+  if (site.channel === 'douyin')
+    return /^\/creator-micro\/content\/(upload|publish|manage)\/?$/.test(url.pathname)
+  if (site.channel === 'xiaohongshu')
+    return /^\/(publish\/publish|new\/note-manager)\/?$/.test(url.pathname)
+  if (site.channel === 'tiktok') return /^\/tiktokstudio\/(upload|content)\/?$/.test(url.pathname)
+  return url.pathname === initial.pathname && !!site.channel
+}
+export function authorLink(e: Element, site: Site) {
+  if (e.tagName !== 'a' || !attr(e, 'href')) return false
+  try {
+    const u = new URL(attr(e, 'href'), site.origin)
+    if (u.origin !== site.origin || u.username || u.password) return false
+    if (site.channel === 'weixin-official')
+      return (
+        u.pathname === '/mp/profile_ext' && u.searchParams.get('__biz') === site.handle.replace(/^@/, '')
+      )
+    return u.pathname.replace(/\/$/, '') === site.profile
+  } catch {
+    return false
+  }
+}
+export function channelIdentity(e: Element, site: Site) {
+  if (!site.channel) return false
+  const handle = site.handle.replace(/^@/, '')
+  return ['@' + handle, '微信号：' + handle, '抖音号：' + handle, '小红书号：' + handle].includes(
+    text(e).replace(/\s+/g, '')
+  )
+}
+export function labelOf(t: z.infer<typeof target>) {
+  return t.label || t.fieldLabel || t.placeholder || ''
+}
+export function postPath(site: Site, url: string) {
+  const u = new URL(url)
+  if (site.channel) {
+    const c = channelFor(site.channel)
+    if (
+      !c ||
+      u.username ||
+      u.password ||
+      u.origin !== site.origin ||
+      u.hash ||
+      u.search ||
+      !c.permalink.test(u.pathname)
+    )
+      return false
+    if (url !== u.href || /[?#]/.test(url) || url.includes('\\')) return false
+    return (
+      !['tiktok', 'x', 'facebook'].includes(site.channel) || u.pathname.startsWith(site.profile + '/')
+    )
+  }
+  if (site.readOnly) {
+    const rule = readRoutes[site.readOnly]
+    return (
+      !!rule &&
+      u.origin === site.origin &&
+      !u.username &&
+      !u.password &&
+      !u.hash &&
+      rule.post.test(u.pathname + u.search) &&
+      (!['facebook', 'threads', 'tiktok'].includes(site.readOnly) ||
+        u.pathname.startsWith(site.profile + '/'))
+    )
+  }
+  return (
+    u.origin === site.origin &&
+    !u.username &&
+    !u.password &&
+    !u.search &&
+    !u.hash &&
+    u.pathname.startsWith(site.profile + '/') &&
+    (site.profile.startsWith('/@') ? /^\d+$/ : /^post\/[A-Za-z0-9]+$/).test(
+      u.pathname.slice(site.profile.length + 1)
+    )
+  )
+}
+function byline(nodes: Element[], site: Site) {
+  if (!site.channel) return nodes.some((e) => authorLink(e, site))
+  const links = nodes.filter((e) => {
+    if (e.tagName !== 'a' || !attr(e, 'href')) return false
+    try {
+      const url = new URL(attr(e, 'href'), site.origin)
+      return (
+        url.origin === site.origin &&
+        url.pathname.startsWith(channelFor(site.channel!)!.profile.split('?')[0])
+      )
+    } catch {
+      return false
+    }
+  })
+  const first = links.find((e) => attr(e, 'rel') === 'author') ?? links[0]
+  return !!first && authorLink(first, site)
+}
+function withoutReplies(root: Element): Element {
+  return {
+    ...root,
+    childNodes: root.childNodes.flatMap<DefaultTreeAdapterMap['childNode']>((n) => {
+      if (!('tagName' in n)) return [n]
+      if (
+        ['article', 'blockquote', 'script', 'style', 'template'].includes(n.tagName) ||
+        attr(n, 'role') === 'article' ||
+        /^(?:comment-list|comment-item|comment-level-\d+)$/.test(attr(n, 'data-e2e')) ||
+        /\b(?:comment-list|comment-item|quoted-post)\b/.test(attr(n, 'class'))
+      )
+        return []
+      return [withoutReplies(n)]
+    })
+  }
+}
+export function article(v: View, s: Site, body?: string, media = 0, title?: string) {
+  requireThat(postPath(s, v.url), 'denied')
+  const all = document(v)
+  const articles = all.filter((n) => n.tagName === 'article' || attr(n, 'role') === 'article')
+  const details = all.filter(
+    (n) =>
+      ['js_article', 'noteContainer', 'video-detail', 'main-content-video_detail'].includes(
+        attr(n, 'id')
+      ) || ['browse-video', 'video-detail', 'note-detail'].includes(attr(n, 'data-e2e'))
+  )
+  // Nested replies, quoted posts and mentions cannot establish the original author or counts.
+  const roots = (details.length ? details : articles)
+    .filter((n) => {
+      let parent = n.parentNode
+      while (parent && 'tagName' in parent) {
+        if (articles.includes(parent)) return false
+        parent = parent.parentNode
+      }
+      return true
+    })
+    .map((n) => withoutReplies(n))
+  const matches = roots.filter((n) => {
+    const nodes = elements(n)
+    const exact = (value: string) => nodes.some((e) => text(e) === value.trim().replace(/\s+/g, ' '))
+    return (
+      (byline(nodes, s) ||
+        (s.channel === 'weixin-official' &&
+          nodes.some(
+            (e) => ['js_name', 'js_account'].includes(attr(e, 'id')) && channelIdentity(e, s)
+          ))) &&
+      (!body || exact(body)) &&
+      (!title || exact(title))
+    )
+  })
+  requireThat(matches.length === 1, 'denied')
+  if (media) {
+    const evidence = elements(matches[0]).filter(
+      (e) =>
+        e.tagName === 'video' ||
+        (e.tagName === 'img' && !/avatar|emoji|profile/i.test(attr(e, 'class') + ' ' + attr(e, 'src')))
+    )
+    requireThat(evidence.length === media, 'unexpected')
+    if (s.channel) {
+      const format = channelFor(s.channel)?.media
+      if (format === 'video') requireThat(evidence[0]?.tagName === 'video', 'unexpected')
+      if (format === 'photos' || format === 'cover')
+        requireThat(
+          evidence.every((e) => e.tagName === 'img'),
+          'unexpected'
+        )
+    }
+  }
+  return matches[0]
+}

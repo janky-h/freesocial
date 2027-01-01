@@ -1,0 +1,53 @@
+export const upgrade = `
+ALTER TABLE work_links ADD COLUMN baseName TEXT;
+ALTER TABLE work_links ADD COLUMN requestedName TEXT;
+ALTER TABLE work_links ADD COLUMN token TEXT;
+CREATE TABLE work_creations (brand TEXT NOT NULL,id TEXT PRIMARY KEY, instance TEXT NOT NULL,appId TEXT NOT NULL,request TEXT NOT NULL,operation TEXT, FOREIGN KEY(brand,id) REFERENCES accounts(brand,id)) STRICT;
+CREATE TABLE deliveries(
+ id TEXT PRIMARY KEY,brand TEXT NOT NULL,doc TEXT NOT NULL,revision INTEGER NOT NULL,account TEXT NOT NULL,
+ binding TEXT NOT NULL,engine TEXT NOT NULL,identity TEXT NOT NULL,instance TEXT NOT NULL,due INTEGER NOT NULL,
+ state TEXT NOT NULL,created INTEGER NOT NULL,attempt INTEGER,reference TEXT,evidence TEXT,error TEXT,
+ FOREIGN KEY(brand,doc,revision) REFERENCES revisions(brand,id,revision),FOREIGN KEY(brand,account) REFERENCES accounts(brand,id)
+) STRICT;
+CREATE UNIQUE INDEX single_delivery ON deliveries(brand,doc,revision) WHERE state NOT IN ('blocked','cancelled');
+CREATE UNIQUE INDEX one_pending_delivery ON deliveries(brand,doc) WHERE state IN ('scheduled','preparing','uncertain');
+CREATE TABLE watches(
+ id TEXT PRIMARY KEY,brand TEXT NOT NULL,kind TEXT NOT NULL,url TEXT NOT NULL,account TEXT NOT NULL,binding TEXT NOT NULL,
+ engine TEXT NOT NULL,identity TEXT NOT NULL,interval INTEGER NOT NULL DEFAULT 0,due INTEGER,error TEXT,
+ anchor TEXT,threshold INTEGER, UNIQUE(brand,account,kind,url),FOREIGN KEY(brand,account) REFERENCES accounts(brand,id)
+) STRICT;
+CREATE TABLE samples(
+ id TEXT PRIMARY KEY,watch TEXT NOT NULL REFERENCES watches(id),at INTEGER NOT NULL,source TEXT NOT NULL CHECK(source='dsphere-agent'),url TEXT NOT NULL,revision TEXT NOT NULL,instance TEXT NOT NULL,engine TEXT NOT NULL,
+ metrics TEXT NOT NULL,items TEXT NOT NULL,partial INTEGER NOT NULL
+) STRICT;
+CREATE INDEX recent_samples ON samples(watch,at DESC);
+CREATE TABLE comments(watch TEXT NOT NULL REFERENCES watches(id),key TEXT NOT NULL,author TEXT NOT NULL,body TEXT NOT NULL,posted TEXT NOT NULL,firstSeen INTEGER NOT NULL,seen INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(watch,key)) STRICT;
+PRAGMA user_version=3;`
+
+export function applyUpgradeV5(db: import('node:sqlite').DatabaseSync) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS browser_bindings(
+ brand TEXT NOT NULL,
+ id TEXT NOT NULL,
+ instance TEXT NOT NULL,
+ session_status TEXT NOT NULL DEFAULT 'unchecked',
+ verified_at INTEGER,
+ PRIMARY KEY(brand,id),
+ FOREIGN KEY(brand,id) REFERENCES accounts(brand,id)
+) STRICT;`)
+  const has = (table: string, col: string) =>
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).some(
+      (c) => c.name === col
+    )
+  if (!has('deliveries', 'batch_id')) db.exec('ALTER TABLE deliveries ADD COLUMN batch_id TEXT;')
+  if (!has('deliveries', 'mode'))
+    db.exec("ALTER TABLE deliveries ADD COLUMN mode TEXT NOT NULL DEFAULT 'publish';")
+  db.exec(`
+DROP INDEX IF EXISTS one_pending_delivery;
+CREATE UNIQUE INDEX one_pending_delivery ON deliveries(brand,doc) WHERE state IN ('scheduled','preparing','uncertain','needs_user');`)
+  if (!has('watches', 'workflow_id')) db.exec('ALTER TABLE watches ADD COLUMN workflow_id TEXT;')
+  if (!has('watches', 'alert_metric')) db.exec('ALTER TABLE watches ADD COLUMN alert_metric TEXT;')
+  if (!has('comments', 'lastSeen')) db.exec('ALTER TABLE comments ADD COLUMN lastSeen INTEGER;')
+  if (!has('comments', 'remote_id')) db.exec('ALTER TABLE comments ADD COLUMN remote_id TEXT;')
+  db.exec('PRAGMA user_version=5;')
+}
