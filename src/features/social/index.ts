@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { briefKey, id, operation, scope, type Context } from '../../main/runtime/core/operation'
 import { Issue, pref, requireThat, setPref, transaction } from '../../main/runtime/core/storage'
 import { current } from '../studio'
+import { readApprovedMarkdown, stageLocalMedia, type ContentDocument } from '../content'
 import { workPlatform, platforms } from '../../shared/catalog'
 import { engine, engineId, planner, type Engine } from './engine'
 import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
@@ -428,7 +429,12 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
     const files = draft.attachments.map((id) =>
       String(db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(j.brand, id)?.mime)
     )
-    if (channel) requireThat(!channelProblem(channel, draft.body, draft.title, files))
+    if (channel) {
+      const problem = channelProblem(channel, draft.body, draft.title, files)
+      const allowAgentMedia =
+        !!j.batch_id && files.length === 0 && problem !== 'title' && problem !== 'body'
+      requireThat(!problem || allowAgentMedia)
+    }
     recordStep({
       key: 'prepare',
       label: 'Account, media & engine verified',
@@ -625,6 +631,51 @@ function validatePayloadForAccount(
     )
   }
 }
+async function adaptMarkdownForPlatform(
+  e: Engine,
+  doc: ContentDocument,
+  platform: string
+): Promise<{ title: string; body: string }> {
+  const ch = channelFor(platform)
+  const titleLimit = ch?.title || 0
+  const bodyLimit = ch?.limit || (platform === 'bluesky' ? 300 : 500)
+  const fallbackTitle = doc.title.slice(0, titleLimit || 240)
+  const cleanedFallbackBody = doc.body
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/!\[\[[^\]]*\]\]/g, '')
+    .trim()
+    .slice(0, bodyLimit)
+  try {
+    const prompt = [
+      `Prepare this finished Markdown post for publishing on ${platform}.`,
+      'Preserve the author meaning and tone. Remove raw YAML frontmatter and local markdown image syntax.',
+      titleLimit
+        ? `Return a JSON object {"title":"<= ${titleLimit} chars","body":"<= ${bodyLimit} chars"} with no extra prose.`
+        : `Return a JSON object {"title":"","body":"<= ${bodyLimit} chars"} with no extra prose.`,
+      '',
+      doc.markdown.slice(0, 24000)
+    ].join('\n')
+    const raw = await e.ask(prompt)
+    const match = raw.match(/\{[\s\S]*\}/)
+    if (match) {
+      const parsed = z
+        .object({ title: z.string().optional(), body: z.string().min(1) })
+        .safeParse(JSON.parse(match[0]))
+      if (parsed.success) {
+        const adaptedTitle = (parsed.data.title || fallbackTitle).trim().slice(0, titleLimit || 240)
+        const adaptedBody = parsed.data.body.trim().slice(0, bodyLimit)
+        if (adaptedBody) return { title: adaptedTitle, body: adaptedBody }
+      }
+    }
+  } catch {
+    // Fall back to clean Markdown extraction if agent adaptation is unavailable.
+  }
+  return {
+    title: fallbackTitle,
+    body: cleanedFallbackBody || doc.title.slice(0, bodyLimit)
+  }
+}
+
 export const social = {
   'social.list': operation(z.strictObject(scope), (c, a) => summary(c, a.brand)),
   'social.scheduleAll': operation(z.strictObject({}), (c) => {
@@ -802,9 +853,10 @@ export const social = {
   'delivery.approveBatch': operation(
     z.strictObject({
       ...scope,
-      title: z.string().max(240),
-      body: z.string().min(1).max(250000),
-      attachments: z.array(id).max(12),
+      contentPath: z.string().min(1).max(2048).optional(),
+      title: z.string().max(240).optional().default(''),
+      body: z.string().max(250000).optional().default(''),
+      attachments: z.array(id).max(12).optional().default([]),
       audience: z.literal('public'),
       permitted: z.literal(true),
       targets: z
@@ -824,11 +876,19 @@ export const social = {
     }),
     async (c, a) => {
       requireThat(new Set(a.targets.map((t) => t.account)).size === a.targets.length, 'duplicate')
+      requireThat(!!a.contentPath || !!a.body.trim())
       for (const asset of a.attachments)
         requireThat(
           c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(a.brand, asset),
           'forbidden'
         )
+      const mdDoc = a.contentPath
+        ? await readApprovedMarkdown(c.db, a.brand, a.contentPath, false)
+        : null
+      const stagedMedia = mdDoc ? await stageLocalMedia(c, a.brand, mdDoc.media) : []
+      const attachments = [...new Set([...stagedMedia, ...a.attachments])].slice(0, 12)
+      const baseTitle = mdDoc ? mdDoc.title : a.title
+      const baseBody = mdDoc ? mdDoc.body.trim() || mdDoc.title : a.body
       const prepared: Array<{
         t: (typeof a.targets)[number]
         l: Link
@@ -844,9 +904,19 @@ export const social = {
         requireThat(!site.readOnly, 'unsupported')
         const channel = channelFor(l.platform)
         if (t.mode === 'draft') requireThat(channel?.draft, 'unsupported')
-        const title = t.customTitle ?? a.title
-        const body = t.customBody ?? a.body
-        validatePayloadForAccount(c, a.brand, l.platform, title, body, a.attachments)
+        const title = t.customTitle ?? baseTitle
+        const body = t.customBody ?? baseBody
+        if (!mdDoc) validatePayloadForAccount(c, a.brand, l.platform, title, body, attachments)
+        else if (channel && attachments.length > 0) {
+          // Verify attached media compatibility upfront; 0-media Markdown is handled by the linked agent/platform editor.
+          const files = attachments.map((assetId) =>
+            String(
+              c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)?.mime
+            )
+          )
+          const problem = channelProblem(channel, 'ok', channel.title ? 'ok' : '', files)
+          requireThat(!problem)
+        }
         const e = await engine(c, a.brand, t.engine)
         prepared.push({ t, l, site, e, title, body })
       }
@@ -861,10 +931,36 @@ export const social = {
           engine: prepared.map((p) => p.e.destination).join(', '),
           target: `${prepared.length} accounts`,
           destination: prepared.map((p) => p.site.url).join('\n'),
-          description: summaryLines.join('\n') + '\n\n' + a.body.slice(0, 400)
+          description:
+            (mdDoc ? `${mdDoc.fileName}\n` : '') +
+            summaryLines.join('\n') +
+            '\n\n' +
+            baseBody.slice(0, 400)
         }),
         'canceled'
       )
+      if (mdDoc) {
+        for (const item of prepared) {
+          if (item.t.customTitle !== undefined || item.t.customBody !== undefined) continue
+          const adapted = await adaptMarkdownForPlatform(item.e, mdDoc, item.l.platform)
+          item.title = adapted.title
+          item.body = adapted.body
+          const ch = channelFor(item.l.platform)
+          if (ch) {
+            const files = attachments.map((assetId) =>
+              String(
+                c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)
+                  ?.mime
+              )
+            )
+            const problem = channelProblem(ch, item.body, item.title, files)
+            const allowNoMedia = files.length === 0 && problem !== 'title' && problem !== 'body'
+            requireThat(!problem || allowNoMedia)
+          } else {
+            validatePayloadForAccount(c, a.brand, item.l.platform, item.title, item.body, attachments)
+          }
+        }
+      }
       const created = Date.now()
       const batchId = randomUUID()
       const sourceDocId = randomUUID()
@@ -879,7 +975,7 @@ export const social = {
         c.db.prepare('INSERT INTO documents VALUES(?,?,NULL,NULL)').run(sourceDocId, a.brand)
         c.db
           .prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,NULL)')
-          .run(a.brand, sourceDocId, 1, a.title, a.body, created, JSON.stringify(a.attachments))
+          .run(a.brand, sourceDocId, 1, baseTitle, baseBody, created, JSON.stringify(attachments))
         for (const p of prepared) {
           requireThat(p.t.due === null || p.t.due > created, 'stale')
           requireThat(sum(link(c, a.brand, p.t.account)) === sum(p.l), 'stale')
@@ -889,7 +985,7 @@ export const social = {
             .run(docId, a.brand, sourceDocId, p.t.account)
           c.db
             .prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,NULL)')
-            .run(a.brand, docId, 1, p.title, p.body, created, JSON.stringify(a.attachments))
+            .run(a.brand, docId, 1, p.title, p.body, created, JSON.stringify(attachments))
           const deliveryId = randomUUID()
           requireThat(
             c.db
@@ -987,6 +1083,18 @@ export const social = {
         .prepare(
           "UPDATE deliveries SET state='cancelled' WHERE brand=? AND id=? AND state IN ('scheduled','preparing','needs_user')"
         )
+        .run(a.brand, a.id).changes,
+      'stale'
+    )
+    c.changed()
+    return true
+  }),
+  'delivery.delete': operation(z.strictObject(key), (c, a) => {
+    const j = job(c, a.brand, a.id)
+    requireThat(j.state === 'blocked' || j.state === 'cancelled', 'denied')
+    requireThat(
+      c.db
+        .prepare("DELETE FROM deliveries WHERE brand=? AND id=? AND state IN ('blocked','cancelled')")
         .run(a.brand, a.id).changes,
       'stale'
     )

@@ -3,6 +3,7 @@ import type { Draft, Snapshot, Code, BrowserStatus, ActiveJob } from '../../shar
 import type { Key, Input, Output } from '../../shared/api'
 export type Page =
   | 'dashboard'
+  | 'content'
   | 'queue'
   | 'schedule'
   | 'monitors'
@@ -13,8 +14,7 @@ export type Page =
   | 'browser'
 export type QueueDraft = {
   open: boolean
-  title: string
-  body: string
+  contentPath: string
   attachments: string[]
   accounts: string[]
 }
@@ -54,7 +54,7 @@ const messages: Record<Code, [string, string]> = {
   unexpected: ['Operation failed. No success was confirmed.', '操作失败，尚未确认成功。']
 }
 export function emptyQueueDraft(): QueueDraft {
-  return { open: false, title: '', body: '', attachments: [], accounts: [] }
+  return { open: false, contentPath: '', attachments: [], accounts: [] }
 }
 export const state = create<{
   data: Snapshot | null
@@ -178,8 +178,7 @@ export function openQueueComposer(prefill?: Partial<Omit<QueueDraft, 'open'>>) {
     page: 'queue',
     queueDraft: {
       open: true,
-      title: prefill?.title ?? '',
-      body: prefill?.body ?? '',
+      contentPath: prefill?.contentPath ?? '',
       attachments: prefill?.attachments ?? [],
       accounts: prefill?.accounts ?? []
     }

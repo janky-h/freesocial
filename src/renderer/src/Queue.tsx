@@ -4,30 +4,26 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  Download,
-  ImagePlus,
   Layers,
   Loader2,
   Play,
   Plus,
   RefreshCw,
   Send,
-  Sparkles,
-  Square
+  Square,
+  Trash2
 } from 'lucide-react'
-import { Drawer } from './Drawer'
+import { ConfirmDialog, Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
-import { AccountMultiCombobox, MediaMultiCombobox } from './Combobox'
+import { AccountMultiCombobox, ContentCombobox } from './Combobox'
 import { Engines, Identity, JobCard, accountAutomated, useEngineReady } from './Social'
 import { useBrowserStatus, browserLabel } from './browser'
 import { channelFor, channelProblem } from '../../shared/channels'
-import { agentFor } from '../../shared/agents'
 import type { Output } from '../../shared/api'
 import {
   brand,
   call,
   closeQueueComposer,
-  exportDraft,
   go,
   notify,
   openQueueComposer,
@@ -40,6 +36,8 @@ import {
 } from './state'
 
 type Summary = Output<'social.list'>
+type ContentList = Output<'content.list'>
+type ContentDoc = Output<'content.read'>
 
 function mediaRequirement(media: string) {
   switch (media) {
@@ -57,26 +55,64 @@ function mediaRequirement(media: string) {
 export function PrepareModal() {
   const { data, queueDraft, profile } = state()
   const browser = useBrowserStatus()
-  const [title, setTitle] = useState(queueDraft.title)
-  const [body, setBody] = useState(queueDraft.body)
-  const [attachments, setAttachments] = useState<string[]>(queueDraft.attachments)
+  const [contentPath, setContentPath] = useState(queueDraft.contentPath)
+  const [contentList, setContentList] = useState<ContentList>({ sources: [], items: [] })
+  const [selectedDoc, setSelectedDoc] = useState<ContentDoc | null>(null)
+  const [docError, setDocError] = useState(false)
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(queueDraft.accounts)
-  const [overrides, setOverrides] = useState<Record<string, string>>({})
   const [mode, setMode] = useState<'publish' | 'draft'>('publish')
   const [engine, pickEngine] = useState(profile || data?.automationBinding?.engine || '')
   const [due, setDue] = useState('')
   const [permitted, setPermitted] = useState(false)
-  const [assistOpen, setAssistOpen] = useState(false)
-  const [assistPrompt, setAssistPrompt] = useState('')
+
+  useEffect(() => {
+    if (!queueDraft.open || !data?.active) return
+    let active = true
+    void call('content.list', { brand: data.active })
+      .then((res) => {
+        if (!active) return
+        setContentList(res)
+        if (!contentPath && res.items.length > 0) {
+          const first = res.items.find((i) => !i.missing)
+          if (first) setContentPath(first.path)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [queueDraft.open, data?.active])
+
+  useEffect(() => {
+    if (!queueDraft.open || !data?.active || !contentPath) {
+      setSelectedDoc(null)
+      setDocError(false)
+      return
+    }
+    let active = true
+    setDocError(false)
+    void call('content.read', { brand: data.active, path: contentPath })
+      .then((doc) => {
+        if (active) setSelectedDoc(doc)
+      })
+      .catch(() => {
+        if (active) {
+          setSelectedDoc(null)
+          setDocError(true)
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [queueDraft.open, data?.active, contentPath])
 
   useEffect(() => {
     setPermitted(false)
-  }, [selectedAccounts.join(','), engine, due, mode, title, body, attachments.join(',')])
+  }, [selectedAccounts.join(','), engine, due, mode, contentPath])
 
   if (!queueDraft.open || !data) return null
   const readyEngine = useEngineReady(engine)
-  const mediaList = data.media
-  const selectedMimes = attachments.map((id) => mediaList.find((m) => m.id === id)?.mime || '')
+  const docMediaMimes = selectedDoc?.media.map((m) => m.mime) || []
 
   const chosenAccounts = data.accounts.filter((a) => selectedAccounts.includes(a.id))
   const automatedTargets = chosenAccounts.filter((a) => accountAutomated(a))
@@ -84,25 +120,25 @@ export function PrepareModal() {
 
   const validationIssues = automatedTargets.flatMap((a) => {
     const ch = channelFor(a.platform)
-    const text = overrides[a.id] ?? body
     if (!ch) {
-      const limit = a.platform === 'bluesky' ? 300 : 500
-      if (!text.trim() || Array.from(text).length > limit)
-        return [{ account: a, issue: t(`Body exceeds ${limit} chars`, `正文超过 ${limit} 字符`) }]
-      if (attachments.length > 4) return [{ account: a, issue: t('Max 4 attachments', '最多 4 个附件') }]
+      if (docMediaMimes.length > 4)
+        return [{ account: a, issue: t('Max 4 attachments', '最多 4 个附件') }]
       return []
     }
     if (mode === 'draft' && !ch.draft)
       return [{ account: a, issue: t('Platform draft save unsupported', '该平台不支持保存草稿') }]
-    const problem = channelProblem(ch, text, title, selectedMimes)
+    if (!docMediaMimes.length) return []
+    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', docMediaMimes)
     if (!problem) return []
-    const label =
-      problem === 'title'
-        ? t(`Title required (≤${ch.title} chars)`, `需要标题（≤${ch.title} 字）`)
-        : problem === 'body'
-          ? t(`Body required (≤${ch.limit} chars)`, `需要正文（≤${ch.limit} 字）`)
-          : mediaRequirement(ch.media)
-    return [{ account: a, issue: label }]
+    return [{ account: a, issue: mediaRequirement(ch.media) }]
+  })
+
+  const mediaHints = automatedTargets.flatMap((a) => {
+    const ch = channelFor(a.platform)
+    if (!ch || docMediaMimes.length > 0) return []
+    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', [])
+    if (!problem) return []
+    return [{ account: a, hint: mediaRequirement(ch.media) }]
   })
 
   const missingBrowser = automatedTargets.filter(
@@ -114,18 +150,9 @@ export function PrepareModal() {
     !missingBrowser.length &&
     readyEngine &&
     permitted &&
-    !!body.trim()
-
-  async function importMedia() {
-    await run(async () => {
-      const asset = await call('media.import', { brand: brand() })
-      if (asset) {
-        await refresh()
-        setAttachments((prev) => (prev.length < 12 ? [...prev, asset.id] : prev))
-        notify(t('Media attached · ', '已附加素材 · ') + asset.name)
-      }
-    })
-  }
+    !!contentPath &&
+    !!selectedDoc &&
+    !docError
 
   async function approveBatch() {
     const targets = automatedTargets.map((a) => ({
@@ -133,18 +160,16 @@ export function PrepareModal() {
       engine,
       instance: a.instance!,
       mode,
-      due: due ? new Date(due).getTime() : null,
-      ...(overrides[a.id] !== undefined ? { customBody: overrides[a.id] } : {})
+      due: due ? new Date(due).getTime() : null
     }))
-    const snapshotDraft = { title, body, attachments, accounts: selectedAccounts }
+    const snapshotDraft = { contentPath, attachments: [], accounts: selectedAccounts }
     closeQueueComposer()
     await runBackground(async () => {
       try {
         const result = await call('delivery.approveBatch', {
           brand: brand(),
-          title,
-          body,
-          attachments,
+          contentPath,
+          attachments: [],
           audience: 'public',
           permitted: true,
           targets
@@ -182,7 +207,7 @@ export function PrepareModal() {
       size="wide"
       title={t('Prepare & queue post', '准备并加入发布队列')}
       close={closeQueueComposer}
-      focus="textarea[name=queueBody]"
+      focus="button[role=combobox]"
       actions={
         <button type="button" className="primary" disabled={!canSubmitAutomated} onClick={approveBatch}>
           <Send />
@@ -198,86 +223,42 @@ export function PrepareModal() {
     >
       <div className="form queueComposer">
         <section className="formSection">
-          <div className="row">
-            <h3>{t('1 · Content & media payload', '1 · 待发内容与素材')}</h3>
-            <span className="push" />
-            <button type="button" className="sm" onClick={importMedia}>
-              <ImagePlus />
-              {t('Import media', '导入素材')}
-            </button>
-            <button type="button" className="sm ghost" onClick={() => setAssistOpen(!assistOpen)}>
-              <Sparkles />
-              {t('Caption assist', '文案微调')}
-            </button>
-          </div>
-          <label>
-            {t('Title', '标题')}
-            <input
-              name="queueTitle"
-              maxLength={240}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </label>
-          <label>
-            {t('Post caption / body', '正文内容')}
-            <textarea
-              name="queueBody"
-              rows={5}
-              maxLength={250000}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder={t(
-                'Paste finished copy to distribute across selected accounts…',
-                '粘贴已准备好的内容，分发到所选社交账号…'
+          <h3>{t('1 · Markdown content', '1 · 选择 Markdown 文档')}</h3>
+          <ContentCombobox items={contentList.items} value={contentPath} onChange={setContentPath} />
+          {docError && (
+            <strong className="alert" role="alert">
+              {t(
+                'Could not read this Markdown file from disk. Refresh Content library.',
+                '无法从磁盘读取此 Markdown 文件，请刷新内容库。'
               )}
-            />
-          </label>
-          <small>
-            {Array.from(body).length} {t('characters', '字符')} · {attachments.length}{' '}
-            {t('media attached', '个素材已附加')}
-          </small>
-          {mediaList.length > 0 && (
-            <MediaMultiCombobox assets={mediaList} values={attachments} onChange={setAttachments} />
+            </strong>
           )}
-          {assistOpen && (
-            <div className="info">
+          {selectedDoc && (
+            <div className="contentCompactPreview">
+              <div className="row">
+                <b>{selectedDoc.title}</b>
+                <span className="push" />
+                <small>
+                  {selectedDoc.wordCount} {t('words', '字')} · {selectedDoc.media.length}{' '}
+                  {t('local media', '个文档内本地素材')}
+                </small>
+              </div>
+              {selectedDoc.excerpt && <p>{selectedDoc.excerpt}</p>}
               <small>
                 {t(
-                  'Ask the selected engine to adapt or shorten the caption above.',
-                  '让所选引擎润色或缩短上方文案。'
+                  'Your linked agent will read the full Markdown file, frontmatter, and local images to adapt each post for the selected platform.',
+                  '已绑定的智能体将读取完整 Markdown 原文、头部属性与本地图片，并按各目标平台规则自动适配后发布。'
                 )}
               </small>
-              <div className="row">
-                <input
-                  value={assistPrompt}
-                  onChange={(e) => setAssistPrompt(e.target.value)}
-                  placeholder={t(
-                    'e.g. Shorten for Xiaohongshu with 3 hashtags',
-                    '例如：精简为适合小红书的文案并加 3 个话题标签'
-                  )}
-                />
-                <button
-                  type="button"
-                  className="sm primary"
-                  disabled={!assistPrompt.trim() || !readyEngine}
-                  onClick={() =>
-                    run(async () => {
-                      const prompt = assistPrompt + '\n\n' + title + '\n' + body
-                      const reply = agentFor(engine)
-                        ? await call('agent.write', { brand: brand(), engine, prompt })
-                        : await call('profile.write', { brand: brand(), id: engine, prompt })
-                      setBody(reply)
-                      setAssistPrompt('')
-                      setAssistOpen(false)
-                      notify(t('Caption updated', '文案已更新'))
-                    })
-                  }
-                >
-                  {t('Apply', '应用')}
-                </button>
-              </div>
             </div>
+          )}
+          {!contentList.items.length && (
+            <small>
+              {t(
+                'Link a local Markdown folder or add .md files in Content first.',
+                '请先在“内容库”中关联本地 Markdown 目录或添加 .md 文件。'
+              )}
+            </small>
           )}
         </section>
 
@@ -312,32 +293,19 @@ export function PrepareModal() {
               isAutomated={accountAutomated}
             />
           )}
-          {automatedTargets.length > 0 && (
-            <details>
-              <summary>
-                {t(
-                  `Per-account caption overrides (${automatedTargets.length})`,
-                  `按账号自定义文案（${automatedTargets.length}）`
-                )}
-              </summary>
-              <div className="fields" style={{ paddingTop: 10 }}>
-                {automatedTargets.map((a) => (
-                  <label key={a.id}>
-                    <AccountName account={a} />
-                    <textarea
-                      rows={2}
-                      value={overrides[a.id] ?? body}
-                      onChange={(e) => setOverrides((prev) => ({ ...prev, [a.id]: e.target.value }))}
-                    />
-                  </label>
-                ))}
-              </div>
-            </details>
-          )}
           {validationIssues.map(({ account, issue }) => (
             <strong key={account.id} className="alert" role="alert">
               {account.label}: {issue}
             </strong>
+          ))}
+          {mediaHints.map(({ account, hint }) => (
+            <small key={account.id}>
+              {account.label}: {hint} ·{' '}
+              {t(
+                'no local media in Markdown — linked agent / platform editor will handle it',
+                '文档中无本地图片，将由智能体或平台编辑器处理'
+              )}
+            </small>
           ))}
           {missingBrowser.length > 0 && (
             <small className="alert">
@@ -459,6 +427,7 @@ function JobProgressDrawer({
   const { data, activeJobs } = state()
   const [verifyOpen, setVerifyOpen] = useState(false)
   const [verifyUrl, setVerifyUrl] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const account = data?.accounts.find((a) => a.id === job.account)
   const live = activeJobs.find((a) => a.id === job.id)
   const steps = live?.steps?.length ? live.steps : job.progress || []
@@ -528,9 +497,35 @@ function JobProgressDrawer({
               {t('Cancel job', '取消任务')}
             </button>
           )}
+          {!live && (job.state === 'blocked' || job.state === 'cancelled') && (
+            <button type="button" onClick={() => setConfirmDelete(true)}>
+              <Trash2 />
+              {t('Delete job', '删除任务')}
+            </button>
+          )}
         </>
       }
     >
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t('Delete this job?', '确认删除此任务？')}
+          message={t(
+            'This permanently removes the blocked or canceled delivery job and its step history from Publish Queue.',
+            '此操作将永久从发布队列中移除该已阻止或已取消的任务及其执行记录，且无法撤销。'
+          )}
+          confirmLabel={t('Delete job', '确认删除')}
+          close={() => setConfirmDelete(false)}
+          onConfirm={() =>
+            run(async () => {
+              await call('delivery.delete', { brand: brand(), id: job.id })
+              setConfirmDelete(false)
+              close()
+              await reload()
+              notify(t('Job deleted', '已删除任务'))
+            })
+          }
+        />
+      )}
       <div className="form">
         <div className="formSection">
           <div className="row" style={{ flexWrap: 'wrap' }}>
@@ -766,8 +761,6 @@ export function PublishQueue() {
     return true
   })
 
-  const rootDrafts = (data?.drafts || []).filter((d) => !d.source)
-
   return (
     <section className="view social">
       <div className="viewInner">
@@ -872,8 +865,8 @@ export function PublishQueue() {
             <h2>{t('No delivery jobs in this view', '当前筛选下暂无发布任务')}</h2>
             <p>
               {t(
-                'Queue finished copy and media to dispatch across Xiaohongshu, Douyin, Weixin Official Accounts and other connected DSphere accounts.',
-                '点击“新建发布任务”，导入素材与正文即可批量分发至小红书、抖音、微信公众号等已连接的 DSphere 账号。'
+                'Pick a Markdown file from Content to dispatch across Xiaohongshu, Douyin, Weixin Official Accounts and other connected DSphere accounts.',
+                '从“内容库”选择 Markdown 文档，即可通过已绑定的智能体批量分发至小红书、抖音、微信公众号等已连接的 DSphere 账号。'
               )}
             </p>
             <button className="primary" onClick={() => openQueueComposer()}>
@@ -881,44 +874,6 @@ export function PublishQueue() {
               {t('Queue post', '新建发布任务')}
             </button>
           </div>
-        )}
-
-        {rootDrafts.length > 0 && (
-          <details className="savedPayloads">
-            <summary>
-              {t('Saved payloads & manual export', '已暂存内容与手动导出')} ({rootDrafts.length})
-            </summary>
-            <div className="fields">
-              {rootDrafts.slice(0, 15).map((d) => (
-                <div key={d.id} className="listItem">
-                  <div>
-                    <b>{d.title || d.body.slice(0, 60) || t('Untitled payload', '未命名内容')}</b>
-                    <small>
-                      {' '}
-                      · v{d.revision} · {d.attachments.length} {t('files', '个附件')}
-                    </small>
-                  </div>
-                  <button
-                    className="sm"
-                    onClick={() =>
-                      openQueueComposer({
-                        title: d.title,
-                        body: d.body,
-                        attachments: d.attachments
-                      })
-                    }
-                  >
-                    <Send />
-                    {t('Queue again', '再次发布')}
-                  </button>
-                  <button className="sm ghost" onClick={() => exportDraft(d.id)}>
-                    <Download />
-                    {t('Export', '导出')}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </details>
         )}
       </div>
     </section>

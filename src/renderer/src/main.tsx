@@ -1,6 +1,7 @@
 import { checkBrowser, browserLabel } from './browser'
 import { Drawer } from './Drawer'
 import { Dashboard, Monitors, Inbox, ScheduleView } from './Social'
+import { ContentLibrary } from './Content'
 import { PublishQueue, PrepareModal } from './Queue'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -9,6 +10,7 @@ import {
   ChartColumn,
   CheckCircle2,
   ChevronDown,
+  FileText,
   Home,
   Layers,
   MessageSquare,
@@ -181,6 +183,7 @@ function App() {
     )
   const pages: Record<Page, [string, typeof Home | typeof DS]> = {
     dashboard: [t('Dashboard', '控制台'), Home],
+    content: [t('Content', '内容库'), FileText],
     queue: [t('Publish Queue', '发布队列'), Send],
     schedule: [t('Schedule', '调度计划'), CalendarDays],
     monitors: [t('Monitors', '内容监测'), ChartColumn],
@@ -224,7 +227,7 @@ function App() {
           </button>
           <nav>
             <small>{t('Operations', '自动化操作')}</small>
-            {(['dashboard', 'queue', 'schedule'] as Page[]).map(tab)}
+            {(['dashboard', 'content', 'queue', 'schedule'] as Page[]).map(tab)}
           </nav>
           <nav>
             <small>{t('Monitoring', '数据监测')}</small>
@@ -282,6 +285,8 @@ function App() {
         </header>
         {page === 'dashboard' ? (
           <Dashboard key={data.active} />
+        ) : page === 'content' ? (
+          <ContentLibrary key={data.active} />
         ) : page === 'queue' ? (
           <PublishQueue key={data.active} />
         ) : page === 'schedule' ? (
@@ -307,7 +312,7 @@ function App() {
           </button>
         </div>
       )}
-      {queueDraft.open && <PrepareModal key={queueDraft.title + queueDraft.accounts.join(',')} />}
+      {queueDraft.open && <PrepareModal key={queueDraft.contentPath + queueDraft.accounts.join(',')} />}
       {busy && (
         <div className="working">
           <button onClick={() => window.social.cancel()}>{t('Stop request', '停止请求')}</button>

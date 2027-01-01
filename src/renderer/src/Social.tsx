@@ -1,6 +1,6 @@
 import { useBrowserStatus, browserLabel } from './browser'
 import { agentFor, canUseAgent } from '../../shared/agents'
-import { Drawer } from './Drawer'
+import { ConfirmDialog, Drawer } from './Drawer'
 import { channelFor, postExamples } from '../../shared/channels'
 import { readRoutes } from '../../shared/sources'
 import { useEffect, useState } from 'react'
@@ -18,6 +18,7 @@ import {
   Radar,
   Bell,
   AlertTriangle,
+  Trash2,
   TrendingUp,
   Users
 } from 'lucide-react'
@@ -172,7 +173,8 @@ export function JobCard({
 }) {
   const { data, activeJobs } = state()
   const [url, change] = useState(''),
-    [verifying, verify] = useState(false)
+    [verifying, verify] = useState(false),
+    [confirmDelete, setConfirmDelete] = useState(false)
   const account = data!.accounts.find((a) => a.id === j.account)
   const live = activeJobs.find((a) => a.id === j.id)
   const effectiveState = live
@@ -195,6 +197,10 @@ export function JobCard({
     blocked: t('Blocked before submission', '提交前已阻止'),
     cancelled: t('Canceled', '已取消')
   }
+  const canResume = !live && j.state === 'needs_user'
+  const canCancel = !live && ['scheduled', 'preparing', 'needs_user'].includes(j.state)
+  const canDelete = !live && (j.state === 'blocked' || j.state === 'cancelled')
+  const hasHoverActions = canResume || canCancel || canDelete
   const latestStep = live?.step || j.progress?.[j.progress.length - 1]?.label
   const interactive = !!onInspect
   return (
@@ -225,69 +231,107 @@ export function JobCard({
         </small>
         {j.batch_id && <span className="pill muted">{t('Batch', '批量')}</span>}
         <span className="push" />
-        <span
-          className={
-            'pill ' +
-            (effectiveState === 'verified' ||
-            effectiveState === 'drafted' ||
-            effectiveState === 'running'
-              ? 'ok'
-              : effectiveState === 'waiting_auth' ||
-                  effectiveState === 'needs_user' ||
-                  effectiveState === 'uncertain' ||
-                  effectiveState === 'blocked'
-                ? 'warn'
-                : 'muted')
-          }
-        >
+        <div className={'jobRight' + (hasHoverActions ? ' hasActions' : '')}>
           <span
             className={
-              'dot ' +
+              'jobStatus pill ' +
               (effectiveState === 'verified' ||
               effectiveState === 'drafted' ||
               effectiveState === 'running'
-                ? 'online'
+                ? 'ok'
                 : effectiveState === 'waiting_auth' ||
                     effectiveState === 'needs_user' ||
                     effectiveState === 'uncertain' ||
                     effectiveState === 'blocked'
                   ? 'warn'
-                  : '')
+                  : 'muted')
             }
-          />
-          {names[effectiveState] || effectiveState}
-        </span>
-        {!live && j.state === 'needs_user' && (
-          <button
-            className="primary sm"
-            onClick={(e) => {
-              e.stopPropagation()
-              void runBackground(async () => {
-                await call('delivery.resume', { brand: brand(), id: j.id })
-                await reload()
-                notify(t('Delivery resumed', '已继续执行发布'))
-              })
-            }}
           >
-            <Play />
-            {t('Resume', '继续')}
-          </button>
-        )}
-        {['scheduled', 'preparing', 'needs_user'].includes(j.state) && !live && (
-          <button
-            className="sm ghost"
-            onClick={(e) => {
-              e.stopPropagation()
-              void run(async () => {
-                await call('delivery.cancel', { brand: brand(), id: j.id })
-                await reload()
-              })
-            }}
-          >
-            {t('Cancel', '取消')}
-          </button>
-        )}
+            <span
+              className={
+                'dot ' +
+                (effectiveState === 'verified' ||
+                effectiveState === 'drafted' ||
+                effectiveState === 'running'
+                  ? 'online'
+                  : effectiveState === 'waiting_auth' ||
+                      effectiveState === 'needs_user' ||
+                      effectiveState === 'uncertain' ||
+                      effectiveState === 'blocked'
+                    ? 'warn'
+                    : '')
+              }
+            />
+            {names[effectiveState] || effectiveState}
+          </span>
+          {hasHoverActions && (
+            <div className="jobHoverActions">
+              {canResume && (
+                <button
+                  className="primary sm"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void runBackground(async () => {
+                      await call('delivery.resume', { brand: brand(), id: j.id })
+                      await reload()
+                      notify(t('Delivery resumed', '已继续执行发布'))
+                    })
+                  }}
+                >
+                  <Play />
+                  {t('Resume', '继续')}
+                </button>
+              )}
+              {canCancel && (
+                <button
+                  className="sm"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void run(async () => {
+                      await call('delivery.cancel', { brand: brand(), id: j.id })
+                      await reload()
+                    })
+                  }}
+                >
+                  {t('Cancel', '取消')}
+                </button>
+              )}
+              {canDelete && (
+                <button
+                  className="sm"
+                  aria-label={t('Delete job', '删除任务')}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setConfirmDelete(true)
+                  }}
+                >
+                  <Trash2 />
+                  {t('Delete', '删除')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t('Delete this job?', '确认删除此任务？')}
+          message={t(
+            'This permanently removes the blocked or canceled delivery job and its step history from Publish Queue.',
+            '此操作将永久从发布队列中移除该已阻止或已取消的任务及其执行记录，且无法撤销。'
+          )}
+          confirmLabel={t('Delete job', '确认删除')}
+          close={() => setConfirmDelete(false)}
+          onConfirm={() =>
+            run(async () => {
+              await call('delivery.delete', { brand: brand(), id: j.id })
+              setConfirmDelete(false)
+              await reload()
+              notify(t('Job deleted', '已删除任务'))
+            })
+          }
+        />
+      )}
       {live?.stage === 'waiting-auth' && (
         <small className="alert">
           {t(
@@ -770,14 +814,16 @@ function WatchCard({ w, reload }: { w: Summary['watches'][number]; reload: () =>
                       <button
                         className="sm"
                         onClick={() =>
-                          openQueueComposer({
-                            title: r.topic.slice(0, 240),
-                            body: r.topic + '\n\n' + w.url + ' · ' + date(last.at)
+                          run(async () => {
+                            await navigator.clipboard.writeText(
+                              r.topic + '\n\n' + w.url + ' · ' + date(last.at)
+                            )
+                            notify(t('Trend topic copied', '已复制热点话题'))
                           })
                         }
                       >
-                        {t('Queue post', '去发布')}
-                        <ArrowRight />
+                        <Copy />
+                        {t('Copy topic', '复制话题')}
                       </button>
                     )}
                   </td>
@@ -1379,15 +1425,15 @@ export function Dashboard() {
         </div>
 
         <div className="quickGrid">
-          <button className="quickCard" onClick={() => openQueueComposer()}>
+          <button className="quickCard" onClick={() => go('content')}>
             <span className="quickIcon">
               <Send />
             </span>
-            <span className="quickTitle">{t('Batch publish or draft', '批量发布或存草稿')}</span>
+            <span className="quickTitle">{t('Markdown content library', 'Markdown 内容库')}</span>
             <small>
               {t(
-                'Push one payload to Xiaohongshu, Douyin, Weixin and more via DSphere.',
-                '一份内容一键分发至小红书、抖音、公众号等已绑定账号。'
+                'Browse local .md files, preview rendered posts, and send to DSphere Publish Queue.',
+                '浏览与渲染本机 .md 文档，一键交由智能体通过 DSphere 批量发布。'
               )}
             </small>
           </button>

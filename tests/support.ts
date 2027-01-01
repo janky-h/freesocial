@@ -27,6 +27,7 @@ export function fixture(t: TestContext) {
     confirmWork: async () => false,
     selectFolder: async () => dir,
     selectMedia: async () => undefined,
+    selectMarkdownFiles: async () => [],
     saveSecret: (id, k) => keys.set(id, k),
     readSecret: (id) => keys.get(id)!,
     deleteSecret: (id) => keys.delete(id),

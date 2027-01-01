@@ -1,11 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Paperclip, Search, X } from 'lucide-react'
+import { Check, ChevronDown, FileText, Paperclip, Search, X } from 'lucide-react'
 import { tools } from '../../shared/catalog'
 import { agentFor } from '../../shared/agents'
 import { channelFor } from '../../shared/channels'
 import { state, t } from './state'
 import { AccountName, DS, Model, ProfileName, Tool } from './Identity'
 import type { Account, Asset, BrowserStatus } from '../../shared/types'
+import type { ContentItem } from '../../features/content'
 
 type EngineOption =
   | {
@@ -828,6 +829,125 @@ export function ModelCombobox({
                 </span>
               </button>
             ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ContentCombobox({
+  items,
+  value,
+  onChange,
+  ariaLabel
+}: {
+  items: ContentItem[]
+  value: string
+  onChange: (path: string) => void
+  ariaLabel?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const available = useMemo(() => items.filter((i) => !i.missing), [items])
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return available
+    return available.filter((i) =>
+      [i.title, i.fileName, i.relativePath, ...i.tags].join(' ').toLowerCase().includes(q)
+    )
+  }, [available, query])
+
+  const selected = available.find((i) => i.path === value)
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger"
+        role="combobox"
+        aria-label={ariaLabel || t('Markdown content', 'Markdown 文档')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        disabled={!available.length}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selected ? (
+            <span className="identity">
+              <FileText />
+              <span>{selected.title}</span>
+              <small style={{ fontWeight: 400 }}>{selected.fileName}</small>
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {available.length
+                ? t('Select a Markdown file from Content…', '从内容库选择一个 Markdown 文档…')
+                : t(
+                    'No Markdown files linked · add them in Content',
+                    '暂无 Markdown 文档 · 请先在“内容库”添加'
+                  )}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          {available.length > 3 && (
+            <label className="search comboboxSearch">
+              <Search />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Filter Markdown files…', '搜索 Markdown 文档…')}
+                aria-label={t('Filter Markdown files', '搜索 Markdown 文档')}
+              />
+            </label>
+          )}
+          <div className="comboboxList">
+            {filtered.map((item) => (
+              <button
+                type="button"
+                key={item.id}
+                role="option"
+                className="comboboxOption"
+                aria-selected={value === item.path}
+                onClick={() => {
+                  onChange(item.path)
+                  setOpen(false)
+                }}
+              >
+                <span className="identity">
+                  <FileText />
+                  <span>{item.title}</span>
+                </span>
+                <span className="comboboxMeta">
+                  <small>
+                    {item.fileName} · {item.wordCount} {t('words', '字')}
+                  </small>
+                  {value === item.path && <Check className="comboboxCheck" aria-hidden />}
+                </span>
+              </button>
+            ))}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching Markdown files', '没有匹配的 Markdown 文档')}</small>
+              </div>
+            )}
           </div>
         </div>
       )}

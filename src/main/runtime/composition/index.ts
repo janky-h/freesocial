@@ -5,6 +5,7 @@ import { workspaces } from '../../../features/workspaces'
 import { studio } from '../../../features/studio'
 import { delivery } from '../../../features/delivery'
 import { media } from '../../../features/media'
+import { content } from '../../../features/content'
 import { setup } from '../../../features/setup'
 import { modelOps } from '../../../features/providers'
 import { requireThat } from '../core/storage'
@@ -27,6 +28,7 @@ export const commands = register(
   studio,
   delivery,
   media,
+  content,
   setup,
   modelOps,
   work,

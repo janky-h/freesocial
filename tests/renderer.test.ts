@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { setTimeout as delay } from 'node:timers/promises'
 import { doc as draftFixture, fixture } from './support'
@@ -109,16 +110,15 @@ test('discovery restores the list without blocking navigation or opening an agen
   await enter('.agentsDirectory .search input', '')
   assert(!doc.querySelector('dialog[open] .form'))
 })
-test('queue drawer opens the native picker from the field and only offers delivery and cancel', async (t) => {
+test('queue drawer selects markdown from content library, opens native picker, and has no manual copy editor', async (t) => {
   const { doc, q, enter, click } = await desktop(t)
   await click('Queue post')
-  const title = q('dialog[open] input[name="queueTitle"]')
-  assert.equal(title.closest('label')?.textContent?.trim(), 'Title')
-  assert(!title.hasAttribute('placeholder'))
+  assert(!doc.querySelector('dialog[open] input[name="queueTitle"]'))
+  assert(!doc.querySelector('dialog[open] textarea[name="queueBody"]'))
+  assert(!doc.querySelector('dialog[open] button[role="combobox"][aria-label="Media attachments"]'))
+  assert(q('dialog[open] button[role="combobox"][aria-label="Markdown content"]'))
   const actions = () => Array.from(doc.querySelectorAll('.drawerActions button'), (b) => b.textContent)
   assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
-  await enter('dialog[open] input[name="queueTitle"]', '海边')
-  await enter('dialog[open] textarea[name="queueBody"]', 'Quiet water. 安静的海面。')
   const selector = 'dialog[open] input[type="datetime-local"]'
   const schedule = q(selector)
   let opened = 0
@@ -132,10 +132,61 @@ test('queue drawer opens the native picker from the field and only offers delive
   await click('Cancel')
   await click('简体中文')
   await click('新建发布任务')
-  assert.equal(q('input[name="queueTitle"]').closest('label')?.textContent?.trim(), '标题')
+  assert(q('dialog[open] button[role="combobox"][aria-label="Markdown 文档"]'))
   assert.deepEqual(actions(), ['取消', '通过 DSphere 立即发布…'])
 })
-test('operations-first UI exports saved posts, binds DSphere accounts, configures tray and monitors', async (t) => {
+
+test('markdown content library renders local files with images, exports packages, and hands off to Publish Queue', async (t) => {
+  const png1x1 = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082',
+    'hex'
+  )
+  const { doc, q, click, ready, f } = await desktop(t, async (f) => {
+    const folder = join(f.dir, 'md-posts')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'hero.png'), png1x1)
+    writeFileSync(
+      join(folder, 'launch.md'),
+      [
+        '---',
+        'title: Autumn Launch',
+        'tags: [release, notes]',
+        '---',
+        '# Autumn Launch',
+        '',
+        'Ready for **DSphere** distribution \\(90\\.5%\\).',
+        '',
+        '![Hero](./hero.png)'
+      ].join('\n')
+    )
+    f.ports.selectFolder = async () => folder
+  })
+  await click('Content')
+  await click('Link folder')
+  assert.match(q('.contentList table').textContent!, /Autumn Launch/)
+  assert(!doc.querySelector('.mdArticle'))
+  q('.contentList tr[role="button"]').click()
+  await ready()
+  assert.match(q('dialog[open] .mdArticle').textContent!, /Ready for DSphere distribution \(90\.5%\)/)
+  const img = q('dialog[open] .mdArticle img') as HTMLImageElement
+  assert.match(img.src, /^data:image\/png;base64,/)
+
+  await click('Publish via DSphere…')
+  assert.match(
+    q('dialog[open] button[role="combobox"][aria-label="Markdown content"]').textContent!,
+    /Autumn Launch/
+  )
+  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /1 local media/)
+  await click('Cancel')
+
+  await click('Content')
+  f.ports.selectFolder = async () => f.dir
+  await click('Export')
+  const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
+  assert(out)
+  assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Autumn Launch/)
+})
+test('operations-first UI omits saved payloads, binds DSphere accounts, configures tray and monitors', async (t) => {
   const { doc, q, ready, enter, click, f } = await desktop(t, async (f) => {
     const brand = (await f.call('workspace.create', { name: 'Media' })).active
     await f.call('brief.save', {
@@ -145,14 +196,7 @@ test('operations-first UI exports saved posts, binds DSphere accounts, configure
     })
   })
   await click('Publish Queue')
-  q('.savedPayloads summary').click()
-  await click('Export')
-  const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
-  assert(out)
-  assert.equal(
-    readFileSync(f.dir + '/' + out + '/post.md', 'utf8'),
-    '# 海边\n\nQuiet water. 安静的海面。'
-  )
+  assert(!doc.querySelector('.savedPayloads'))
 
   await click('Accounts')
   await click('Add account')
@@ -447,4 +491,51 @@ test('Work Portal supports multi-selecting and batch importing social accounts',
     'dialog[open] button[role="combobox"][aria-label="Target accounts"]'
   ).textContent!
   assert(triggerText.includes('BrandXHS') && triggerText.includes('BrandDY'))
+})
+
+test('Publish Queue deletes blocked jobs directly from the job card and protects non-blocked deliveries', async (t) => {
+  let brand = ''
+  const blockedId = '00000000-0000-4000-8000-000000000098'
+  const verifiedId = '00000000-0000-4000-8000-000000000099'
+  const { doc, q, click, ready, f } = await desktop(t, async (f) => {
+    brand = (await f.call('workspace.create', { name: 'Cleanup' })).active
+    const saved = await f.call('brief.save', {
+      ...draftFixture(brand),
+      title: 'Note',
+      body: 'Body'
+    })
+    const acc = await f.call('account.add', {
+      brand,
+      platform: 'xiaohongshu',
+      label: 'Cleanup XHS',
+      handle: 'cleanup_xhs'
+    })
+    const now = Date.now()
+    f.app.state.db
+      .prepare(
+        `INSERT INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,error,mode)
+         VALUES(?,?,?,?,?,?,?,?,?,?,'blocked',?,'denied','publish')`
+      )
+      .run(blockedId, brand, saved.id, saved.revision, acc.id, 'b', 'codex', 'i', 'inst-1', now, now)
+    f.app.state.db
+      .prepare(
+        `INSERT INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,mode)
+         VALUES(?,?,?,?,?,?,?,?,?,?,'verified',?,'publish')`
+      )
+      .run(verifiedId, brand, saved.id, saved.revision, acc.id, 'b', 'codex', 'i', 'inst-1', now, now)
+  })
+  await assert.rejects(f.call('delivery.delete', { brand, id: verifiedId }), /denied/)
+  await click('Publish Queue')
+  assert(doc.body.textContent?.includes('Blocked before submission'))
+  q('.jobHoverActions button[aria-label="Delete job"]').click()
+  await ready()
+  assert(q('dialog[open][role="alertdialog"]').textContent?.includes('Delete this job?'))
+  await click('Cancel')
+  assert(!doc.querySelector('dialog[open][role="alertdialog"]'))
+  assert(doc.body.textContent?.includes('Blocked before submission'))
+  q('.jobHoverActions button[aria-label="Delete job"]').click()
+  await ready()
+  await click('Delete job')
+  assert(!doc.body.textContent?.includes('Blocked before submission'))
+  assert.equal((await f.call('social.list', { brand })).jobs.length, 1)
 })

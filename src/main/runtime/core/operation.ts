@@ -22,6 +22,7 @@ export type Ports = {
   confirmWork: (value: string, platform: string) => Promise<boolean>
   selectFolder: () => Promise<string | undefined>
   selectMedia: () => Promise<string | undefined>
+  selectMarkdownFiles?: () => Promise<string[]>
   saveSecret: (id: string, key: string) => void
   readSecret: (id: string) => string
   deleteSecret: (id: string) => void

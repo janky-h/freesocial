@@ -257,6 +257,18 @@ app
                 ]
               })
             ).filePaths[0],
+          selectMarkdownFiles: async () =>
+            (
+              await dialog.showOpenDialog(w, {
+                properties: ['openFile', 'multiSelections'],
+                filters: [
+                  {
+                    name: zh() ? 'Markdown 文档' : 'Markdown files',
+                    extensions: ['md', 'markdown', 'mdx']
+                  }
+                ]
+              })
+            ).filePaths,
           saveSecret: (id, key) => {
             try {
               if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux') throw new Error()
