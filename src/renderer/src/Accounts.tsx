@@ -16,7 +16,8 @@ import {
 import { platforms } from '../../shared/catalog'
 import { channelFor } from '../../shared/channels'
 import { readRoutes } from '../../shared/sources'
-import { AccountName, DS } from './Identity'
+import { AccountName } from './Identity'
+import { InstanceCombobox } from './Combobox'
 import { useBrowserStatus } from './browser'
 import { state, brand, call, run, t, refresh, notify, openQueueComposer } from './state'
 
@@ -286,19 +287,12 @@ function BindBrowserDrawer({ account, close }: { account: Account; close: () => 
           )}
         </small>
         {instances.length ? (
-          <div className="engineList">
-            {instances.map((inst) => (
-              <button
-                type="button"
-                key={inst.id}
-                aria-pressed={instance === inst.id}
-                onClick={() => setInstance(inst.id)}
-              >
-                <DS />
-                {inst.name}
-              </button>
-            ))}
-          </div>
+          <InstanceCombobox
+            instances={instances}
+            value={instance}
+            onChange={setInstance}
+            ariaLabel={t('DSphere Browser instance', 'DSphere 浏览器实例')}
+          />
         ) : (
           <small className="alert">
             {t(

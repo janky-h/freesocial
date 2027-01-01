@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Search } from 'lucide-react'
+import { Check, ChevronDown, Paperclip, Search, X } from 'lucide-react'
 import { tools } from '../../shared/catalog'
 import { agentFor } from '../../shared/agents'
+import { channelFor } from '../../shared/channels'
 import { state, t } from './state'
-import { DS, ProfileName, Tool } from './Identity'
-import type { BrowserStatus } from '../../shared/types'
+import { AccountName, DS, Model, ProfileName, Tool } from './Identity'
+import type { Account, Asset, BrowserStatus } from '../../shared/types'
 
 type EngineOption =
   | {
@@ -24,6 +25,26 @@ type EngineOption =
       profile: NonNullable<ReturnType<typeof state.getState>['data']>['profiles'][number]
     }
 
+function useComboboxDismiss(open: boolean, close: () => void) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (e: Event) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) close()
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, close])
+  return rootRef
+}
+
 export function EngineCombobox({
   value,
   onChange,
@@ -36,25 +57,9 @@ export function EngineCombobox({
   const { data, agentResults, agentScan } = state()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const rootRef = useRef<HTMLDivElement>(null)
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
   const searchRef = useRef<HTMLInputElement>(null)
   const listboxId = useId()
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: Event) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open])
 
   useEffect(() => {
     if (open) searchRef.current?.focus({ preventScroll: true })
@@ -131,7 +136,7 @@ export function EngineCombobox({
 
       {open && (
         <div className="comboboxMenu" role="listbox" id={listboxId}>
-          {options.length > 4 && (
+          {options.length > 3 && (
             <label className="search comboboxSearch">
               <Search />
               <input
@@ -224,24 +229,8 @@ export function InstanceCombobox({
   ariaLabel?: string
 }) {
   const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement>(null)
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
   const listboxId = useId()
-
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (e: Event) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [open])
 
   const selected = instances.find((x) => x.id === value)
 
@@ -299,6 +288,543 @@ export function InstanceCombobox({
                   <span className="dot online" aria-hidden />
                   <small>{t('Online', '在线')}</small>
                   {value === inst.id && <Check className="comboboxCheck" aria-hidden />}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function AccountCombobox({
+  accounts,
+  value,
+  onChange,
+  disabled = false,
+  includeAllLabel,
+  placeholder,
+  ariaLabel,
+  isDisabledOption
+}: {
+  accounts: Account[]
+  value: string
+  onChange: (id: string) => void
+  disabled?: boolean
+  includeAllLabel?: string
+  placeholder?: string
+  ariaLabel?: string
+  isDisabledOption?: (a: Account) => boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return accounts
+    return accounts.filter((a) => [a.label, a.handle, a.platform].join(' ').toLowerCase().includes(q))
+  }, [accounts, query])
+
+  const selected = accounts.find((a) => a.id === value)
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger"
+        role="combobox"
+        aria-label={ariaLabel || t('Social account', '社交账号')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        disabled={disabled || (!accounts.length && !includeAllLabel)}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selected ? (
+            <AccountName account={selected} />
+          ) : includeAllLabel && !value ? (
+            <span>{includeAllLabel}</span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {placeholder || t('Select account…', '选择账号…')}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          {accounts.length > 3 && (
+            <label className="search comboboxSearch">
+              <Search />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Filter accounts…', '搜索账号…')}
+                aria-label={t('Filter accounts', '搜索账号')}
+              />
+            </label>
+          )}
+          <div className="comboboxList">
+            {includeAllLabel && (
+              <button
+                type="button"
+                role="option"
+                className="comboboxOption"
+                aria-selected={!value}
+                onClick={() => {
+                  onChange('')
+                  setOpen(false)
+                }}
+              >
+                <span>{includeAllLabel}</span>
+                <span className="comboboxMeta">
+                  {!value && <Check className="comboboxCheck" aria-hidden />}
+                </span>
+              </button>
+            )}
+            {filtered.map((a) => {
+              const optDisabled = isDisabledOption?.(a) ?? false
+              return (
+                <button
+                  type="button"
+                  key={a.id}
+                  role="option"
+                  className="comboboxOption"
+                  disabled={optDisabled}
+                  aria-selected={value === a.id}
+                  onClick={() => {
+                    onChange(a.id)
+                    setOpen(false)
+                  }}
+                >
+                  <AccountName account={a} />
+                  <span className="comboboxMeta">
+                    <small>{a.handle}</small>
+                    {value === a.id && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching accounts', '没有匹配的账号')}</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function AccountMultiCombobox({
+  accounts,
+  values,
+  onChange,
+  onlineInstances,
+  isAutomated,
+  ariaLabel
+}: {
+  accounts: Account[]
+  values: string[]
+  onChange: (ids: string[]) => void
+  onlineInstances: string[]
+  isAutomated: (a: Account) => boolean
+  ariaLabel?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const selectedSet = useMemo(() => new Set(values), [values])
+  const selectedAccounts = useMemo(
+    () => accounts.filter((a) => selectedSet.has(a.id)),
+    [accounts, selectedSet]
+  )
+  const readyIds = useMemo(
+    () =>
+      accounts
+        .filter((a) => isAutomated(a) && !!a.instance && onlineInstances.includes(a.instance))
+        .map((a) => a.id),
+    [accounts, isAutomated, onlineInstances]
+  )
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return accounts
+    return accounts.filter((a) => [a.label, a.handle, a.platform].join(' ').toLowerCase().includes(q))
+  }, [accounts, query])
+
+  function toggle(id: string) {
+    onChange(selectedSet.has(id) ? values.filter((x) => x !== id) : [...values, id])
+  }
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger comboboxMultiTrigger"
+        role="combobox"
+        aria-label={ariaLabel || t('Target accounts', '目标账号')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        disabled={!accounts.length}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selectedAccounts.length > 0 ? (
+            <span className="comboboxTags">
+              {selectedAccounts.slice(0, 6).map((a) => (
+                <span key={a.id} className="comboboxTag">
+                  <AccountName account={a} />
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    className="comboboxTagRemove"
+                    aria-label={t('Remove ', '移除 ') + a.label}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(a.id)
+                    }}
+                  >
+                    <X />
+                  </span>
+                </span>
+              ))}
+              {selectedAccounts.length > 6 && (
+                <span className="pill muted">+{selectedAccounts.length - 6}</span>
+              )}
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {accounts.length
+                ? t('Select one or more target accounts…', '选择一个或多个目标账号…')
+                : t('No accounts available', '暂无可用账号')}
+            </span>
+          )}
+        </span>
+        {selectedAccounts.length > 0 && <span className="pill muted">{selectedAccounts.length}</span>}
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" aria-multiselectable="true" id={listboxId}>
+          <label className="search comboboxSearch">
+            <Search />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('Filter accounts by name or platform…', '按账号名称或平台筛选…')}
+              aria-label={t('Filter target accounts', '筛选目标账号')}
+            />
+          </label>
+          <div className="comboboxMenuBar">
+            {readyIds.length > 0 && (
+              <button
+                type="button"
+                className="sm ghost"
+                onClick={() => onChange([...new Set([...values, ...readyIds])])}
+              >
+                {t(`Select ready (${readyIds.length})`, `全选就绪 (${readyIds.length})`)}
+              </button>
+            )}
+            <span className="push" />
+            {values.length > 0 && (
+              <button type="button" className="sm ghost" onClick={() => onChange([])}>
+                {t('Clear', '清空')}
+              </button>
+            )}
+          </div>
+          <div className="comboboxList">
+            {filtered.map((a) => {
+              const picked = selectedSet.has(a.id)
+              const auto = isAutomated(a)
+              const ch = channelFor(a.platform)
+              const online = !!a.instance && onlineInstances.includes(a.instance)
+              return (
+                <button
+                  type="button"
+                  key={a.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  onClick={() => toggle(a.id)}
+                >
+                  <span className="comboboxCheckOption">
+                    <span className={'comboboxBox' + (picked ? ' checked' : '')} aria-hidden>
+                      {picked && <Check />}
+                    </span>
+                    <AccountName account={a} />
+                  </span>
+                  <span className="comboboxMeta">
+                    <span className={'pill ' + (auto && online ? 'ok' : ch?.manual ? 'muted' : 'warn')}>
+                      {ch?.manual
+                        ? t('Manual', '手动')
+                        : !a.instance
+                          ? t('Unbound', '未绑定')
+                          : online
+                            ? t('Ready', '就绪')
+                            : t('Offline', '离线')}
+                    </span>
+                  </span>
+                </button>
+              )
+            })}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching accounts', '没有匹配的账号')}</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function MediaMultiCombobox({
+  assets,
+  values,
+  onChange,
+  max = 12
+}: {
+  assets: Asset[]
+  values: string[]
+  onChange: (ids: string[]) => void
+  max?: number
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const selectedSet = useMemo(() => new Set(values), [values])
+  const selectedAssets = useMemo(
+    () => assets.filter((m) => selectedSet.has(m.id)),
+    [assets, selectedSet]
+  )
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return assets
+    return assets.filter((m) => m.name.toLowerCase().includes(q) || m.mime.toLowerCase().includes(q))
+  }, [assets, query])
+
+  function toggle(id: string) {
+    if (selectedSet.has(id)) onChange(values.filter((x) => x !== id))
+    else if (values.length < max) onChange([...values, id])
+  }
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger comboboxMultiTrigger"
+        role="combobox"
+        aria-label={t('Attached media', '已附加素材')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        disabled={!assets.length}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selectedAssets.length > 0 ? (
+            <span className="comboboxTags">
+              {selectedAssets.slice(0, 4).map((m) => (
+                <span key={m.id} className="comboboxTag">
+                  <Paperclip />
+                  <span>{m.name}</span>
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    className="comboboxTagRemove"
+                    aria-label={t('Remove ', '移除 ') + m.name}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(m.id)
+                    }}
+                  >
+                    <X />
+                  </span>
+                </span>
+              ))}
+              {selectedAssets.length > 4 && (
+                <span className="pill muted">+{selectedAssets.length - 4}</span>
+              )}
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {assets.length
+                ? t('Select media from workspace library…', '从素材库选择一个或多个文件…')
+                : t('No workspace media yet · click Import media', '暂无素材 · 请先点击导入素材')}
+            </span>
+          )}
+        </span>
+        {selectedAssets.length > 0 && <span className="pill muted">{selectedAssets.length}</span>}
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" aria-multiselectable="true" id={listboxId}>
+          {assets.length > 3 && (
+            <label className="search comboboxSearch">
+              <Search />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Filter media files…', '搜索素材文件…')}
+              />
+            </label>
+          )}
+          <div className="comboboxList">
+            {filtered.map((m) => {
+              const picked = selectedSet.has(m.id)
+              return (
+                <button
+                  type="button"
+                  key={m.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  disabled={!picked && values.length >= max}
+                  onClick={() => toggle(m.id)}
+                >
+                  <span className="comboboxCheckOption">
+                    <span className={'comboboxBox' + (picked ? ' checked' : '')} aria-hidden>
+                      {picked && <Check />}
+                    </span>
+                    <Paperclip />
+                    <span>{m.name}</span>
+                  </span>
+                  <span className="comboboxMeta">
+                    <small>{(m.size / 1048576).toFixed(1)} MB</small>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ModelCombobox({
+  provider,
+  models,
+  value,
+  onChange
+}: {
+  provider: string
+  models: ReadonlyArray<{ id: string; logo?: string }>
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return models
+    return models.filter((m) => m.id.toLowerCase().includes(q))
+  }, [models, query])
+
+  const selected = models.find((m) => m.id === value)
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger"
+        role="combobox"
+        aria-label={t('Suggested models', '推荐模型')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selected ? (
+            <Model provider={provider} model={selected.id} icon={selected.logo} />
+          ) : (
+            <span className="comboboxPlaceholder">
+              {t('Choose a suggested model…', '选择推荐模型…')}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          {models.length > 3 && (
+            <label className="search comboboxSearch">
+              <Search />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Filter models…', '搜索模型…')}
+              />
+            </label>
+          )}
+          <div className="comboboxList">
+            {filtered.map((m) => (
+              <button
+                type="button"
+                key={m.id}
+                role="option"
+                className="comboboxOption"
+                aria-selected={value === m.id}
+                onClick={() => {
+                  onChange(m.id)
+                  setOpen(false)
+                }}
+              >
+                <Model provider={provider} model={m.id} icon={m.logo} />
+                <span className="comboboxMeta">
+                  {value === m.id && <Check className="comboboxCheck" aria-hidden />}
                 </span>
               </button>
             ))}

@@ -22,7 +22,7 @@ import { providers, tools, download } from '../../shared/catalog'
 import { agentFor, canUseAgent } from '../../shared/agents'
 import { state, brand, call, run, runBackground, t, refresh, notify, set, go, scanAgents } from './state'
 import { DS, Tool, Model, ProfileName } from './Identity'
-import { EngineCombobox, InstanceCombobox } from './Combobox'
+import { EngineCombobox, InstanceCombobox, ModelCombobox } from './Combobox'
 function Url({ url }: { url: string }) {
   return (
     <div className="urlRow">
@@ -1071,18 +1071,7 @@ function Providers() {
                   )}
                   <small>{p.protocol}</small>
                   <code>{baseUrl}</code>
-                  <div className="choices">
-                    {r.models.map((m) => (
-                      <button
-                        type="button"
-                        key={m.id}
-                        aria-pressed={m.id === model}
-                        onClick={() => type(m.id)}
-                      >
-                        <Model provider={id} model={m.id} icon={m.logo} />
-                      </button>
-                    ))}
-                  </div>
+                  <ModelCombobox provider={id} models={r.models} value={model} onChange={type} />
                 </>
               ) : (
                 <>
@@ -1343,7 +1332,7 @@ function QuickBindToDSphere({
   }, [instances.length])
   const isBoundHere = binding?.engine === agentId && binding?.instance === inst
   return (
-    <div className="info">
+    <div className="formSection">
       <h3>
         <DS /> {t('Bind to DSphere Browser', '绑定到 DSphere 浏览器')}
       </h3>
@@ -1354,17 +1343,12 @@ function QuickBindToDSphere({
         )}
       </small>
       {instances.length > 0 ? (
-        <label>
-          {t('DSphere Browser instance', 'DSphere 浏览器实例')}
-          <select value={inst} onChange={(e) => setInst(e.target.value)}>
-            <option value="">{t('Choose an instance', '选择浏览器实例')}</option>
-            {instances.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <InstanceCombobox
+          instances={instances}
+          value={inst}
+          onChange={setInst}
+          ariaLabel={t('DSphere Browser instance', 'DSphere 浏览器实例')}
+        />
       ) : (
         <small>
           {t(

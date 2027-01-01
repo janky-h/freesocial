@@ -835,22 +835,33 @@ html[data-platform='darwin'] .narrow header {
   color: var(--dsw-alias-label-primary);
 }
 
-/* Split / Pair grid (ework clean two-column layout) */
+/* Split / Pair grid (flat two-column layout, no nested box wrappers) */
 .pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 .pair:has(> :only-child) {
   grid-template-columns: 1fr;
 }
 .pair > div,
 .pair > .form {
-  padding: 16px;
-  border-radius: var(--dsw-radius-lg);
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-module-platform);
+  padding: 0;
+  border: 0;
+  background: transparent;
   min-width: 0;
+}
+
+/* Flat borderless form sections inside drawers & panels */
+.formSection {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.formSection + .formSection {
+  padding-top: 18px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
 /* Search & Lists */
@@ -1064,6 +1075,96 @@ html[data-platform='darwin'] .narrow header {
   padding: 12px 10px;
   text-align: center;
 }
+.comboboxMultiTrigger {
+  height: auto;
+  min-height: 38px;
+  padding: 5px 10px;
+}
+.comboboxTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.comboboxTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 8px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-module-platform);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  font-size: 12.5px;
+  line-height: 18px;
+  max-width: 210px;
+}
+.comboboxTag .identity {
+  font-size: 12.5px;
+  gap: 5px;
+}
+.comboboxTag .mark {
+  width: 14px;
+  height: 14px;
+}
+.comboboxTag > span:not(.comboboxTagRemove):not(.identity) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comboboxTagRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--dsw-radius-xs);
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+.comboboxTagRemove:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.comboboxTagRemove svg {
+  width: 12px;
+  height: 12px;
+}
+.comboboxMenuBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 2px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.comboboxCheckOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.comboboxBox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border-radius: var(--dsw-radius-xs);
+  border: 1px solid var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.comboboxBox.checked {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.comboboxBox svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.5;
+}
 .bindingActions {
   display: flex;
   align-items: center;
@@ -1081,6 +1182,7 @@ html[data-platform='darwin'] .narrow header {
   min-width: 0;
 }
 .form label,
+.formSection label,
 .stack {
   display: flex;
   flex-direction: column;
@@ -1266,7 +1368,7 @@ td:last-child {
   background: var(--dsw-alias-settings-card-fill);
   overflow: hidden;
 }
-summary {
+.savedPayloads summary {
   cursor: pointer;
   padding: 12px 18px;
   font-size: 13px;
@@ -1274,6 +1376,18 @@ summary {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-module-platform);
   list-style-position: inside;
+}
+summary {
+  cursor: pointer;
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  list-style-position: inside;
+}
+summary:hover {
+  color: var(--dsw-alias-label-primary);
 }
 .savedPayloads .fields {
   padding: 4px 18px 10px;
@@ -1393,10 +1507,7 @@ summary {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px 14px;
-  border-radius: var(--dsw-radius-lg);
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-module-platform);
+  padding: 4px 0;
 }
 .workLocalActions {
   display: flex;
@@ -1475,10 +1586,11 @@ summary {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  border-radius: var(--dsw-radius-lg);
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-module-platform);
+  padding: 10px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.workBatchItem:last-child {
+  border-bottom: 0;
 }
 .workRowMain {
   flex: 1;

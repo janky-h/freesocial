@@ -37,7 +37,7 @@ import {
   refresh
 } from './state'
 import { AccountName, DS, ProfileName, Tool } from './Identity'
-import { EngineCombobox } from './Combobox'
+import { AccountCombobox, EngineCombobox } from './Combobox'
 import { AutomationBindingPanel } from './Setup'
 import type { Account } from '../../shared/types'
 
@@ -404,27 +404,22 @@ function WatchForm({
       close={close}
     >
       <div className="stacked">
-        <div className="form">
+        <div className="formSection">
           <h3>{t('Connected DSphere account', '已绑定 DSphere 账号')}</h3>
-          {accounts
-            .filter((a) => !existing || a.id === existing.account)
-            .map((a) => (
-              <button
-                type="button"
-                key={a.id}
-                disabled={!!existing}
-                aria-pressed={a.id === id}
-                onClick={() => {
-                  select(a.id)
-                  sample('')
-                  change(defaultUrl(a))
-                }}
-              >
-                <AccountName account={a} />
-                <AccountName account={a} handle />
-              </button>
-            ))}
-          {!accounts.length && (
+          {accounts.length > 0 ? (
+            <AccountCombobox
+              accounts={accounts.filter((a) => !existing || a.id === existing.account)}
+              value={id}
+              disabled={!!existing}
+              ariaLabel={t('Connected DSphere account', '已绑定 DSphere 账号')}
+              onChange={(nextId) => {
+                select(nextId)
+                sample('')
+                const next = accounts.find((a) => a.id === nextId)
+                change(next ? defaultUrl(next) : '')
+              }}
+            />
+          ) : (
             <>
               <small>
                 {t(
@@ -509,7 +504,7 @@ function WatchForm({
             </>
           )}
         </div>
-        <div className="form">
+        <div className="form formSection">
           {manual && channel ? (
             <>
               <h3>{t('Manual check only', '仅限手动查看')}</h3>
@@ -833,19 +828,14 @@ export function Monitors({ trend }: { trend: boolean }) {
         </div>
         {openKind && <WatchForm kind={openKind} close={() => setOpenKind(null)} reload={reload} />}
         {data!.accounts.length > 1 && (
-          <div className="segmented">
-            <button aria-pressed={!accountFilter} onClick={() => setAccountFilter('')}>
-              {t('All accounts', '全部账号')}
-            </button>
-            {data!.accounts.map((a) => (
-              <button
-                key={a.id}
-                aria-pressed={accountFilter === a.id}
-                onClick={() => setAccountFilter(a.id)}
-              >
-                <AccountName account={a} />
-              </button>
-            ))}
+          <div style={{ maxWidth: 320 }}>
+            <AccountCombobox
+              accounts={data!.accounts}
+              value={accountFilter}
+              onChange={setAccountFilter}
+              includeAllLabel={t('All accounts', '全部账号')}
+              ariaLabel={t('Filter by account', '按账号筛选')}
+            />
           </div>
         )}
         {watches.map((w) => (

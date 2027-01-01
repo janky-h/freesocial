@@ -6,7 +6,7 @@ import type { Output } from '../../shared/api'
 import { brand, state, t, run, call, refresh, notify } from './state'
 import { workPlatform } from '../../shared/catalog'
 import { AccountName, DS } from './Identity'
-import { InstanceCombobox } from './Combobox'
+import { AccountCombobox, InstanceCombobox } from './Combobox'
 
 type Remote = Output<'work.list'>['records'][number]
 
@@ -302,33 +302,24 @@ export function WorkPanel() {
                 <small>
                   {t('Link to an existing local account (optional):', '关联已有本地账号（可选）：')}
                 </small>
-                <div className="chipRow">
-                  {data!.accounts.map((a) => (
-                    <button
-                      type="button"
-                      key={a.id}
-                      className="sm"
-                      disabled={!!a.instance && a.instance !== instance}
-                      aria-pressed={id === a.id}
-                      onClick={() => {
-                        options([])
-                        prepare(undefined)
-                        setBatchItems(null)
-                        preview(undefined)
-                        choose(undefined)
-                        if (id === a.id) {
-                          select('')
-                          change('')
-                        } else {
-                          select(a.id)
-                          change(a.remark || '')
-                        }
-                      }}
-                    >
-                      <AccountName account={a} />
-                      {a.workId && <span className="pill ok">{t('Linked', '已关联')}</span>}
-                    </button>
-                  ))}
+                <div className="push" style={{ minWidth: 220, maxWidth: 340 }}>
+                  <AccountCombobox
+                    accounts={data!.accounts}
+                    value={id}
+                    includeAllLabel={t('None · import as new', '不关联 · 直接导入新账号')}
+                    ariaLabel={t('Local account', '本地账号')}
+                    isDisabledOption={(a) => !!a.instance && a.instance !== instance}
+                    onChange={(nextId) => {
+                      options([])
+                      prepare(undefined)
+                      setBatchItems(null)
+                      preview(undefined)
+                      choose(undefined)
+                      select(nextId)
+                      const next = data!.accounts.find((a) => a.id === nextId)
+                      change(next?.remark || '')
+                    }}
+                  />
                 </div>
               </div>
 
@@ -596,7 +587,7 @@ export function WorkPanel() {
       )}
 
       {batchItems && (
-        <div className="card form">
+        <div className="form">
           <div className="row">
             <h3>
               {t(
@@ -710,7 +701,7 @@ export function WorkPanel() {
       )}
 
       {(adding || comparison) && (
-        <div className="card form">
+        <div className="form">
           <h3>{adding ? t('Import account', '导入账号') : t('Preview sync', '预览同步')}</h3>
           {adding && (
             <>

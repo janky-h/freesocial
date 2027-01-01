@@ -147,7 +147,14 @@ test('operations-first UI queues payloads, exports, binds DSphere accounts, conf
     instances: [{ name: 'Test browser', id: 'fixture' }]
   })
   await click('Bind DSphere')
-  await click('Test browser')
+  q('dialog[open] button[role="combobox"]').click()
+  await ready()
+  const instOption = Array.from(doc.querySelectorAll('dialog[open] [role="option"]')).find((b) =>
+    b.textContent?.includes('Test browser')
+  ) as HTMLButtonElement
+  assert(instOption)
+  instOption.click()
+  await ready()
   await click('Save binding')
   assert(doc.body.textContent?.includes('Bound · DSphere Browser'))
 
@@ -220,11 +227,13 @@ test('desktop source selection switches from approved discovery to manual handof
   await click('Trends')
   await click('Watch trends')
   const choose = async (label: string) => {
-    const button = Array.from(doc.querySelectorAll('dialog[open] button')).find((b) =>
+    q('dialog[open] button[role="combobox"][aria-label="Connected DSphere account"]').click()
+    await ready()
+    const option = Array.from(doc.querySelectorAll('dialog[open] [role="option"]')).find((b) =>
       b.textContent?.includes(label)
     ) as HTMLButtonElement
-    assert(button, label)
-    button.click()
+    assert(option, label)
+    option.click()
     await ready()
   }
   await choose('Studio Bay')
@@ -389,4 +398,22 @@ test('Work Portal supports multi-selecting and batch importing social accounts',
   const snap = await f.call('workspace.list', {})
   assert.equal(snap.accounts.length, 2)
   assert.deepEqual(snap.accounts.map((a) => a.platform).sort(), ['douyin', 'xiaohongshu'])
+  q('dialog .drawerTitle button').click()
+  await ready()
+  await click('Queue post')
+  assert(!doc.querySelector('dialog[open] .targetCard'))
+  q('dialog[open] button[role="combobox"][aria-label="Target accounts"]').click()
+  await ready()
+  for (const name of ['BrandXHS', 'BrandDY']) {
+    const opt = Array.from(doc.querySelectorAll('dialog[open] [role="option"]')).find((el) =>
+      el.textContent?.includes(name)
+    ) as HTMLButtonElement
+    assert(opt, name)
+    opt.click()
+    await ready()
+  }
+  const triggerText = q(
+    'dialog[open] button[role="combobox"][aria-label="Target accounts"]'
+  ).textContent!
+  assert(triggerText.includes('BrandXHS') && triggerText.includes('BrandDY'))
 })

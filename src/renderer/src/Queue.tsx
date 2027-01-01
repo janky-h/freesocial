@@ -1,17 +1,8 @@
 import { useEffect, useState } from 'react'
-import {
-  Download,
-  ImagePlus,
-  Layers,
-  Paperclip,
-  Plus,
-  RefreshCw,
-  Send,
-  Sparkles,
-  Square
-} from 'lucide-react'
+import { Download, ImagePlus, Layers, Plus, RefreshCw, Send, Sparkles, Square } from 'lucide-react'
 import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
+import { AccountMultiCombobox, MediaMultiCombobox } from './Combobox'
 import { Engines, JobCard, accountAutomated, useEngineReady } from './Social'
 import { useBrowserStatus, browserLabel } from './browser'
 import { channelFor, channelProblem } from '../../shared/channels'
@@ -109,16 +100,6 @@ export function PrepareModal() {
     readyEngine &&
     permitted &&
     !!body.trim()
-
-  function toggleAccount(id: string) {
-    setSelectedAccounts((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-  }
-
-  function toggleAsset(id: string) {
-    setAttachments((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length < 12 ? [...prev, id] : prev
-    )
-  }
 
   async function importMedia() {
     await run(async () => {
@@ -268,7 +249,7 @@ export function PrepareModal() {
       }
     >
       <div className="form queueComposer">
-        <section className="card">
+        <section className="formSection">
           <div className="row">
             <h3>{t('1 · Content & media payload', '1 · 待发内容与素材')}</h3>
             <span className="push" />
@@ -310,24 +291,7 @@ export function PrepareModal() {
             {t('media attached', '个素材已附加')}
           </small>
           {mediaList.length > 0 && (
-            <div className="chipRow">
-              {mediaList.slice(0, 12).map((m) => {
-                const on = attachments.includes(m.id)
-                return (
-                  <button
-                    type="button"
-                    className="sm"
-                    key={m.id}
-                    aria-pressed={on}
-                    onClick={() => toggleAsset(m.id)}
-                  >
-                    <Paperclip />
-                    <span>{m.name}</span>
-                    <small>{(m.size / 1048576).toFixed(1)} MB</small>
-                  </button>
-                )
-              })}
-            </div>
+            <MediaMultiCombobox assets={mediaList} values={attachments} onChange={setAttachments} />
           )}
           {assistOpen && (
             <div className="info">
@@ -370,7 +334,7 @@ export function PrepareModal() {
           )}
         </section>
 
-        <section className="card">
+        <section className="formSection">
           <div className="row">
             <h3>{t('2 · Target accounts', '2 · 目标账号（支持批量多选）')}</h3>
             <span className="push" />
@@ -393,45 +357,35 @@ export function PrepareModal() {
               )}
             </small>
           ) : (
-            <div className="targetGrid">
-              {data.accounts.map((a) => {
-                const picked = selectedAccounts.includes(a.id)
-                const auto = accountAutomated(a)
-                const ch = channelFor(a.platform)
-                const online = browser?.instances.some((inst) => inst.id === a.instance)
-                return (
-                  <div key={a.id} className={'targetCard' + (picked ? ' selected' : '')}>
-                    <label className="row">
-                      <input type="checkbox" checked={picked} onChange={() => toggleAccount(a.id)} />
-                      <AccountName account={a} />
-                      <span className="push" />
-                      <span
-                        className={'pill ' + (auto && online ? 'ok' : ch?.manual ? 'muted' : 'warn')}
-                      >
-                        {ch?.manual
-                          ? t('Manual', '手动')
-                          : !a.instance
-                            ? t('Unbound', '未绑定')
-                            : online
-                              ? t('Ready', '就绪')
-                              : t('Offline', '离线')}
-                      </span>
-                    </label>
-                    {ch && !ch.manual && <small>{mediaRequirement(ch.media)}</small>}
-                    {picked && auto && (
-                      <details>
-                        <summary>{t('Custom caption for this account', '为此账号单独调整文案')}</summary>
-                        <textarea
-                          rows={2}
-                          value={overrides[a.id] ?? body}
-                          onChange={(e) => setOverrides((prev) => ({ ...prev, [a.id]: e.target.value }))}
-                        />
-                      </details>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
+            <AccountMultiCombobox
+              accounts={data.accounts}
+              values={selectedAccounts}
+              onChange={setSelectedAccounts}
+              onlineInstances={(browser?.instances ?? []).map((inst) => inst.id)}
+              isAutomated={accountAutomated}
+            />
+          )}
+          {automatedTargets.length > 0 && (
+            <details>
+              <summary>
+                {t(
+                  `Per-account caption overrides (${automatedTargets.length})`,
+                  `按账号自定义文案（${automatedTargets.length}）`
+                )}
+              </summary>
+              <div className="fields" style={{ paddingTop: 10 }}>
+                {automatedTargets.map((a) => (
+                  <label key={a.id}>
+                    <AccountName account={a} />
+                    <textarea
+                      rows={2}
+                      value={overrides[a.id] ?? body}
+                      onChange={(e) => setOverrides((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                    />
+                  </label>
+                ))}
+              </div>
+            </details>
           )}
           {validationIssues.map(({ account, issue }) => (
             <strong key={account.id} className="alert" role="alert">
@@ -455,7 +409,7 @@ export function PrepareModal() {
           )}
         </section>
 
-        <section className="card">
+        <section className="formSection">
           <h3>{t('3 · Delivery mode, engine & schedule', '3 · 执行方式、发布引擎与定时')}</h3>
           <div className="segmented" role="group">
             <button type="button" aria-pressed={mode === 'publish'} onClick={() => setMode('publish')}>
