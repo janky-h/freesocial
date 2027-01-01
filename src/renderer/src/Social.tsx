@@ -85,7 +85,7 @@ function Handoff({ url }: { url: string }) {
   )
 }
 
-function Identity({ id }: { id: string }) {
+export function Identity({ id }: { id: string }) {
   const p = state((s) => s.data?.profiles.find((x) => x.id === id))
   const agent = agentFor(id.replace(/^guided:/, ''))
   return agent ? (
@@ -161,12 +161,31 @@ function Permit({ value, onChange }: { value: boolean; onChange: (v: boolean) =>
   )
 }
 
-export function JobCard({ j, reload }: { j: Summary['jobs'][number]; reload: () => Promise<void> }) {
-  const { data } = state()
+export function JobCard({
+  j,
+  reload,
+  onInspect
+}: {
+  j: Summary['jobs'][number]
+  reload: () => Promise<void>
+  onInspect?: (id: string) => void
+}) {
+  const { data, activeJobs } = state()
   const [url, change] = useState(''),
     [verifying, verify] = useState(false)
   const account = data!.accounts.find((a) => a.id === j.account)
+  const live = activeJobs.find((a) => a.id === j.id)
+  const effectiveState = live
+    ? live.stage === 'waiting-auth'
+      ? 'waiting_auth'
+      : live.stage === 'queued'
+        ? 'queued'
+        : 'running'
+    : j.state
   const names: Record<string, string> = {
+    queued: t('Queued', '排队中'),
+    running: t('Running', '执行中'),
+    waiting_auth: t('Waiting for sign-in', '等待登录中'),
     scheduled: t('Scheduled', '已计划'),
     preparing: t('Preparing', '准备中'),
     needs_user: t('Sign-in required', '需要登录验证'),
@@ -176,8 +195,27 @@ export function JobCard({ j, reload }: { j: Summary['jobs'][number]; reload: () 
     blocked: t('Blocked before submission', '提交前已阻止'),
     cancelled: t('Canceled', '已取消')
   }
+  const latestStep = live?.step || j.progress?.[j.progress.length - 1]?.label
+  const interactive = !!onInspect
   return (
-    <div className="job">
+    <div
+      className={'job' + (interactive ? ' clickable' : '')}
+      role={interactive ? 'button' : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      aria-label={interactive ? t('View publishing progress', '查看发布进度') : undefined}
+      onClick={interactive ? () => onInspect(j.id) : undefined}
+      onKeyDown={
+        interactive
+          ? (e) => {
+              if (e.target !== e.currentTarget) return
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onInspect(j.id)
+              }
+            }
+          : undefined
+      }
+    >
       <div className="row">
         {account ? <AccountName account={account} /> : <b>{j.account}</b>}
         <Identity id={j.engine} />
@@ -190,9 +228,14 @@ export function JobCard({ j, reload }: { j: Summary['jobs'][number]; reload: () 
         <span
           className={
             'pill ' +
-            (j.state === 'verified' || j.state === 'drafted'
+            (effectiveState === 'verified' ||
+            effectiveState === 'drafted' ||
+            effectiveState === 'running'
               ? 'ok'
-              : j.state === 'needs_user' || j.state === 'uncertain' || j.state === 'blocked'
+              : effectiveState === 'waiting_auth' ||
+                  effectiveState === 'needs_user' ||
+                  effectiveState === 'uncertain' ||
+                  effectiveState === 'blocked'
                 ? 'warn'
                 : 'muted')
           }
@@ -200,45 +243,60 @@ export function JobCard({ j, reload }: { j: Summary['jobs'][number]; reload: () 
           <span
             className={
               'dot ' +
-              (j.state === 'verified' || j.state === 'drafted'
+              (effectiveState === 'verified' ||
+              effectiveState === 'drafted' ||
+              effectiveState === 'running'
                 ? 'online'
-                : j.state === 'needs_user' || j.state === 'uncertain' || j.state === 'blocked'
+                : effectiveState === 'waiting_auth' ||
+                    effectiveState === 'needs_user' ||
+                    effectiveState === 'uncertain' ||
+                    effectiveState === 'blocked'
                   ? 'warn'
                   : '')
             }
           />
-          {names[j.state] || j.state}
+          {names[effectiveState] || effectiveState}
         </span>
-        {j.state === 'needs_user' && (
+        {!live && j.state === 'needs_user' && (
           <button
             className="primary sm"
-            onClick={() =>
-              runBackground(async () => {
+            onClick={(e) => {
+              e.stopPropagation()
+              void runBackground(async () => {
                 await call('delivery.resume', { brand: brand(), id: j.id })
                 await reload()
                 notify(t('Delivery resumed', '已继续执行发布'))
               })
-            }
+            }}
           >
             <Play />
             {t('Resume', '继续')}
           </button>
         )}
-        {['scheduled', 'preparing', 'needs_user'].includes(j.state) && (
+        {['scheduled', 'preparing', 'needs_user'].includes(j.state) && !live && (
           <button
             className="sm ghost"
-            onClick={() =>
-              run(async () => {
+            onClick={(e) => {
+              e.stopPropagation()
+              void run(async () => {
                 await call('delivery.cancel', { brand: brand(), id: j.id })
                 await reload()
               })
-            }
+            }}
           >
             {t('Cancel', '取消')}
           </button>
         )}
       </div>
-      {j.state === 'needs_user' && (
+      {live?.stage === 'waiting-auth' && (
+        <small className="alert">
+          {t(
+            'Waiting for you to sign in on DSphere Browser. Keep the tab open — publishing will continue automatically.',
+            '正在等待您在 DSphere 浏览器中完成登录。请保持页面打开，登录完成后将自动继续发布。'
+          )}
+        </small>
+      )}
+      {!live && j.state === 'needs_user' && (
         <small className="alert">
           {t(
             'DSphere Browser encountered a sign-in or verification challenge. Complete it in DSphere Browser, then click Resume.',
@@ -246,16 +304,17 @@ export function JobCard({ j, reload }: { j: Summary['jobs'][number]; reload: () 
           )}
         </small>
       )}
-      {j.state === 'blocked' && (
+      {live && live.stage !== 'waiting-auth' && latestStep && <small>{latestStep}</small>}
+      {!live && j.state === 'blocked' && (
         <small>
           {t(
-            'Stopped safely before submission. Check account binding, media requirements and engine.',
-            '已在提交前安全停止。请核查账号绑定、素材要求和所选引擎。'
+            'Stopped safely before submission. Click to inspect the failed step and error reason.',
+            '已在提交前安全停止。点击卡片查看具体停止步骤与原因。'
           )}
         </small>
       )}
       {j.reference && (
-        <div className="urlRow">
+        <div className="urlRow" onClick={(e) => e.stopPropagation()}>
           <span title={j.reference}>{j.reference}</span>
           <button
             className="sm ghost"
@@ -277,7 +336,8 @@ export function JobCard({ j, reload }: { j: Summary['jobs'][number]; reload: () 
         <div className="row">
           <button
             className="sm"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation()
               change('')
               verify(true)
             }}

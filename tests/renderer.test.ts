@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fixture } from './support'
+import { doc as draftFixture, fixture } from './support'
 import { saveInventory } from '../src/features/setup/inventory'
 import type { Output, Reply } from '../src/shared/api'
 async function desktop(
@@ -109,13 +109,44 @@ test('discovery restores the list without blocking navigation or opening an agen
   await enter('.agentsDirectory .search input', '')
   assert(!doc.querySelector('dialog[open] .form'))
 })
-test('operations-first UI queues payloads, exports, binds DSphere accounts, configures tray and monitors', async (t) => {
-  const { doc, q, ready, enter, click, f } = await desktop(t)
+test('queue drawer opens the native picker from the field and only offers delivery and cancel', async (t) => {
+  const { doc, q, enter, click } = await desktop(t)
   await click('Queue post')
-  assert(doc.querySelector('dialog[open] textarea[name="queueBody"]'))
+  const title = q('dialog[open] input[name="queueTitle"]')
+  assert.equal(title.closest('label')?.textContent?.trim(), 'Title')
+  assert(!title.hasAttribute('placeholder'))
+  const actions = () => Array.from(doc.querySelectorAll('.drawerActions button'), (b) => b.textContent)
+  assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
   await enter('dialog[open] input[name="queueTitle"]', '海边')
   await enter('dialog[open] textarea[name="queueBody"]', 'Quiet water. 安静的海面。')
-  await click('Export package…')
+  const selector = 'dialog[open] input[type="datetime-local"]'
+  const schedule = q(selector)
+  let opened = 0
+  Object.defineProperty(schedule, 'showPicker', { value: () => opened++ })
+  schedule.click()
+  assert.equal(opened, 1)
+  await enter(selector, '2030-06-12T10:30')
+  assert.deepEqual(actions(), ['Cancel', 'Schedule batch…'])
+  await enter(selector, '')
+  assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
+  await click('Cancel')
+  await click('简体中文')
+  await click('新建发布任务')
+  assert.equal(q('input[name="queueTitle"]').closest('label')?.textContent?.trim(), '标题')
+  assert.deepEqual(actions(), ['取消', '通过 DSphere 立即发布…'])
+})
+test('operations-first UI exports saved posts, binds DSphere accounts, configures tray and monitors', async (t) => {
+  const { doc, q, ready, enter, click, f } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Media' })).active
+    await f.call('brief.save', {
+      ...draftFixture(brand),
+      title: '海边',
+      body: 'Quiet water. 安静的海面。'
+    })
+  })
+  await click('Publish Queue')
+  q('.savedPayloads summary').click()
+  await click('Export')
   const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
   assert(out)
   assert.equal(

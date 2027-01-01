@@ -5,6 +5,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5'
 import { Issue, requireThat } from '../../main/runtime/core/storage'
 import type { Invoke } from './ports'
 import type { Decide } from './engine'
+import type { JobStep } from '../../shared/types'
 
 export type Site = {
   channel?: string
@@ -17,7 +18,15 @@ export type Site = {
   anchor?: string
   workflowId?: string
 }
-export type PageTask = { site: Site; decide: Decide; run: Invoke }
+export type PageTask = {
+  site: Site
+  decide: Decide
+  run: Invoke
+  signal?: AbortSignal
+  onProgress?: (step: JobStep) => void
+  authWaitMs?: number
+  authPollMs?: number
+}
 export const target = z.object({
   id: z.string(),
   placeholder: z.string().optional(),
@@ -64,11 +73,57 @@ export function tryDocument(v: View): Element[] {
     return []
   }
 }
-function safe(v: View, site: Site) {
+export function isAuthWall(v: View, site: Site): boolean {
+  if (v.authentication && v.authentication.status !== 'no-wall') return true
+  try {
+    const u = new URL(v.url)
+    if (
+      /\/(cgi-bin\/login\w*|login\w*|signin|sign-in|passport|oauth|auth\/login|account\/login)(\/|$|\?)/i.test(
+        u.pathname
+      ) ||
+      /^(passport|login|accounts)\./i.test(u.hostname)
+    ) {
+      return true
+    }
+    if (
+      site.channel === 'weixin-official' &&
+      u.origin === 'https://mp.weixin.qq.com' &&
+      u.pathname === '/'
+    ) {
+      const sample = (v.semanticText || '') + ' ' + (v.dom?.content || '')
+      const hasLoginCue = /微信扫一扫|扫描二维码|扫码登录|账号登录|立即登录|请使用微信扫码|login/i.test(
+        sample
+      )
+      const hasStudioCue = /写新图文|新的创作|草稿箱|发表记录|内容管理|新建图文/i.test(sample)
+      if (hasLoginCue && !hasStudioCue) return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+function sleepAbortable(ms: number, signal?: AbortSignal) {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new Issue('canceled'))
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new Issue('canceled'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+function safe(v: View, site: Site, allowAuthWall = false) {
   requireThat(v.rendered !== false, 'denied')
   if (v.authentication && v.authentication.status !== 'no-wall') {
+    if (allowAuthWall) return v
     throw new Issue('needs-auth')
   }
+  if (allowAuthWall && isAuthWall(v, site)) return v
   const url = new URL(v.url)
   requireThat(
     [site.origin, new URL(site.url).origin].includes(url.origin) && !url.username && !url.password,
@@ -90,10 +145,14 @@ function extractWorkflows(raw: unknown): WorkflowSummary[] {
   return parsed.data.workflows ?? parsed.data.items ?? []
 }
 export async function task<T>(
-  { site, run, decide }: PageTask,
+  { site, run, decide, signal, onProgress, authWaitMs = 600_000, authPollMs = 3000 }: PageTask,
   kind: 'publish' | 'draft' | 'trend' | 'post' | 'verify' | 'account' | 'reply',
   action: (page: string, read: () => Promise<View>, workflows: WorkflowSummary[]) => Promise<T>
 ) {
+  const waitForAuth = kind === 'publish' || kind === 'draft'
+  const emit = (key: string, label: string, status: JobStep['status'], detail?: string) => {
+    onProgress?.({ key, label, status, detail, at: Date.now() })
+  }
   if (site.channel) {
     const profile = channelFor(site.channel)
     const testSite =
@@ -133,6 +192,7 @@ export async function task<T>(
                 ? 'Discover recent published posts and URLs for this account'
                 : 'Read this post’s engagement metrics and up to 50 visible comments with author and time'
   const steps = ['Check destination and account', operation]
+  emit('open', 'Open creator page in DSphere Browser', 'running', site.url)
   await decide(operation, ['open'], { url: site.url, account: site.handle })
   const listed = await run('workflows.list', { query: 'FreeSocial ' + kind, pageSize: 10 }).catch(
     () => ({})
@@ -152,13 +212,64 @@ export async function task<T>(
   })
   const { pageContextId } = z.object({ pageContextId: z.string() }).parse(raw)
   let step = 0,
-    passed = false
+    passed = false,
+    keepTab = false
   const report = async (status: string) => {
     const title = steps[step++]
     await run('agent.work.step', { pageContextId, step: title, status })
   }
+  const awaitSignIn = async (initial: View): Promise<View> => {
+    if (!waitForAuth) return initial
+    let current = initial
+    if (!isAuthWall(current, site)) return current
+    keepTab = true
+    emit('auth-wait', 'Waiting for sign-in in DSphere Browser', 'waiting-auth', current.url)
+    const deadline = Date.now() + authWaitMs
+    while (isAuthWall(current, site)) {
+      if (signal?.aborted) throw new Issue('canceled')
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        emit(
+          'auth-wait',
+          'Sign-in wait timed out — tab left open in DSphere Browser',
+          'failed',
+          current.url
+        )
+        throw new Issue('needs-auth')
+      }
+      const started = Date.now()
+      const waitReply = (await run('page.wait', {
+        pageContextId,
+        until: 'authentication-cleared',
+        timeoutMs: Math.min(25000, Math.max(1000, remaining))
+      }).catch(() => ({}))) as Record<string, unknown> | undefined
+      if (signal?.aborted) throw new Issue('canceled')
+      const elapsed = Date.now() - started
+      current = safe(
+        view.parse(await run('page.observe', { pageContextId, observationMode: 'dom' })),
+        site,
+        true
+      )
+      if (!isAuthWall(current, site)) break
+      const hasWaitStatus =
+        !!waitReply &&
+        typeof waitReply === 'object' &&
+        ('timedOut' in waitReply || 'matched' in waitReply || 'status' in waitReply)
+      if (!hasWaitStatus && elapsed < 200) {
+        emit('auth-wait', 'Waiting for sign-in in DSphere Browser', 'waiting-auth', current.url)
+        throw new Issue('needs-auth')
+      }
+      if (elapsed < 1000) {
+        await sleepAbortable(Math.min(authPollMs, Math.max(0, deadline - Date.now())), signal)
+      }
+    }
+    keepTab = false
+    emit('auth-wait', 'Sign-in completed — continuing automatically', 'done', current.url)
+    return current
+  }
   try {
-    const opened = safe(view.parse(raw), site)
+    let opened = safe(view.parse(raw), site, waitForAuth)
+    opened = await awaitSignIn(opened)
     requireThat(
       (opened.url === site.url ||
         (!!site.channel &&
@@ -170,12 +281,15 @@ export async function task<T>(
         (!site.accountId || (opened.accountId === site.accountId && opened.accountSite === 'own')),
       'denied'
     )
+    emit('open', 'Creator page ready', 'done', opened.url)
     await report('succeeded')
     const read = async () => {
-      const observed = safe(
+      let observed = safe(
         view.parse(await run('page.observe', { pageContextId, observationMode: 'dom' })),
-        site
+        site,
+        waitForAuth
       )
+      observed = await awaitSignIn(observed)
       requireThat(
         observed.pageContextId === pageContextId &&
           (!observed.accountId || !site.accountId || observed.accountId === site.accountId) &&
@@ -194,7 +308,7 @@ export async function task<T>(
       pageContextId,
       status: passed ? 'succeeded' : 'failed',
       ...(!passed ? { reason: 'other' } : {}),
-      keep: []
+      keep: keepTab ? [pageContextId] : []
     })
   }
 }

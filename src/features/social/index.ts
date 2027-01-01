@@ -12,7 +12,7 @@ import { workPlatform, platforms } from '../../shared/catalog'
 import { engine, engineId, planner, type Engine } from './engine'
 import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
 import type { Invoke } from './ports'
-import type { AutomationBinding, SessionStatus } from '../../shared/types'
+import type { AutomationBinding, JobStep, SessionStatus } from '../../shared/types'
 export type Link = {
   platform: string
   handle: string
@@ -46,6 +46,7 @@ type Job = Plan & {
   attempt: number | null
   batch_id: string | null
   mode: string
+  progress?: string | null
 }
 type Watch = Plan & {
   anchor: string | null
@@ -378,9 +379,48 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
       .run(attempt, j.id, attempt).changes,
     'stale'
   )
+  const steps: JobStep[] = []
+  const recordStep = (next: JobStep) => {
+    const idx = steps.findIndex((s) => s.key === next.key)
+    if (idx >= 0) steps[idx] = next
+    else steps.push(next)
+    db.prepare('UPDATE deliveries SET progress=? WHERE id=?').run(JSON.stringify(steps), j.id)
+    if (next.status === 'waiting-auth') {
+      db.prepare(
+        "UPDATE deliveries SET state='needs_user',error='needs-auth' WHERE id=? AND state='preparing'"
+      ).run(j.id)
+      c.queue.update(j.id, {
+        stage: 'waiting-auth',
+        step: next.label,
+        detail: next.detail,
+        url: next.detail,
+        steps
+      })
+      c.changed()
+    } else {
+      if (next.key === 'auth-wait' && next.status === 'done') {
+        db.prepare(
+          "UPDATE deliveries SET state='preparing',error=NULL WHERE id=? AND state='needs_user'"
+        ).run(j.id)
+        c.changed()
+      }
+      c.queue.update(j.id, {
+        stage: 'running',
+        step: next.label,
+        detail: next.detail,
+        steps
+      })
+    }
+  }
   let dir = ''
   const targetMode: 'publish' | 'draft' = j.mode === 'draft' ? 'draft' : 'publish'
   try {
+    recordStep({
+      key: 'prepare',
+      label: 'Verify account, media & engine',
+      status: 'running',
+      at: Date.now()
+    })
     requireThat(attempt - j.due < 1800000, 'stale')
     const { e, l, site } = await live(c, j)
     const draft = current(db, j.brand, j.doc, j.revision)
@@ -389,6 +429,13 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
       String(db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(j.brand, id)?.mime)
     )
     if (channel) requireThat(!channelProblem(channel, draft.body, draft.title, files))
+    recordStep({
+      key: 'prepare',
+      label: 'Account, media & engine verified',
+      status: 'done',
+      detail: site.url,
+      at: Date.now()
+    })
     const stage = async (run: Invoke) => {
       dir = await mkdtemp(join(tmpdir(), 'freesocial-send-'))
       const uploads: string[] = []
@@ -403,7 +450,7 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
     }
     const result = await c.ports.session(c.signal, l.instance, (run) =>
       publish(
-        { site, run, decide: planner(e) },
+        { site, run, decide: planner(e), signal: c.signal, onProgress: recordStep },
         draft.body,
         async () => {
           if (!skipStartPrompt && j.due === j.created && targetMode === 'publish')
@@ -431,12 +478,34 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
       )
     )
     receipt(c, j, result)
+    recordStep({
+      key: 'complete',
+      label: result.drafted ? 'Saved as platform draft' : 'Published and verified',
+      status: 'done',
+      detail: result.url,
+      at: Date.now()
+    })
   } catch (e) {
     const code = e instanceof Issue ? e.code : 'connection'
     const nextState = code === 'needs-auth' ? 'needs_user' : 'blocked'
+    const lastRunning = [...steps].reverse().find((s) => s.status === 'running')
+    if (lastRunning && code !== 'needs-auth') {
+      lastRunning.status = 'failed'
+      lastRunning.detail = [lastRunning.detail, code].filter(Boolean).join(' · ')
+      lastRunning.at = Date.now()
+    } else if (!steps.length || (code !== 'needs-auth' && steps[steps.length - 1].status !== 'failed')) {
+      steps.push({
+        key: 'error',
+        label:
+          code === 'needs-auth' ? 'Waiting for sign-in in DSphere Browser' : 'Stopped before submission',
+        status: code === 'needs-auth' ? 'waiting-auth' : 'failed',
+        detail: code,
+        at: Date.now()
+      })
+    }
     db.prepare(
-      "UPDATE deliveries SET state=CASE WHEN state='preparing' THEN ? ELSE state END,error=? WHERE id=?"
-    ).run(nextState, code, j.id)
+      "UPDATE deliveries SET state=CASE WHEN state IN ('preparing','needs_user') THEN ? ELSE state END,error=?,progress=? WHERE id=?"
+    ).run(nextState, code, JSON.stringify(steps), j.id)
     throw e
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true })
@@ -444,9 +513,44 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
   }
 }
 function summary(c: Context, brand: string) {
-  const jobs = c.db
-    .prepare('SELECT * FROM deliveries WHERE brand=? ORDER BY created DESC LIMIT 100')
-    .all(brand) as Job[]
+  const jobs = (
+    c.db
+      .prepare(
+        `SELECT d.*, r.title AS docTitle, r.body AS docBody, r.attachments AS docAttachments
+         FROM deliveries d
+         LEFT JOIN revisions r ON r.brand=d.brand AND r.id=d.doc AND r.revision=d.revision
+         WHERE d.brand=? ORDER BY d.created DESC LIMIT 100`
+      )
+      .all(brand) as Array<
+      Job & { docTitle?: string | null; docBody?: string | null; docAttachments?: string | null }
+    >
+  ).map((row) => {
+    let progress: JobStep[] = []
+    if (row.progress) {
+      try {
+        const parsed = JSON.parse(row.progress)
+        if (Array.isArray(parsed)) progress = parsed as JobStep[]
+      } catch {
+        progress = []
+      }
+    }
+    let attachmentCount = 0
+    if (row.docAttachments) {
+      try {
+        const arr = JSON.parse(row.docAttachments)
+        if (Array.isArray(arr)) attachmentCount = arr.length
+      } catch {
+        attachmentCount = 0
+      }
+    }
+    return {
+      ...row,
+      progress,
+      docTitle: row.docTitle ?? '',
+      docBody: row.docBody ? row.docBody.slice(0, 600) : '',
+      attachmentCount
+    }
+  })
   const watches = (
     c.db.prepare('SELECT * FROM watches WHERE brand=? ORDER BY rowid DESC').all(brand) as Watch[]
   ).map((w) => {

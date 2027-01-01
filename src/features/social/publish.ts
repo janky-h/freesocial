@@ -130,7 +130,10 @@ export async function publish(
   title?: string,
   mode: 'publish' | 'draft' = 'publish'
 ) {
-  const { site, decide, run } = p
+  const { site, decide, run, onProgress } = p
+  const emit = (key: string, label: string, status: 'running' | 'done' | 'failed', detail?: string) => {
+    onProgress?.({ key, label, status, detail, at: Date.now() })
+  }
   const channel = channelFor(site.channel || '')
   requireThat(!site.readOnly, 'unsupported')
   if (mode === 'draft') requireThat(channel?.draft, 'unsupported')
@@ -185,6 +188,7 @@ export async function publish(
         const targets = v.targets?.added || []
         if (targets.some((t) => authoring(t) || (uploads && t.capabilities?.includes('upload-file'))))
           break
+        emit('composer', 'Open composer editor', 'running')
         const opener = await controls(
           'start',
           'Open the composer for this approved draft without submitting',
@@ -198,10 +202,12 @@ export async function publish(
         requireThat(z.object({ success: z.literal(true) }).safeParse(opened).success, 'denied')
         await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 5000 })
         v = await read()
+        emit('composer', 'Composer opened', 'done')
       }
     }
     let media = 0
     if (uploads) {
+      emit('upload', 'Upload media attachments', 'running', `${mediaTypes.length} file(s)`)
       const slot = await controls(
         'attach',
         `Choose whether the verified upload control matches the user-approved attachments (${mediaTypes.join(', ')}). Stop if the control is unrelated.`,
@@ -221,8 +227,10 @@ export async function publish(
       requireThat(z.object({ success: z.literal(true) }).safeParse(result).success, 'denied')
       await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 12000 })
       v = await read()
+      emit('upload', 'Media uploaded', 'done', `${media} file(s)`)
     }
     if (title) {
+      emit('title', 'Fill post title', 'running')
       const field = await controls(
         'title',
         'Choose the empty title field for the approved article or note',
@@ -233,7 +241,9 @@ export async function publish(
         .parse(await run('page.action', { ...field, action: 'input', text: title }))
       v = await read()
       requireThat(typed.revision === v.revision, 'stale')
+      emit('title', 'Title verified', 'done')
     }
+    emit('compose', 'Fill post content', 'running')
     const editor = await controls(
       'compose',
       'Choose whether the empty composer matches the approved post. Stop if it does not.',
@@ -245,7 +255,9 @@ export async function publish(
     requireThat(input.success, 'denied')
     v = await read()
     requireThat(v.revision === input.data.revision, 'stale')
+    emit('compose', 'Post content verified', 'done')
     if (mode === 'draft') {
+      emit('submit', 'Save platform draft', 'running')
       const draftButton = await controls(
         'draft',
         'Choose the save-draft control without publishing publicly. Stop if the control would publish.',
@@ -257,8 +269,10 @@ export async function publish(
       requireThat(z.object({ success: z.literal(true) }).safeParse(saved).success, 'unexpected')
       await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 5000 })
       const after = await read()
+      emit('submit', 'Saved as platform draft', 'done', after.url)
       return { url: after.url, revision: after.revision, media, drafted: true as const }
     }
+    emit('submit', 'Submit public post', 'running')
     const button = await controls(
       'submit',
       'Check if this is the submit control for the approved public post. The editor verified the exact draft. Stop if the control is unrelated.',
@@ -271,16 +285,28 @@ export async function publish(
     requireThat(z.object({ success: z.literal(true) }).safeParse(result).success, 'unexpected')
     await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 5000 })
     const receipt = await read()
+    emit('submit', 'Submission sent', 'done')
     if (channel && !postPath(site, receipt.url)) {
+      emit('verify', 'Verify published post URL', 'running')
       const address = receiptLink(receipt, site)
       return { url: address, revision: null, media, drafted: false as const }
     }
+    emit('verify', 'Verify published post', 'running', receipt.url)
     article(receipt, site, body, media, title)
+    emit('verify', 'Published post verified', 'done', receipt.url)
     return { url: receipt.url, revision: receipt.revision, media, drafted: false as const }
   })
   if (outcome.drafted) return { url: outcome.url, revision: outcome.revision ?? '', drafted: true }
-  if (outcome.revision === null)
-    return verify({ ...p, site: { ...site, url: outcome.url } }, body, outcome.media, title)
+  if (outcome.revision === null) {
+    const verified = await verify(
+      { ...p, site: { ...site, url: outcome.url } },
+      body,
+      outcome.media,
+      title
+    )
+    emit('verify', 'Published post verified', 'done', verified.url)
+    return { ...verified, drafted: false }
+  }
   return { url: outcome.url, revision: outcome.revision, drafted: false }
 }
 export async function replyToPost(p: PageTask, replyText: string, commit: () => Promise<string>) {

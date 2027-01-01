@@ -35,7 +35,7 @@ Use the bottom of the sidebar to switch workspaces, change the theme or select ç
 
 ## Prepare and schedule a post
 
-Choose **Queue post** in the sidebar. Import your media, enter the title and caption, then select the target accounts. Expand **Per-account caption overrides** to tailor the text. **Save payload** keeps a local copy. **Export packageâ€¦** saves the text and media to a folder.
+Choose **Queue post** in the sidebar. Import your media, enter the title and caption, then select the target accounts. Expand **Per-account caption overrides** to tailor the text. Click anywhere in **Schedule time** to open the calendar, or type a date and time. Leave it blank for immediate delivery after approval.
 
 ![Prepare and queue post drawer with a photo, a caption, and two selected accounts](docs/FS-001/desktop/0.6/composer.png)
 

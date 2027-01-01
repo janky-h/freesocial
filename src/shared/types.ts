@@ -36,14 +36,26 @@ export type Profile = {
   baseUrl: string
   protocol: string
 }
+export type JobStepStatus = 'pending' | 'running' | 'waiting-auth' | 'done' | 'failed'
+export type JobStep = {
+  key: string
+  label: string
+  status: JobStepStatus
+  detail?: string
+  at: number
+}
 export type ActiveJob = {
   id: string
   brand: string
   kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply'
   account: string
   instance: string
-  stage: 'queued' | 'running'
+  stage: 'queued' | 'running' | 'waiting-auth'
   startedAt: number
+  step?: string
+  detail?: string
+  url?: string
+  steps?: JobStep[]
 }
 export type AutomationBinding = {
   engine: string

@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS browser_bindings(
   if (!has('deliveries', 'batch_id')) db.exec('ALTER TABLE deliveries ADD COLUMN batch_id TEXT;')
   if (!has('deliveries', 'mode'))
     db.exec("ALTER TABLE deliveries ADD COLUMN mode TEXT NOT NULL DEFAULT 'publish';")
+  if (!has('deliveries', 'progress')) db.exec('ALTER TABLE deliveries ADD COLUMN progress TEXT;')
   db.exec(`
 DROP INDEX IF EXISTS one_pending_delivery;
 CREATE UNIQUE INDEX one_pending_delivery ON deliveries(brand,doc) WHERE state IN ('scheduled','preparing','uncertain','needs_user');`)
@@ -50,4 +51,10 @@ CREATE UNIQUE INDEX one_pending_delivery ON deliveries(brand,doc) WHERE state IN
   if (!has('comments', 'lastSeen')) db.exec('ALTER TABLE comments ADD COLUMN lastSeen INTEGER;')
   if (!has('comments', 'remote_id')) db.exec('ALTER TABLE comments ADD COLUMN remote_id TEXT;')
   db.exec('PRAGMA user_version=5;')
+}
+
+export function ensureDeliveryProgress(db: import('node:sqlite').DatabaseSync) {
+  const cols = db.prepare('PRAGMA table_info(deliveries)').all() as Array<{ name: string }>
+  if (!cols.some((c) => c.name === 'progress'))
+    db.exec('ALTER TABLE deliveries ADD COLUMN progress TEXT;')
 }

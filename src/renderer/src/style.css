@@ -568,6 +568,34 @@ html[data-platform='darwin'] .narrow header {
 .work .row {
   flex-wrap: wrap;
 }
+.job.clickable {
+  cursor: pointer;
+  transition:
+    background-color var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+}
+@media (hover: hover) {
+  .job.clickable:hover {
+    background: var(--dsw-alias-bg-module-platform);
+    border-color: var(--dsw-alias-border-l4);
+  }
+}
+.job.clickable:focus-visible,
+.activeBannerRow:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+.activeBannerRow {
+  cursor: pointer;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  border-radius: var(--dsw-radius-md);
+}
+@media (hover: hover) {
+  .activeBannerRow:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
 
 /* ework SegmentedControl (R12 track, 4px inset, R8 elevated indicator) */
 .segmented {
@@ -758,6 +786,91 @@ html[data-platform='darwin'] .narrow header {
   white-space: pre-wrap;
 }
 
+/* Job Progress Side Panel Timeline & Auth Wait Banner */
+.authWaitBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-state-warn-tertiary);
+  border: 0.5px solid var(--dsw-alias-state-warn-primary);
+  color: var(--dsw-alias-state-warn-label);
+}
+.authWaitBanner p {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 19px;
+}
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+.timelineItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  position: relative;
+}
+.timelineItem:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 26px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--dsw-alias-border-l3);
+}
+.timelineIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+.timelineItem.done .timelineIcon {
+  color: var(--dsw-alias-state-success-primary);
+}
+.timelineItem.running .timelineIcon {
+  color: var(--dsw-alias-state-business-primary);
+}
+.timelineItem.waiting-auth .timelineIcon,
+.timelineItem.failed .timelineIcon {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.timelineBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.timelineBody > .row > span:first-child {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+.timelineDetail {
+  overflow-wrap: anywhere;
+  font-family: var(--ds-font-family-code);
+  font-size: 11.5px;
+}
+@keyframes dshSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: dshSpin 0.9s linear infinite;
+}
+
 /* ework Status Dot & Pill */
 .dot {
   width: 7px;
@@ -862,6 +975,22 @@ html[data-platform='darwin'] .narrow header {
 .formSection + .formSection {
   padding-top: 18px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.queueComposer input[type='datetime-local'] {
+  cursor: pointer;
+  min-height: 40px;
+  font-variant-numeric: tabular-nums;
+}
+.queueComposer input[type='datetime-local']:hover {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+.queueComposer input[type='datetime-local']::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+}
+[data-ds-dark-theme] .queueComposer input[type='datetime-local'] {
+  color-scheme: dark;
 }
 
 /* Search & Lists */

@@ -9,7 +9,20 @@ export class InstanceQueue {
   constructor(private readonly notify: (jobs: ActiveJob[]) => void = () => {}) {}
 
   list(): ActiveJob[] {
-    return [...this.active.values()].map((entry) => ({ ...entry.job }))
+    return [...this.active.values()].map((entry) => ({
+      ...entry.job,
+      ...(entry.job.steps ? { steps: entry.job.steps.map((s) => ({ ...s })) } : {})
+    }))
+  }
+
+  update(
+    id: string,
+    patch: Partial<Pick<ActiveJob, 'stage' | 'step' | 'detail' | 'url' | 'steps'>>
+  ): void {
+    const entry = this.active.get(id)
+    if (!entry) return
+    entry.job = { ...entry.job, ...patch }
+    this.notify(this.list())
   }
 
   has(instance: string): boolean {

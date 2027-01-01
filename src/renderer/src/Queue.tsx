@@ -1,9 +1,24 @@
 import { useEffect, useState } from 'react'
-import { Download, ImagePlus, Layers, Plus, RefreshCw, Send, Sparkles, Square } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  ImagePlus,
+  Layers,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Sparkles,
+  Square
+} from 'lucide-react'
 import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
 import { AccountMultiCombobox, MediaMultiCombobox } from './Combobox'
-import { Engines, JobCard, accountAutomated, useEngineReady } from './Social'
+import { Engines, Identity, JobCard, accountAutomated, useEngineReady } from './Social'
 import { useBrowserStatus, browserLabel } from './browser'
 import { channelFor, channelProblem } from '../../shared/channels'
 import { agentFor } from '../../shared/agents'
@@ -112,54 +127,6 @@ export function PrepareModal() {
     })
   }
 
-  async function saveAndExport() {
-    await run(async () => {
-      if (!body.trim()) throw new Error('empty')
-      const docId = crypto.randomUUID()
-      const saved = await call('brief.save', {
-        brand: brand(),
-        id: docId,
-        revision: 0,
-        title,
-        body,
-        source: null,
-        account: null,
-        attachments,
-        reminder: due ? new Date(due).getTime() : null
-      })
-      await refresh()
-      const exported = await call('export.prepare', {
-        brand: brand(),
-        id: saved.id,
-        revision: saved.revision
-      })
-      if (exported) {
-        notify(t('Saved & exported · ', '已保存并导出 · ') + exported.name)
-        closeQueueComposer()
-      }
-    })
-  }
-
-  async function saveOnly() {
-    await run(async () => {
-      if (!body.trim() && !title.trim()) throw new Error('empty')
-      await call('brief.save', {
-        brand: brand(),
-        id: crypto.randomUUID(),
-        revision: 0,
-        title,
-        body,
-        source: null,
-        account: null,
-        attachments,
-        reminder: due ? new Date(due).getTime() : null
-      })
-      await refresh()
-      notify(t('Payload saved locally', '待发内容已保存到本机'))
-      closeQueueComposer()
-    })
-  }
-
   async function approveBatch() {
     const targets = automatedTargets.map((a) => ({
       account: a.id,
@@ -217,35 +184,16 @@ export function PrepareModal() {
       close={closeQueueComposer}
       focus="textarea[name=queueBody]"
       actions={
-        <>
-          <button
-            type="button"
-            className="ghost"
-            disabled={!body.trim() && !title.trim()}
-            onClick={saveOnly}
-          >
-            {t('Save payload', '暂存内容')}
-          </button>
-          <button type="button" disabled={!body.trim()} onClick={saveAndExport}>
-            <Download />
-            {t('Export package…', '导出内容包…')}
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={!canSubmitAutomated}
-            onClick={approveBatch}
-          >
-            <Send />
-            {mode === 'draft'
-              ? due
-                ? t('Schedule platform draft…', '定时保存平台草稿…')
-                : t('Save draft via DSphere…', '通过 DSphere 保存草稿…')
-              : due
-                ? t('Schedule batch…', '批准批量定时发布…')
-                : t('Publish via DSphere…', '通过 DSphere 立即发布…')}
-          </button>
-        </>
+        <button type="button" className="primary" disabled={!canSubmitAutomated} onClick={approveBatch}>
+          <Send />
+          {mode === 'draft'
+            ? due
+              ? t('Schedule platform draft…', '定时保存平台草稿…')
+              : t('Save draft via DSphere…', '通过 DSphere 保存草稿…')
+            : due
+              ? t('Schedule batch…', '批准批量定时发布…')
+              : t('Publish via DSphere…', '通过 DSphere 立即发布…')}
+        </button>
       }
     >
       <div className="form queueComposer">
@@ -263,13 +211,12 @@ export function PrepareModal() {
             </button>
           </div>
           <label>
-            {t('Title (Xiaohongshu & Weixin)', '标题（小红书、微信公众号必填）')}
+            {t('Title', '标题')}
             <input
               name="queueTitle"
               maxLength={240}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder={t('Optional title', '可选标题')}
             />
           </label>
           <label>
@@ -402,8 +349,8 @@ export function PrepareModal() {
           {manualTargets.length > 0 && (
             <small>
               {t(
-                'Manual-only or unbound accounts are excluded from automated dispatch; use Export package… for them.',
-                '仅支持手动或未绑定 DSphere 的账号不会自动发布，可使用“导出内容包…”手动发布。'
+                'Manual-only and unbound accounts won’t be included in this delivery.',
+                '本次任务不包含仅支持手动发布或未绑定 DSphere 的账号。'
               )}
             </small>
           )}
@@ -431,7 +378,18 @@ export function PrepareModal() {
           />
           <label>
             {t('Schedule time (leave blank to run now)', '定时发布时间（留空则立即执行）')}
-            <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} />
+            <input
+              type="datetime-local"
+              name="queueSchedule"
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
+              onClick={(e) => {
+                const input = e.currentTarget
+                if (!input.showPicker || navigator.userActivation?.isActive === false) return
+                e.preventDefault()
+                input.showPicker()
+              }}
+            />
           </label>
           <label className="consent">
             <input
@@ -450,10 +408,333 @@ export function PrepareModal() {
   )
 }
 
+function errorHint(code: string | null) {
+  switch (code) {
+    case 'needs-auth':
+      return t(
+        'Sign-in or verification is required in DSphere Browser. Complete it on the open browser tab, then resume if paused.',
+        '需要在 DSphere 浏览器中完成登录或安全验证。请在已打开的浏览器标签页完成登录，若已暂停可点击继续。'
+      )
+    case 'denied':
+      return t(
+        'Stopped safely because the page destination, account ownership, or visibility check did not match the approved target.',
+        '因目标页面地址、账号归属或可见性校验与授权不一致，已安全停止。'
+      )
+    case 'connection':
+      return t(
+        'Could not reach DSphere Browser or the selected local agent/model. Verify both are online.',
+        '无法连接到 DSphere 浏览器或所选智能体/模型，请检查运行状态。'
+      )
+    case 'unsupported':
+      return t(
+        'The platform composer or required upload/editor control was not detected on the current page.',
+        '当前页面未检测到平台发布编辑器或所需的上传/输入控件。'
+      )
+    case 'stale':
+      return t(
+        'The draft, schedule time, or account binding changed before dispatch.',
+        '内容版本、计划时间或账号绑定在执行前已发生变更。'
+      )
+    case 'canceled':
+      return t('Stopped by operator request.', '已由操作员手动停止。')
+    default:
+      return code
+        ? t(`Stopped with status code: ${code}`, `停止原因代码：${code}`)
+        : t(
+            'Stopped safely before submission. Check account binding, media requirements and engine.',
+            '已在提交前安全停止。请核查账号绑定、素材要求与所选引擎。'
+          )
+  }
+}
+
+function JobProgressDrawer({
+  job,
+  reload,
+  close
+}: {
+  job: Summary['jobs'][number]
+  reload: () => Promise<void>
+  close: () => void
+}) {
+  const { data, activeJobs } = state()
+  const [verifyOpen, setVerifyOpen] = useState(false)
+  const [verifyUrl, setVerifyUrl] = useState('')
+  const account = data?.accounts.find((a) => a.id === job.account)
+  const live = activeJobs.find((a) => a.id === job.id)
+  const steps = live?.steps?.length ? live.steps : job.progress || []
+  const localeStr = data?.locale || 'en'
+  const fmt = (ms: number) => new Date(ms).toLocaleTimeString(localeStr)
+
+  const effectiveState = live
+    ? live.stage === 'waiting-auth'
+      ? 'waiting_auth'
+      : live.stage === 'queued'
+        ? 'queued'
+        : 'running'
+    : job.state
+
+  const stateLabels: Record<string, string> = {
+    queued: t('Queued in DSphere', 'DSphere 排队中'),
+    running: t('Running in DSphere Browser', '正在 DSphere 浏览器执行'),
+    waiting_auth: t('Waiting for sign-in', '等待登录验证'),
+    scheduled: t('Scheduled', '已计划'),
+    preparing: t('Preparing', '准备中'),
+    needs_user: t('Sign-in required', '需要登录验证'),
+    drafted: t('Saved as draft', '已保存草稿'),
+    verified: t('Published & verified', '已发布并核实'),
+    uncertain: t('Unconfirmed · verify URL', '结果未知 · 需核实网址'),
+    blocked: t('Blocked before submission', '提交前已阻止'),
+    cancelled: t('Canceled', '已取消')
+  }
+
+  return (
+    <Drawer
+      title={t('Publishing progress', '发布进度')}
+      close={close}
+      actions={
+        <>
+          {live && (
+            <button type="button" onClick={() => window.social.cancel(job.id)}>
+              <Square />
+              {live.stage === 'waiting-auth' ? t('Stop waiting', '停止等待') : t('Stop job', '停止任务')}
+            </button>
+          )}
+          {!live && job.state === 'needs_user' && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() =>
+                runBackground(async () => {
+                  await call('delivery.resume', { brand: brand(), id: job.id })
+                  await reload()
+                  notify(t('Delivery resumed', '已继续执行发布'))
+                })
+              }
+            >
+              <Play />
+              {t('Resume in DSphere', '继续执行')}
+            </button>
+          )}
+          {!live && ['scheduled', 'preparing', 'needs_user'].includes(job.state) && (
+            <button
+              type="button"
+              onClick={() =>
+                run(async () => {
+                  await call('delivery.cancel', { brand: brand(), id: job.id })
+                  await reload()
+                })
+              }
+            >
+              {t('Cancel job', '取消任务')}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="form">
+        <div className="formSection">
+          <div className="row" style={{ flexWrap: 'wrap' }}>
+            {account ? <AccountName account={account} /> : <b>{job.account}</b>}
+            <Identity id={job.engine} />
+            <span className="push" />
+            <span
+              className={
+                'pill ' +
+                (effectiveState === 'verified' ||
+                effectiveState === 'drafted' ||
+                effectiveState === 'running'
+                  ? 'ok'
+                  : effectiveState === 'waiting_auth' ||
+                      effectiveState === 'needs_user' ||
+                      effectiveState === 'uncertain' ||
+                      effectiveState === 'blocked'
+                    ? 'warn'
+                    : 'muted')
+              }
+            >
+              <span
+                className={
+                  'dot ' +
+                  (effectiveState === 'verified' ||
+                  effectiveState === 'drafted' ||
+                  effectiveState === 'running'
+                    ? 'online'
+                    : effectiveState === 'waiting_auth' ||
+                        effectiveState === 'needs_user' ||
+                        effectiveState === 'uncertain' ||
+                        effectiveState === 'blocked'
+                      ? 'warn'
+                      : '')
+                }
+              />
+              {stateLabels[effectiveState] || effectiveState}
+            </span>
+          </div>
+          <small>
+            {job.mode === 'draft' ? t('Save as draft', '保存草稿') : t('Public publish', '公开发布')} · v
+            {job.revision} · {new Date(job.attempt || job.due).toLocaleString(localeStr)}
+          </small>
+        </div>
+
+        {(live?.stage === 'waiting-auth' || job.state === 'needs_user') && (
+          <div className="authWaitBanner" role="status">
+            <div className="row">
+              <AlertTriangle />
+              <b>
+                {live?.stage === 'waiting-auth'
+                  ? t('Waiting for sign-in in DSphere Browser', '正在等待您在 DSphere 浏览器登录')
+                  : t('Sign-in required in DSphere Browser', '需要在 DSphere 浏览器中完成登录')}
+              </b>
+            </div>
+            <p>
+              {live?.stage === 'waiting-auth'
+                ? t(
+                    'This job has NOT been terminated. Complete the sign-in or QR verification on the open tab in DSphere Browser — publishing will resume automatically.',
+                    '任务未被终止。请直接在 DSphere 浏览器已打开的标签页中扫码或登录，完成后将自动继续执行发布。'
+                  )
+                : t(
+                    'The sign-in tab was kept open in DSphere Browser. Finish signing in there, then click Resume in DSphere below.',
+                    'DSphere 浏览器已保留登录页面。完成登录后点击下方“继续执行”即可恢复发布。'
+                  )}
+            </p>
+            {live?.url && <small>{live.url}</small>}
+          </div>
+        )}
+
+        {!live && job.state === 'blocked' && (
+          <div className="authWaitBanner" role="alert">
+            <div className="row">
+              <AlertTriangle />
+              <b>{t('Stopped before submission', '已在提交前安全停止')}</b>
+            </div>
+            <p>{errorHint(job.error)}</p>
+          </div>
+        )}
+
+        <div className="formSection">
+          <h3>{t('Execution timeline', '执行进度')}</h3>
+          {steps.length > 0 ? (
+            <ol className="timeline">
+              {steps.map((s) => (
+                <li key={s.key} className={'timelineItem ' + s.status}>
+                  <span className="timelineIcon" aria-hidden>
+                    {s.status === 'done' ? (
+                      <CheckCircle2 />
+                    ) : s.status === 'running' ? (
+                      <Loader2 className="spin" />
+                    ) : s.status === 'waiting-auth' ? (
+                      <Clock />
+                    ) : (
+                      <AlertTriangle />
+                    )}
+                  </span>
+                  <div className="timelineBody">
+                    <div className="row">
+                      <span>{s.label}</span>
+                      <span className="push" />
+                      <small>{fmt(s.at)}</small>
+                    </div>
+                    {s.detail && <small className="timelineDetail">{s.detail}</small>}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <small>
+              {job.state === 'scheduled'
+                ? t(
+                    'Queued for scheduled dispatch. Timeline steps will appear as DSphere Browser runs.',
+                    '已加入调度队列，DSphere 浏览器开始执行后将实时显示每一步进度。'
+                  )
+                : t('No step trace recorded for this job.', '此任务暂无详细步骤记录。')}
+            </small>
+          )}
+        </div>
+
+        {job.reference && (
+          <div className="formSection">
+            <h3>{t('Verified destination', '已核实地址')}</h3>
+            <div className="urlRow">
+              <span title={job.reference}>{job.reference}</span>
+              <button
+                className="sm ghost"
+                type="button"
+                onClick={() =>
+                  run(async () => {
+                    await navigator.clipboard.writeText(job.reference!)
+                    notify(t('URL copied', '已复制网址'))
+                  })
+                }
+              >
+                <Copy />
+                {t('Copy', '复制')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {job.state === 'uncertain' && (
+          <div className="formSection">
+            <h3>{t('Reconcile unconfirmed publish', '核查未知发布结果')}</h3>
+            {!verifyOpen ? (
+              <button
+                type="button"
+                className="sm"
+                onClick={() => {
+                  setVerifyUrl('')
+                  setVerifyOpen(true)
+                }}
+              >
+                {t('Verify published URL…', '核查已发布网址…')}
+              </button>
+            ) : (
+              <div className="row">
+                <input
+                  type="url"
+                  placeholder="https://"
+                  value={verifyUrl}
+                  onChange={(e) => setVerifyUrl(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="primary sm"
+                  disabled={!verifyUrl.trim()}
+                  onClick={() =>
+                    runBackground(async () => {
+                      await call('delivery.verify', { brand: brand(), id: job.id, url: verifyUrl })
+                      setVerifyOpen(false)
+                      await reload()
+                      notify(t('Post verified', '已核实发布结果'))
+                    })
+                  }
+                >
+                  {t('Verify only', '仅核查')}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(job.docTitle || job.docBody) && (
+          <div className="formSection">
+            <h3>
+              {t('Payload snapshot', '发布内容预览')}
+              {job.attachmentCount ? ` · ${job.attachmentCount} ${t('media', '个素材')}` : ''}
+            </h3>
+            {job.docTitle && <b>{job.docTitle}</b>}
+            {job.docBody && <p className="commentBody">{job.docBody}</p>}
+          </div>
+        )}
+      </div>
+    </Drawer>
+  )
+}
+
 export function PublishQueue() {
   const { data, activeJobs, socialTick } = state()
   const [summary, setSummary] = useState<Summary>({ jobs: [], watches: [] })
   const [filter, setFilter] = useState<'all' | 'active' | 'attention' | 'done'>('all')
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
 
   async function reload() {
     const active = brand()
@@ -465,9 +746,22 @@ export function PublishQueue() {
     void reload().catch(() => notify(t('Load failed', '加载失败'), true))
   }, [data?.active, socialTick])
 
+  useEffect(() => {
+    if (!selectedJobId && activeJobs.length > 0 && activeJobs[0].brand === data?.active) {
+      setSelectedJobId(activeJobs[0].id)
+    }
+  }, [activeJobs.map((j) => j.id).join(','), data?.active])
+
+  const selectedJob = selectedJobId ? summary.jobs.find((j) => j.id === selectedJobId) || null : null
+
   const filteredJobs = summary.jobs.filter((j) => {
-    if (filter === 'active') return ['scheduled', 'preparing'].includes(j.state)
-    if (filter === 'attention') return ['needs_user', 'uncertain', 'blocked'].includes(j.state)
+    const live = activeJobs.some((a) => a.id === j.id)
+    if (filter === 'active') return live || ['scheduled', 'preparing'].includes(j.state)
+    if (filter === 'attention')
+      return (
+        ['needs_user', 'uncertain', 'blocked'].includes(j.state) ||
+        activeJobs.some((a) => a.id === j.id && a.stage === 'waiting-auth')
+      )
     if (filter === 'done') return ['verified', 'drafted'].includes(j.state)
     return true
   })
@@ -508,13 +802,38 @@ export function PublishQueue() {
             {activeJobs.map((j) => {
               const acc = data?.accounts.find((a) => a.id === j.account)
               return (
-                <div key={j.id} className="row">
+                <div
+                  key={j.id}
+                  className="row activeBannerRow"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setSelectedJobId(j.id)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      setSelectedJobId(j.id)
+                    }
+                  }}
+                >
                   {acc ? <AccountName account={acc} /> : <span>{j.account}</span>}
-                  <span className="pill ok">
-                    {j.stage === 'running' ? t('Running', '执行中') : t('Queued', '排队中')} · {j.kind}
+                  <span className={'pill ' + (j.stage === 'waiting-auth' ? 'warn' : 'ok')}>
+                    {j.stage === 'waiting-auth'
+                      ? t('Waiting for sign-in', '等待登录')
+                      : j.stage === 'running'
+                        ? t('Running', '执行中')
+                        : t('Queued', '排队中')}{' '}
+                    · {j.kind}
                   </span>
+                  {j.step && <small>{j.step}</small>}
                   <span className="push" />
-                  <button className="sm" onClick={() => window.social.cancel(j.id)}>
+                  <button
+                    className="sm ghost"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      window.social.cancel(j.id)
+                    }}
+                  >
                     <Square />
                     {t('Stop', '停止')}
                   </button>
@@ -540,8 +859,12 @@ export function PublishQueue() {
         </div>
 
         {filteredJobs.map((j) => (
-          <JobCard key={j.id} j={j} reload={reload} />
+          <JobCard key={j.id} j={j} reload={reload} onInspect={setSelectedJobId} />
         ))}
+
+        {selectedJob && (
+          <JobProgressDrawer job={selectedJob} reload={reload} close={() => setSelectedJobId(null)} />
+        )}
 
         {!filteredJobs.length && (
           <div className="empty">
