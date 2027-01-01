@@ -49,6 +49,10 @@ const messages: Record<Code, [string, string]> = {
     '需要在 DSphere 浏览器中完成登录或验证。完成后请点击“继续”。'
   ],
   unsupported: ['This operation is unavailable here.', '当前环境不支持该操作。'],
+  timeout: [
+    'The engine timed out before finishing the reply. Try a shorter prompt or retry.',
+    '引擎响应超时，请缩短提示词或重试。'
+  ],
   canceled: ['Canceled', '已取消'],
   unexpected: ['Operation failed. No success was confirmed.', '操作失败，尚未确认成功。']
 }
@@ -104,6 +108,11 @@ export function blank(): Draft {
 export const get = state.getState,
   set = state.setState
 export const t = (en: string, zh: string) => (get().data?.locale === 'zh-CN' ? zh : en)
+export function errorText(e: unknown): { code: Code; message: string } {
+  const raw = e instanceof Error ? (e.message as Code) : 'unexpected'
+  const pair = messages[raw]
+  return { code: pair ? raw : 'unexpected', message: t(...(pair || messages.unexpected)) }
+}
 let timer: number
 export function notify(notice: string, error = false) {
   clearTimeout(timer)

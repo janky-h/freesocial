@@ -678,6 +678,7 @@ export const content = {
       const model = a.model?.trim() || null
       const e = await engine(c, a.brand, a.engine, model || undefined)
       const now = Date.now()
+      const isNewSession = !a.sessionId
       const {
         sessionId,
         title: currentTitle,
@@ -702,13 +703,31 @@ export const content = {
       c.changed()
 
       const prior = listSessionMessages(c.db, a.brand, sessionId)
-      const files = listSessionFileRows(c.db, c.ports.sessionsDir, a.brand, sessionId)
-      const folderPath = sessionFolder(c.ports.sessionsDir, a.brand, sessionId)
-      const prompt = await buildChatPrompt(prior, files, folderPath)
-      const reply = (await e.ask(prompt)).trim()
-      c.signal.throwIfAborted()
-      requireThat(c.active === a.brand, 'forbidden')
-      requireThat(reply.length > 0, 'connection')
+      let reply: string
+      try {
+        const files = listSessionFileRows(c.db, c.ports.sessionsDir, a.brand, sessionId)
+        const folderPath = sessionFolder(c.ports.sessionsDir, a.brand, sessionId)
+        const prompt = await buildChatPrompt(prior, files, folderPath)
+        reply = (await e.ask(prompt)).trim()
+        c.signal.throwIfAborted()
+        requireThat(c.active === a.brand, 'forbidden')
+        requireThat(reply.length > 0, 'connection')
+      } catch (err) {
+        if (isNewSession) {
+          c.db.prepare('DELETE FROM content_sessions WHERE brand=? AND id=?').run(a.brand, sessionId)
+          await rm(sessionFolder(c.ports.sessionsDir, a.brand, sessionId), {
+            recursive: true,
+            force: true
+          }).catch(() => {})
+        } else {
+          c.db
+            .prepare('DELETE FROM content_messages WHERE brand=? AND session_id=? AND id=?')
+            .run(a.brand, sessionId, userMsgId)
+          await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, sessionId).catch(() => {})
+        }
+        c.changed()
+        throw err
+      }
 
       const doneAt = Date.now()
       const assistantMsgId = randomUUID()

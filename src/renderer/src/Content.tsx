@@ -24,7 +24,7 @@ import { MarkdownView } from './MarkdownView'
 import { AgentModelCombobox, EngineCombobox } from './Combobox'
 import { agentFor } from '../../shared/agents'
 import { Identity, useEngineReady } from './Social'
-import { brand, call, notify, openQueueComposer, refresh, run, set, state, t } from './state'
+import { brand, call, errorText, notify, openQueueComposer, refresh, run, set, state, t } from './state'
 
 type ChatSummary = Output<'content.chatList'>[number]
 type ChatDetail = Output<'content.chatRead'>
@@ -284,6 +284,7 @@ function ContentChatWorkspace({
   const [agentModel, setAgentModel] = useState('')
   const [title, setTitle] = useState('')
   const [draftMsg, setDraftMsg] = useState('')
+  const [pendingMsg, setPendingMsg] = useState('')
   const [sending, setSending] = useState(false)
   const [attaching, setAttaching] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -428,6 +429,7 @@ function ContentChatWorkspace({
     const text = (overrideText ?? draftMsg).trim()
     if (!text || !readyEngine || sending) return
     setSending(true)
+    setPendingMsg(text)
     setDraftMsg('')
     try {
       const res = await call('content.chatSend', {
@@ -443,13 +445,10 @@ function ContentChatWorkspace({
       else onUpdated()
     } catch (e) {
       setDraftMsg(text)
-      notify(
-        e instanceof Error && e.message === 'canceled'
-          ? t('Canceled', '已取消')
-          : t('Agent reply failed. Check the selected engine.', '智能体回复失败，请检查所选引擎。'),
-        true
-      )
+      const err = errorText(e)
+      notify(err.message, err.code !== 'canceled')
     } finally {
+      setPendingMsg('')
       setSending(false)
     }
   }
@@ -752,6 +751,14 @@ function ContentChatWorkspace({
                     )}
                   </div>
                 ))}
+                {sending && pendingMsg && (
+                  <div className="chatTurn user">
+                    <div className="chatTurnMeta">
+                      <b>{t('You', '我')}</b>
+                    </div>
+                    <div className="chatUserBubble">{pendingMsg}</div>
+                  </div>
+                )}
                 {sending && (
                   <div className="chatTurn assistant">
                     <div className="chatTurnMeta">

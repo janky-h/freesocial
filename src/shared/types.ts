@@ -94,6 +94,7 @@ export type Code =
   | 'denied'
   | 'needs-auth'
   | 'unsupported'
+  | 'timeout'
   | 'canceled'
   | 'unexpected'
 export type Event =

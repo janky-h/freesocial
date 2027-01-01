@@ -247,7 +247,8 @@ export async function runAgent(
   signal: AbortSignal,
   { id, exe, node, model }: LocalLaunch,
   text: string,
-  key?: string
+  key?: string,
+  timeoutMs = 600000
 ) {
   const { args, credential } = invocation(id, model)
   const cwd = await mkdtemp(join(tmpdir(), 'freesocial-engine-'))
@@ -313,6 +314,7 @@ export async function runAgent(
       env.USERPROFILE = cwd
     }
     signal.throwIfAborted()
+    const runSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     const input =
       id === 'antigravity' ? JSON.stringify({ event: 'user', message: { content: text } }) + '\n' : text
     const output = await new Promise<string>((resolve, reject) => {
@@ -321,17 +323,18 @@ export async function runAgent(
         cwd,
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'ignore'],
-        signal,
-        timeout: 50000,
+        signal: runSignal,
         killSignal: 'SIGKILL',
         shell: false
       })
       let raw = '',
-        failed = false
+        failed = false,
+        overflow = false
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
         if (failed) return
         if (raw.length + chunk.length > 1_000_000) {
           failed = true
+          overflow = true
           child.kill('SIGKILL')
           return
         }
@@ -345,7 +348,12 @@ export async function runAgent(
         child.kill('SIGKILL')
       })
       child.once('close', (code) => {
-        if (signal.aborted) return reject(new Issue('canceled'))
+        if (runSignal.aborted) {
+          const reason = (signal.aborted ? signal.reason : runSignal.reason) as
+            { name?: string } | undefined
+          return reject(new Issue(reason?.name === 'TimeoutError' ? 'timeout' : 'canceled'))
+        }
+        if (overflow) return reject(new Issue('size'))
         if (failed || code !== 0) return reject(new Issue('agent-unavailable'))
         resolve(raw)
       })

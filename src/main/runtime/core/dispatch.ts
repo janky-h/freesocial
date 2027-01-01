@@ -3,10 +3,19 @@ import { commands } from '../composition'
 import { Issue, pref, requireThat } from './storage'
 import type { Context, Ports } from './operation'
 import type { Key, Reply } from '../../../shared/api'
-import type { ActiveJob, Locale } from '../../../shared/types'
+import type { ActiveJob, Code, Locale } from '../../../shared/types'
 import { InstanceQueue } from './queue'
 import { z } from 'zod'
 const request = z.strictObject({ v: z.literal(1), op: z.string().max(80), data: z.unknown() })
+const opTimeoutMs = (op: string) => (op === 'content.chatSend' ? 600000 : 300000)
+const errorCode = (e: unknown): Code =>
+  e instanceof Issue
+    ? e.code
+    : e instanceof Error && e.name === 'TimeoutError'
+      ? 'timeout'
+      : e instanceof Error && e.name === 'AbortError'
+        ? 'canceled'
+        : 'storage'
 export class Runtime {
   readonly state: Context
   readonly queue: InstanceQueue
@@ -59,21 +68,17 @@ export class Runtime {
         },
         changed: { value: () => this.onChanged(brand) },
         signal: {
-          value: AbortSignal.any([this.lifetime.signal, task.signal, AbortSignal.timeout(300000)])
+          value: AbortSignal.any([
+            this.lifetime.signal,
+            task.signal,
+            AbortSignal.timeout(opTimeoutMs(op))
+          ])
         }
       })
       const result = await commands[op].invoke(c, data)
       return { ok: true, result }
     } catch (e) {
-      return {
-        ok: false,
-        error:
-          e instanceof Issue
-            ? e.code
-            : e instanceof Error && e.name === 'AbortError'
-              ? 'canceled'
-              : 'storage'
-      }
+      return { ok: false, error: errorCode(e) }
     } finally {
       this.running.delete(task)
     }
@@ -101,21 +106,17 @@ export class Runtime {
           }
         },
         signal: {
-          value: AbortSignal.any([this.lifetime.signal, task.signal, AbortSignal.timeout(300000)])
+          value: AbortSignal.any([
+            this.lifetime.signal,
+            task.signal,
+            AbortSignal.timeout(opTimeoutMs(op))
+          ])
         }
       })
       const result = await commands[op as Key].invoke(c, data)
       return { ok: true, result }
     } catch (e) {
-      return {
-        ok: false,
-        error:
-          e instanceof Issue
-            ? e.code
-            : e instanceof Error && e.name === 'AbortError'
-              ? 'canceled'
-              : 'storage'
-      }
+      return { ok: false, error: errorCode(e) }
     } finally {
       this.running.delete(task)
     }
