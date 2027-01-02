@@ -13,7 +13,7 @@ import {
   Search,
   X
 } from 'lucide-react'
-import { providers, tools } from '../../shared/catalog'
+import { platforms, providers, tools } from '../../shared/catalog'
 import { agentFor } from '../../shared/agents'
 import { channelFor } from '../../shared/channels'
 import { go, state, t } from './state'
@@ -1457,6 +1457,261 @@ export function CoverCombobox({
                 </button>
               )
             })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function PlatformMultiCombobox({
+  platformIds,
+  values,
+  onChange,
+  ariaLabel
+}: {
+  platformIds: string[]
+  values: string[]
+  onChange: (ids: string[]) => void
+  ariaLabel?: string
+}) {
+  const locale = state((s) => s.data?.locale ?? 'en')
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const options = useMemo(
+    () =>
+      platformIds
+        .map((id) => platforms.find((p) => p.id === id))
+        .filter((p): p is (typeof platforms)[number] => !!p),
+    [platformIds]
+  )
+  const selectedSet = useMemo(() => new Set(values), [values])
+  const selectedOptions = useMemo(
+    () => options.filter((p) => selectedSet.has(p.id)),
+    [options, selectedSet]
+  )
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter((p) =>
+      [p.id, p.name.en, p.name['zh-CN'], ...(p.aliases ?? [])].join(' ').toLowerCase().includes(q)
+    )
+  }, [options, query])
+
+  function toggle(id: string) {
+    onChange(selectedSet.has(id) ? values.filter((x) => x !== id) : [...values, id])
+  }
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger comboboxMultiTrigger"
+        role="combobox"
+        aria-label={ariaLabel || t('Platforms', '适用平台')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selectedOptions.length > 0 ? (
+            <span className="comboboxTags">
+              {selectedOptions.map((p) => (
+                <span key={p.id} className="comboboxTag">
+                  <AccountName platform={p.id} />
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    className="comboboxTagRemove"
+                    aria-label={t('Remove ', '移除 ') + p.name[locale]}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(p.id)
+                    }}
+                  >
+                    <X />
+                  </span>
+                </span>
+              ))}
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {t('All platforms (or select specific platforms…)', '全部平台（或选择指定平台…）')}
+            </span>
+          )}
+        </span>
+        {selectedOptions.length > 0 && <span className="pill muted">{selectedOptions.length}</span>}
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" aria-multiselectable="true" id={listboxId}>
+          <label className="search comboboxSearch">
+            <Search />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('Filter platforms…', '搜索平台…')}
+              aria-label={t('Filter platforms', '搜索平台')}
+            />
+          </label>
+          <div className="comboboxMenuBar">
+            <button
+              type="button"
+              className="sm ghost"
+              onClick={() => onChange(options.map((p) => p.id))}
+            >
+              {t(`Select all (${options.length})`, `全选 (${options.length})`)}
+            </button>
+            <span className="push" />
+            {values.length > 0 && (
+              <button type="button" className="sm ghost" onClick={() => onChange([])}>
+                {t('Clear', '清空')}
+              </button>
+            )}
+          </div>
+          <div className="comboboxList">
+            {filtered.map((p) => {
+              const picked = selectedSet.has(p.id)
+              return (
+                <button
+                  type="button"
+                  key={p.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  onClick={() => toggle(p.id)}
+                >
+                  <AccountName platform={p.id} />
+                  <span className="comboboxMeta">
+                    {picked && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching platforms', '没有匹配的平台')}</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function PlatformCombobox({
+  platformIds,
+  value,
+  onChange,
+  ariaLabel
+}: {
+  platformIds: string[]
+  value: string
+  onChange: (id: string) => void
+  ariaLabel?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const options = useMemo(
+    () =>
+      platformIds
+        .map((id) => platforms.find((p) => p.id === id))
+        .filter((p): p is (typeof platforms)[number] => !!p),
+    [platformIds]
+  )
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter((p) =>
+      [p.id, p.name.en, p.name['zh-CN'], ...(p.aliases ?? [])].join(' ').toLowerCase().includes(q)
+    )
+  }, [options, query])
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger"
+        role="combobox"
+        aria-label={ariaLabel || t('Platform', '平台')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {value ? (
+            <AccountName platform={value} />
+          ) : (
+            <span className="comboboxPlaceholder">{t('Select platform…', '选择平台…')}</span>
+          )}
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          <label className="search comboboxSearch">
+            <Search />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('Filter platforms…', '搜索平台…')}
+              aria-label={t('Filter platforms', '搜索平台')}
+            />
+          </label>
+          <div className="comboboxList">
+            {filtered.map((p) => {
+              const picked = value === p.id
+              return (
+                <button
+                  type="button"
+                  key={p.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  onClick={() => {
+                    onChange(p.id)
+                    setOpen(false)
+                  }}
+                >
+                  <AccountName platform={p.id} />
+                  <span className="comboboxMeta">
+                    {picked && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching platforms', '没有匹配的平台')}</small>
+              </div>
+            )}
           </div>
         </div>
       )}

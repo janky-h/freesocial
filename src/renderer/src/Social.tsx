@@ -33,7 +33,8 @@ import {
   go,
   notify,
   scanAgents,
-  openQueueComposer
+  openQueueComposer,
+  openCampaignFromIdea
 } from './state'
 import { AccountName, DS, ProfileName, Tool } from './Identity'
 import { AccountCombobox, EngineCombobox } from './Combobox'
@@ -1142,18 +1143,28 @@ export function Inbox() {
   const locale = data!.locale
   const [summary, update] = useState<Summary>({ jobs: [], watches: [] })
   const [postTitles, setPostTitles] = useState<Map<string, string>>(new Map())
+  const [triageData, setTriageData] = useState<Output<'triage.list'>>({
+    triages: [],
+    notes: [],
+    clusters: []
+  })
+  const [categoryFilter, setCategoryFilter] = useState<
+    'all' | 'risk' | 'lead' | 'faq' | 'praise' | 'spam'
+  >('all')
   const [unreadOnly, setUnreadOnly] = useState(true)
   const [accountFilter, setAccountFilter] = useState('')
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null)
 
   async function reload() {
     const active = brand()
-    const [list, posts] = await Promise.all([
+    const [list, posts, triages] = await Promise.all([
       call('social.list', { brand: active }),
-      call('social.posts', { brand: active }).catch(() => [])
+      call('social.posts', { brand: active }).catch(() => []),
+      call('triage.list', { brand: active }).catch(() => ({ triages: [], notes: [], clusters: [] }))
     ])
     if (brand() !== active) return
     update(list)
+    setTriageData(triages)
     const titles = new Map<string, string>()
     for (const p of posts) {
       if (p.url && p.title) titles.set(p.account + '\0' + p.url, p.title)
@@ -1165,7 +1176,11 @@ export function Inbox() {
     void reload().catch(() => {})
   }, [data?.active, socialTick])
 
-  const items = summary.watches
+  const triageMap = new Map(
+    triageData.triages.map((tr) => [tr.watchId + ':' + tr.commentKey, tr] as const)
+  )
+
+  const allItems = summary.watches
     .filter((w) => w.kind === 'post' && (!accountFilter || w.account === accountFilter))
     .flatMap((w) => {
       const account = data!.accounts.find((a) => a.id === w.account)
@@ -1175,9 +1190,27 @@ export function Inbox() {
       const postTitle = postTitles.get(account.id + '\0' + w.url) || ''
       return w.comments
         .filter((c) => !unreadOnly || !c.seen)
-        .map((c) => ({ watch: w, account, platformName, postTitle, comment: c }))
+        .map((c) => ({
+          watch: w,
+          account,
+          platformName,
+          postTitle,
+          comment: c,
+          triage: triageMap.get(w.id + ':' + c.key)
+        }))
     })
     .sort((a, b) => b.comment.firstSeen - a.comment.firstSeen)
+
+  const items =
+    categoryFilter === 'all' ? allItems : allItems.filter((x) => x.triage?.category === categoryFilter)
+
+  const categoryLabels: Record<string, [string, string, string]> = {
+    risk: ['Risk', '负面/客诉', 'danger'],
+    lead: ['Lead', '高意向询单', 'info'],
+    faq: ['FAQ', '产品咨询', 'warn'],
+    praise: ['Praise', '正向互动', 'ok'],
+    spam: ['Spam', '低质/广告', '']
+  }
 
   return (
     <section className="view social">
@@ -1187,11 +1220,29 @@ export function Inbox() {
             <h1>{t('Comments Inbox', '评论收件箱')}</h1>
             <small>
               {t(
-                'Comments collected by DSphere Browser · Replies require explicit approval',
-                '汇总 DSphere 浏览器采集的评论 · 回复需经人工审核并由 DSphere 发送'
+                'Comments collected by DSphere Browser · Local SQLite intent triage makes zero browser calls',
+                '汇总 DSphere 浏览器采集的评论 · 本地 SQLite 意向分诊不触发浏览器操作'
               )}
             </small>
           </div>
+          <button
+            className="sm"
+            onClick={() =>
+              run(async () => {
+                const res = await call('triage.run', { brand: brand() })
+                await reload()
+                notify(
+                  t(
+                    `Triaged ${res.triaged} comment(s) locally`,
+                    `已在本地完成 ${res.triaged} 条评论分诊`
+                  )
+                )
+              })
+            }
+          >
+            <Sparkles />
+            {t('Triage unread', '分诊未读')}
+          </button>
           <div className="segmented">
             <button aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)}>
               {t('Unread', '仅看未读')}
@@ -1223,8 +1274,28 @@ export function Inbox() {
             {t('Mark all read', '全部标为已读')}
           </button>
         </div>
-        {data!.accounts.length > 1 && (
-          <div className="inboxFilterBar">
+        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div className="segmented" role="group" aria-label={t('Filter by intent', '按意向筛选')}>
+            {(
+              [
+                ['all', t('All', '全部')],
+                ['risk', t('Risk', '客诉')],
+                ['lead', t('Leads', '询单')],
+                ['faq', t('FAQ', '咨询')],
+                ['praise', t('Praise', '正向')]
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={categoryFilter === key}
+                onClick={() => setCategoryFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {data!.accounts.length > 1 && (
             <AccountCombobox
               accounts={data!.accounts}
               value={accountFilter}
@@ -1232,18 +1303,76 @@ export function Inbox() {
               includeAllLabel={t('All accounts', '全部账号')}
               ariaLabel={t('Filter comments by account', '按账号筛选评论')}
             />
+          )}
+        </div>
+        {triageData.clusters.length > 0 && (
+          <div className="opsFlywheelBanner">
+            <div>
+              <strong>
+                {t(
+                  `Audience Questions Flywheel · ${triageData.clusters[0].count} recurring comments`,
+                  `评论反哺内容飞轮 · ${triageData.clusters[0].count} 条高频提问`
+                )}
+              </strong>
+              <div>
+                <small>{triageData.clusters[0].topic}</small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="primary sm"
+              onClick={() => {
+                const top = triageData.clusters[0]
+                openCampaignFromIdea({
+                  title: top.topic,
+                  pillar: 'How-To & Tutorial',
+                  brief:
+                    `Audience asked (${top.count} comments):\n` +
+                    top.sampleComments.map((c) => `- ${c.author}: ${c.body}`).join('\n')
+                })
+              }}
+            >
+              <Sparkles />
+              {t('Create Campaign', '一键建企划')}
+            </button>
           </div>
         )}
-        {items.map(({ watch, account, platformName, postTitle, comment }) => {
+        {items.map(({ watch, account, platformName, postTitle, comment, triage }) => {
           const showHandle =
             !!account.handle &&
             account.handle.trim().toLowerCase() !== account.label.trim().toLowerCase()
+          const catMeta = triage ? categoryLabels[triage.category] : undefined
           return (
             <div key={watch.id + ':' + comment.key} className="watch inboxCommentCard">
               <div className="row">
                 <AccountName account={{ ...account, label: comment.author || t('Unknown', '未知') }} />
+                {catMeta && <span className={'opsPill ' + catMeta[2]}>{t(catMeta[0], catMeta[1])}</span>}
                 {comment.posted && <small>{comment.posted}</small>}
                 <span className="push" />
+                <select
+                  aria-label={t('Override triage category', '修改意向分类')}
+                  value={triage?.category ?? ''}
+                  onChange={(e) => {
+                    const next = e.target.value as 'risk' | 'lead' | 'faq' | 'praise' | 'spam'
+                    if (!next) return
+                    void run(async () => {
+                      await call('triage.override', {
+                        brand: brand(),
+                        watchId: watch.id,
+                        commentKey: comment.key,
+                        category: next
+                      })
+                      await reload()
+                    })
+                  }}
+                >
+                  <option value="">{t('Tag…', '分类…')}</option>
+                  <option value="risk">{t('Risk', '客诉')}</option>
+                  <option value="lead">{t('Lead', '询单')}</option>
+                  <option value="faq">{t('FAQ', '咨询')}</option>
+                  <option value="praise">{t('Praise', '正向')}</option>
+                  <option value="spam">{t('Spam', '低质')}</option>
+                </select>
                 {!comment.seen && (
                   <button
                     className="sm ghost"
@@ -1277,7 +1406,7 @@ export function Inbox() {
                       })
                     }}
                   >
-                    <Send />
+                    <DS />
                     {t('Reply via DSphere…', '通过 DSphere 回复…')}
                   </button>
                 )}

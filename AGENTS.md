@@ -22,6 +22,8 @@ Every named agent and language model must show its logo alongside its name in ev
 
 Maintain dedicated [Local agents, LLM providers and DSphere Browser pages](docs/FS-001/setup.md). Use the DSphere Browser logo for the setup page and navigation. Describe installation, connection and instance status in browser terms. Treat catalog entries as setup hints. Keep actual versions, installation evidence, access tests and approvals separate. Never execute an installer or arbitrary command on discovery, transfer a secret to a changed destination or infer a missing browser from an empty instance list.
 
+Always use a right-side drawer (`Drawer`) for all creation and modification flows across the desktop UI rather than inline creation/editing forms or centered modals. Always use a searchable combobox (`AccountMultiCombobox`, `AccountCombobox`, `PlatformMultiCombobox`, `PlatformCombobox`, `EngineCombobox`) rather than inline account/platform checkbox cards or button grids inside creation and modification drawers. Separate distinct settings categories into top tabs with a single calm list container rather than stacking multiple dense cards and form wrappers on one page. Always display an application's logo alongside its name wherever an application is shown in the UI (including FreeSocial, DSphere Browser, social platforms, local agents, and LLM providers/models).
+
 ## Architecture and checks
 
 - Follow the desktop process split in the design. A transport-independent runtime owns behavior. Keep the renderer, preload, IPC, provider clients and storage adapters thin. Use explicit identity, revision, authority, deadlines and cancellation.

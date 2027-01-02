@@ -42,12 +42,14 @@ import { useChatChoice } from './chatChoice'
 import { LocalModel } from './Identity'
 import { coverPresetFor, coverRatioMatches, inferCoverPreset } from '../../shared/covers'
 import { Identity, useEngineReady } from './Social'
+import { Campaigns } from './Campaigns'
+import { AssetsHub } from './AssetsHub'
 import { brand, call, errorText, notify, openQueueComposer, refresh, run, set, state, t } from './state'
 
 type ChatSummary = Output<'content.chatList'>[number]
 
 export function ContentLibrary() {
-  const { data, socialTick, profile } = state()
+  const { data, socialTick, profile, contentTab } = state()
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [query, setQuery] = useState('')
   const [activeChatId, setActiveChatId] = useState<string | 'new' | null>(null)
@@ -95,200 +97,240 @@ export function ContentLibrary() {
   return (
     <section className="view">
       <div className="viewInner">
-        <div className="heading">
-          <div>
-            <h1>{t('Content', '内容库')}</h1>
-            <small>
-              {chats.length}{' '}
-              {t(
-                'content chat sessions · Each session keeps its context and attached files in its own folder on disk',
-                '个对话内容 · 每个对话会话在本地磁盘拥有独立目录保存上下文与附加文件'
-              )}
-            </small>
-          </div>
-          <button className="sm" onClick={() => void reloadAll()}>
-            <RefreshCw />
-            {t('Refresh', '刷新')}
-          </button>
-          <button className="primary" onClick={() => setActiveChatId('new')}>
-            <MessageSquarePlus />
-            {t('New chat', '新建对话')}
-          </button>
-        </div>
-
-        {chats.length > 0 && (
-          <div className="contentToolbar">
-            <label className="search contentSearch">
-              <Search />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('Filter content sessions…', '搜索对话内容…')}
-                aria-label={t('Filter content', '搜索内容')}
-              />
-            </label>
-          </div>
-        )}
-
-        {chats.length === 0 ? (
-          <div className="empty">
-            <MessageSquare />
-            <h2>{t('No content sessions yet', '暂无对话内容')}</h2>
-            <p>
-              {t(
-                'Start a chat with your selected local agent or LLM, drag and drop files as context, and publish the finished session through DSphere Browser.',
-                '点击“新建对话”与本地智能体或大模型协作创作内容，支持拖拽添加文件，每个会话独立存盘并可通过 DSphere 浏览器自动发布。'
-              )}
-            </p>
-            <button className="primary" onClick={() => setActiveChatId('new')}>
-              <MessageSquarePlus />
-              {t('New chat', '新建对话')}
+        <div className="row" style={{ marginBottom: 4 }}>
+          <div
+            className="segmented"
+            role="tablist"
+            aria-label={t('Content workspace views', '内容库视图')}
+          >
+            <button
+              type="button"
+              aria-pressed={contentTab === 'chats'}
+              onClick={() => set({ contentTab: 'chats' })}
+            >
+              {t('Chat sessions', '对话会话')} ({chats.length})
+            </button>
+            <button
+              type="button"
+              aria-pressed={contentTab === 'campaigns'}
+              onClick={() => set({ contentTab: 'campaigns' })}
+            >
+              {t('Campaigns 1→N', '内容企划 1→N')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={contentTab === 'assets'}
+              onClick={() => set({ contentTab: 'assets' })}
+            >
+              {t('Assets & Packagers', '素材与原生排版')}
             </button>
           </div>
+        </div>
+
+        {contentTab === 'campaigns' ? (
+          <Campaigns />
+        ) : contentTab === 'assets' ? (
+          <AssetsHub />
         ) : (
-          <div className="tableCard contentList">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('Content', '内容')}</th>
-                  <th>{t('Files', '文件')}</th>
-                  <th>{t('Length', '消息与字数')}</th>
-                  <th className="contentRightCol">{t('Updated', '修改时间')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((c) => (
-                  <tr
-                    key={c.id}
-                    className="contentTableRow"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setActiveChatId(c.id)}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        setActiveChatId(c.id)
-                      }
-                    }}
-                  >
-                    <td>
-                      <div className="contentCardLead">
-                        {c.coverPreviewUrl ? (
-                          <img
-                            className="contentCardCover"
-                            src={c.coverPreviewUrl}
-                            alt={c.coverName || c.title}
-                          />
-                        ) : (
-                          <span className="contentCardCoverPlaceholder" aria-hidden>
-                            <MessageSquare className="contentDocIcon" />
-                          </span>
-                        )}
-                        <div className="contentDocCell">
-                          <strong className="contentRowTitle">{c.title}</strong>
-                          <div className="contentDocSubRow">
-                            {c.engine && <Identity id={c.engine} />}
-                            {c.model && (
-                              <span className="pill muted">
-                                <LocalModel id={c.model} />
+          <>
+            <div className="heading">
+              <div>
+                <h1>{t('Content', '内容库')}</h1>
+                <small>
+                  {chats.length}{' '}
+                  {t(
+                    'content chat sessions · Each session keeps its context and attached files in its own folder on disk',
+                    '个对话内容 · 每个对话会话在本地磁盘拥有独立目录保存上下文与附加文件'
+                  )}
+                </small>
+              </div>
+              <button className="sm" onClick={() => void reloadAll()}>
+                <RefreshCw />
+                {t('Refresh', '刷新')}
+              </button>
+              <button className="primary" onClick={() => setActiveChatId('new')}>
+                <MessageSquarePlus />
+                {t('New chat', '新建对话')}
+              </button>
+            </div>
+
+            {chats.length > 0 && (
+              <div className="contentToolbar">
+                <label className="search contentSearch">
+                  <Search />
+                  <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={t('Filter content sessions…', '搜索对话内容…')}
+                    aria-label={t('Filter content', '搜索内容')}
+                  />
+                </label>
+              </div>
+            )}
+
+            {chats.length === 0 ? (
+              <div className="empty">
+                <MessageSquare />
+                <h2>{t('No content sessions yet', '暂无对话内容')}</h2>
+                <p>
+                  {t(
+                    'Start a chat with your selected local agent or LLM, drag and drop files as context, and publish the finished session through DSphere Browser.',
+                    '点击“新建对话”与本地智能体或大模型协作创作内容，支持拖拽添加文件，每个会话独立存盘并可通过 DSphere 浏览器自动发布。'
+                  )}
+                </p>
+                <button className="primary" onClick={() => setActiveChatId('new')}>
+                  <MessageSquarePlus />
+                  {t('New chat', '新建对话')}
+                </button>
+              </div>
+            ) : (
+              <div className="tableCard contentList">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Content', '内容')}</th>
+                      <th>{t('Files', '文件')}</th>
+                      <th>{t('Length', '消息与字数')}</th>
+                      <th className="contentRightCol">{t('Updated', '修改时间')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filtered.map((c) => (
+                      <tr
+                        key={c.id}
+                        className="contentTableRow"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setActiveChatId(c.id)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setActiveChatId(c.id)
+                          }
+                        }}
+                      >
+                        <td>
+                          <div className="contentCardLead">
+                            {c.coverPreviewUrl ? (
+                              <img
+                                className="contentCardCover"
+                                src={c.coverPreviewUrl}
+                                alt={c.coverName || c.title}
+                              />
+                            ) : (
+                              <span className="contentCardCoverPlaceholder" aria-hidden>
+                                <MessageSquare className="contentDocIcon" />
                               </span>
                             )}
-                            {c.excerpt && <small className="contentExcerptInline">· {c.excerpt}</small>}
+                            <div className="contentDocCell">
+                              <strong className="contentRowTitle">{c.title}</strong>
+                              <div className="contentDocSubRow">
+                                {c.engine && <Identity id={c.engine} />}
+                                {c.model && (
+                                  <span className="pill muted">
+                                    <LocalModel id={c.model} />
+                                  </span>
+                                )}
+                                {c.excerpt && (
+                                  <small className="contentExcerptInline">· {c.excerpt}</small>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="nowrapCell">
-                      <small className="contentCountBadges">
-                        {c.coverCount > 0 && (
-                          <span className="pill muted" title={t('Covers', '封面')}>
-                            <ImageIcon style={{ width: 11, height: 11 }} /> {c.coverCount}
-                          </span>
-                        )}
-                        {c.fileCount > 0 && (
-                          <span className="pill muted" title={t('Files', '文件')}>
-                            <Paperclip style={{ width: 11, height: 11 }} /> {c.fileCount}
-                          </span>
-                        )}
-                        {c.coverCount === 0 && c.fileCount === 0 && '—'}
-                      </small>
-                    </td>
-                    <td className="nowrapCell">
-                      <small>
-                        {c.messageCount} {t('msgs', '条')} · {c.wordCount.toLocaleString(localeStr)}{' '}
-                        {t('words', '字')}
-                      </small>
-                    </td>
-                    <td className="contentRightCol">
-                      <div className="contentRowRight">
-                        <small className="contentRowDate">
-                          {new Date(c.updatedAt).toLocaleDateString(localeStr)}
-                        </small>
-                        <div className="contentRowHoverActions">
-                          {(c.messageCount > 0 || c.fileCount > 0) && (
-                            <button
-                              type="button"
-                              className="sm"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openQueueComposer({ sessionId: c.id })
-                              }}
-                            >
-                              <Send />
-                              {t('Publish', '发布')}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="sm"
-                            aria-label={t('Delete chat', '删除对话')}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setDeletingChat(c)
-                            }}
-                          >
-                            <Trash2 />
-                            {t('Delete', '删除')}
-                          </button>
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {!filtered.length && (
-                  <tr>
-                    <td colSpan={4}>
-                      <div className="comboboxEmpty">
-                        <small>{t('No matching content sessions', '没有匹配的对话内容')}</small>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {deletingChat && (
-          <ConfirmDialog
-            title={t('Delete this chat session?', '确认删除此对话内容？')}
-            message={t(
-              `This permanently deletes "${deletingChat.title}", all ${deletingChat.messageCount} messages, and its local context folder on disk.`,
-              `此操作将永久删除“${deletingChat.title}”、全部 ${deletingChat.messageCount} 条消息及其本地磁盘会话目录，且无法撤销。`
+                        </td>
+                        <td className="nowrapCell">
+                          <small className="contentCountBadges">
+                            {c.coverCount > 0 && (
+                              <span className="pill muted" title={t('Covers', '封面')}>
+                                <ImageIcon style={{ width: 11, height: 11 }} /> {c.coverCount}
+                              </span>
+                            )}
+                            {c.fileCount > 0 && (
+                              <span className="pill muted" title={t('Files', '文件')}>
+                                <Paperclip style={{ width: 11, height: 11 }} /> {c.fileCount}
+                              </span>
+                            )}
+                            {c.coverCount === 0 && c.fileCount === 0 && '—'}
+                          </small>
+                        </td>
+                        <td className="nowrapCell">
+                          <small>
+                            {c.messageCount} {t('msgs', '条')} · {c.wordCount.toLocaleString(localeStr)}{' '}
+                            {t('words', '字')}
+                          </small>
+                        </td>
+                        <td className="contentRightCol">
+                          <div className="contentRowRight">
+                            <small className="contentRowDate">
+                              {new Date(c.updatedAt).toLocaleDateString(localeStr)}
+                            </small>
+                            <div className="contentRowHoverActions">
+                              {(c.messageCount > 0 || c.fileCount > 0) && (
+                                <button
+                                  type="button"
+                                  className="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    openQueueComposer({ sessionId: c.id })
+                                  }}
+                                >
+                                  <Send />
+                                  {t('Publish', '发布')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="sm"
+                                aria-label={t('Delete chat', '删除对话')}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setDeletingChat(c)
+                                }}
+                              >
+                                <Trash2 />
+                                {t('Delete', '删除')}
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {!filtered.length && (
+                      <tr>
+                        <td colSpan={4}>
+                          <div className="comboboxEmpty">
+                            <small>{t('No matching content sessions', '没有匹配的对话内容')}</small>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
-            confirmLabel={t('Delete chat', '确认删除')}
-            close={() => setDeletingChat(null)}
-            onConfirm={() =>
-              run(async () => {
-                await call('content.chatDelete', { brand: brand(), id: deletingChat.id })
-                setDeletingChat(null)
-                await reloadAll()
-                notify(t('Chat session deleted', '已删除对话内容'))
-              })
-            }
-          />
+
+            {deletingChat && (
+              <ConfirmDialog
+                title={t('Delete this chat session?', '确认删除此对话内容？')}
+                message={t(
+                  `This permanently deletes "${deletingChat.title}", all ${deletingChat.messageCount} messages, and its local context folder on disk.`,
+                  `此操作将永久删除“${deletingChat.title}”、全部 ${deletingChat.messageCount} 条消息及其本地磁盘会话目录，且无法撤销。`
+                )}
+                confirmLabel={t('Delete chat', '确认删除')}
+                close={() => setDeletingChat(null)}
+                onConfirm={() =>
+                  run(async () => {
+                    await call('content.chatDelete', { brand: brand(), id: deletingChat.id })
+                    setDeletingChat(null)
+                    await reloadAll()
+                    notify(t('Chat session deleted', '已删除对话内容'))
+                  })
+                }
+              />
+            )}
+          </>
         )}
       </div>
     </section>

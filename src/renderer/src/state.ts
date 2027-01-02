@@ -7,12 +7,22 @@ export type Page =
   | 'queue'
   | 'schedule'
   | 'posts'
+  | 'analytics'
   | 'trends'
   | 'inbox'
+  | 'playbook'
+  | 'playbooks'
   | 'accounts'
   | 'engines'
   | 'browser'
   | 'settings'
+export type ContentTab = 'chats' | 'campaigns' | 'assets'
+export type CampaignPrefill = {
+  title: string
+  pillar?: string
+  brief: string
+  sourceUrl?: string
+}
 export type QueueDraft = {
   open: boolean
   sessionId: string
@@ -122,6 +132,8 @@ export const state = create<{
   draft: Draft
   dirty: boolean
   page: Page
+  contentTab: ContentTab
+  campaignPrefill: CampaignPrefill | null
   accountCenterId: string
   selectedPost?: { account: string; key: string }
   engineTab: 'local' | 'providers'
@@ -141,6 +153,8 @@ export const state = create<{
   draft: blank(),
   dirty: false,
   page: 'dashboard',
+  contentTab: 'chats',
+  campaignPrefill: null,
   accountCenterId: '',
   engineTab: 'local',
   busy: false,
@@ -244,6 +258,15 @@ export async function init() {
 }
 export function go(page: Page, engineTab?: 'local' | 'providers') {
   set({ page, accountCenterId: '', selectedPost: undefined, ...(engineTab ? { engineTab } : {}) })
+}
+export function openCampaignFromIdea(prefill: CampaignPrefill) {
+  set({
+    page: 'content',
+    contentTab: 'campaigns',
+    campaignPrefill: prefill,
+    accountCenterId: '',
+    selectedPost: undefined
+  })
 }
 export function openAccountCenter(id: string) {
   set({ page: 'accounts', accountCenterId: id })

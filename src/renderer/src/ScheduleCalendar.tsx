@@ -1,9 +1,21 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, List, RefreshCw, Radar } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  List,
+  Plus,
+  RefreshCw,
+  Radar,
+  Trash2
+} from 'lucide-react'
 import type { Output } from '../../shared/api'
 import { AccountName } from './Identity'
+import { AccountCombobox } from './Combobox'
 import { ConfirmDialog } from './ConfirmDialog'
-import { call, changeBrand, notify, run, state, t } from './state'
+import { Drawer } from './Drawer'
+import { brand, call, changeBrand, notify, run, state, t } from './state'
 import './scheduleCalendar.css'
 
 type Schedule = Output<'social.scheduleAll'>
@@ -82,10 +94,23 @@ export function ScheduleCalendar({
   schedule: Schedule
   reload: () => Promise<void>
 }) {
-  const { locale, active } = state((s) => s.data!)
+  const { locale, active, accounts } = state((s) => s.data!)
   const [calendar, setCalendar] = useState(true)
   const [selected, select] = useState(() => initialDay(schedule))
   const [cancel, setCancel] = useState<Delivery | null>(null)
+  const [slotsOpen, setSlotsOpen] = useState(false)
+  const [slots, setSlots] = useState<Output<'schedule.slotsList'>>([])
+  const [slotAccount, setSlotAccount] = useState('')
+  const [slotDay, setSlotDay] = useState(1)
+  const [slotTime, setSlotTime] = useState('19:30')
+
+  async function loadSlots() {
+    const res = await call('schedule.slotsList', { brand: brand() }).catch(() => [])
+    setSlots(res)
+  }
+  useEffect(() => {
+    if (slotsOpen) void loadSlots()
+  }, [slotsOpen, active])
   const grid = useRef<HTMLDivElement>(null)
   const { days, entries } = useMemo(() => byDay(schedule), [schedule])
   const first = new Date(selected.getFullYear(), selected.getMonth(), 1, 12)
@@ -234,6 +259,10 @@ export function ScheduleCalendar({
           <h2>{t('All workspaces', '全部工作区')}</h2>
         )}
         <span className="push" />
+        <button type="button" className="sm" onClick={() => setSlotsOpen(true)}>
+          <Clock />
+          {t('Posting slots', '固定档期')}
+        </button>
         <div className="segmented" role="group" aria-label={t('Schedule view', '计划视图')}>
           <button aria-pressed={calendar} onClick={() => setCalendar(true)}>
             <CalendarDays />
@@ -335,6 +364,91 @@ export function ScheduleCalendar({
           close={() => setCancel(null)}
           onConfirm={() => confirmCancel(cancel)}
         />
+      )}
+      {slotsOpen && (
+        <Drawer
+          title={t('Recurring Posting Slots', '账号固定发布档期')}
+          close={() => setSlotsOpen(false)}
+        >
+          <div className="opsStack" style={{ gap: 12 }}>
+            <small>
+              {t(
+                'Define weekly target slots per account. Campaigns can auto-suggest the next open slot while still requiring explicit approval.',
+                '为各账号配置每周固定发布档期。内容企划可自动推荐下一个空闲档期，正式排期仍需人工批准。'
+              )}
+            </small>
+            <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <AccountCombobox
+                accounts={accounts}
+                value={slotAccount || accounts[0]?.id || ''}
+                onChange={setSlotAccount}
+                ariaLabel={t('Select account for posting slot', '选择发布档期账号')}
+              />
+              <select value={slotDay} onChange={(e) => setSlotDay(Number(e.target.value))}>
+                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => (
+                  <option key={d} value={i}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              <input type="time" value={slotTime} onChange={(e) => setSlotTime(e.target.value)} />
+              <button
+                type="button"
+                className="primary sm"
+                disabled={!accounts.length}
+                onClick={() =>
+                  run(async () => {
+                    await call('schedule.slotsSave', {
+                      brand: brand(),
+                      accountId: slotAccount || accounts[0].id,
+                      weekday: slotDay,
+                      timeHhmm: slotTime
+                    })
+                    await loadSlots()
+                    notify(t('Posting slot added', '已添加发布档期'))
+                  })
+                }
+              >
+                <Plus />
+                {t('Add slot', '添加档期')}
+              </button>
+            </div>
+            <div className="opsStack">
+              {slots.map((sl) => (
+                <div key={sl.id} className="opsRowCard">
+                  <AccountName
+                    account={{
+                      id: sl.accountId,
+                      platform: sl.platform,
+                      label: sl.accountLabel,
+                      handle: ''
+                    }}
+                  />
+                  <span className="opsPill info">
+                    {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][sl.weekday]} {sl.timeHhmm}
+                  </span>
+                  <span className="push" />
+                  <button
+                    type="button"
+                    className="bare sm"
+                    aria-label={t('Delete slot', '删除档期')}
+                    onClick={() =>
+                      run(async () => {
+                        await call('schedule.slotsDelete', { brand: brand(), id: sl.id })
+                        await loadSlots()
+                      })
+                    }
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+              ))}
+              {!slots.length && (
+                <small>{t('No posting slots configured yet.', '暂未配置固定档期。')}</small>
+              )}
+            </div>
+          </div>
+        </Drawer>
       )}
     </>
   )

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, RefreshCw, Users } from 'lucide-react'
+import { AlertTriangle, CalendarDays, Plus, RefreshCw, Users, Zap } from 'lucide-react'
 import { useBrowserStatus, browserLabel } from './browser'
 import { AccountName, DS, Logo } from './Identity'
 import { platforms } from '../../shared/catalog'
@@ -9,8 +9,20 @@ import { AccountGrowth } from './AccountGrowth'
 import { profileMetrics } from './AccountCenter'
 import { SessionBadge } from './Accounts'
 import type { Account, Locale } from '../../shared/types'
-import { brand, call, go, notify, openAccountCenter, openQueueComposer, run, state, t } from './state'
+import {
+  brand,
+  call,
+  go,
+  notify,
+  openAccountCenter,
+  openCampaignFromIdea,
+  openQueueComposer,
+  run,
+  state,
+  t
+} from './state'
 import { buildProfileSummary, platformDisplayName, type ProfileTotalsSummary } from './dashboardMetrics'
+import './operations.css'
 
 function formatClock(now: Date, locale: Locale) {
   const month = now.getMonth() + 1
@@ -179,6 +191,7 @@ export function Dashboard() {
     watches: [],
     profiles: []
   })
+  const [today, setToday] = useState<Output<'analytics.overview'> | null>(null)
   const [nowDate, setNowDate] = useState(() => new Date())
   const [refreshing, setRefreshing] = useState(false)
 
@@ -186,8 +199,14 @@ export function Dashboard() {
     const active = brand()
     setRefreshing(true)
     try {
-      const social = await call('social.dashboard', { brand: active })
-      if (brand() === active) setSummary(social)
+      const [social, ov] = await Promise.all([
+        call('social.dashboard', { brand: active }),
+        call('analytics.overview', { brand: active, days: 7 }).catch(() => null)
+      ])
+      if (brand() === active) {
+        setSummary(social)
+        setToday(ov)
+      }
     } catch {
       if (brand() === active)
         notify(t('Could not refresh the dashboard from local data.', '无法从本地数据刷新控制台。'), true)
@@ -352,12 +371,135 @@ export function Dashboard() {
             >
               <RefreshCw className={refreshing ? 'spin' : ''} />
             </button>
+            <button type="button" className="sm" onClick={() => go('playbooks')}>
+              <Zap />
+              {t('Playbooks', '剧本')}
+            </button>
+            <button
+              type="button"
+              className="sm"
+              onClick={() => openCampaignFromIdea({ title: '', brief: '' })}
+            >
+              <Plus />
+              {t('New Campaign', '新建企划')}
+            </button>
             <button type="button" className="primary sm" onClick={() => openQueueComposer()}>
               <Plus />
               {t('Queue post', '新建发布')}
             </button>
           </div>
         </div>
+
+        {/* Today Command Center: Needs You + Due Today (SQLite-backed) */}
+        {today && (today.needsYou.length > 0 || today.dueToday.length > 0) && (
+          <div className="opsMainSide">
+            <article className="opsCard">
+              <div className="opsCardHead">
+                <h2>
+                  <AlertTriangle />
+                  {t('Needs You', '需要您处理')}
+                  <span className={'opsPill ' + (today.needsYou.length > 0 ? 'danger' : '')}>
+                    {today.needsYou.length}
+                  </span>
+                </h2>
+                <button type="button" className="sm ghost" onClick={() => go('inbox')}>
+                  {t('Open Inbox', '打开收件箱')}
+                </button>
+              </div>
+              <div className="opsStack">
+                {today.needsYou.map((item) => (
+                  <div key={item.id} className={'opsRowCard ' + item.severity}>
+                    <div className="opsRowBody">
+                      <div className="opsRowTitle">
+                        <AccountName
+                          account={{
+                            id: item.accountId,
+                            platform: item.platform,
+                            label: item.accountLabel,
+                            handle: ''
+                          }}
+                        />
+                        <span
+                          className={
+                            'opsPill ' +
+                            (item.severity === 'critical'
+                              ? 'danger'
+                              : item.severity === 'warn'
+                                ? 'warn'
+                                : 'info')
+                          }
+                        >
+                          {item.kind === 'risk-comment'
+                            ? t('Risk comment', '负面/客诉')
+                            : item.kind === 'lead-comments'
+                              ? t('Purchase lead', '高意向询单')
+                              : item.kind === 'uncertain-delivery'
+                                ? t('Unconfirmed', '结果未知')
+                                : t('Needs attention', '需处理')}
+                        </span>
+                      </div>
+                      <span className="opsRowDesc" title={item.detail}>
+                        {item.title}: {item.detail}
+                      </span>
+                    </div>
+                    <button type="button" className="sm" onClick={() => go(item.actionPage)}>
+                      {t('Resolve', '去处理')}
+                    </button>
+                  </div>
+                ))}
+                {!today.needsYou.length && (
+                  <small>
+                    {t('All clear — no urgent blocks or risk comments.', '暂无阻塞任务或高危评论。')}
+                  </small>
+                )}
+              </div>
+            </article>
+
+            <article className="opsCard">
+              <div className="opsCardHead">
+                <h2>
+                  <CalendarDays />
+                  {t('Due Today', '今日待发日程')}
+                  <span className="opsPill">{today.dueToday.length}</span>
+                </h2>
+                <button type="button" className="sm ghost" onClick={() => go('schedule')}>
+                  {t('Schedule', '日历')}
+                </button>
+              </div>
+              <div className="opsStack">
+                {today.dueToday.map((item) => (
+                  <div key={item.id} className="opsRowCard">
+                    <small style={{ fontWeight: 600 }}>
+                      {new Date(item.due).toLocaleTimeString(locale, {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hourCycle: 'h23'
+                      })}
+                    </small>
+                    <div className="opsRowBody">
+                      <div className="opsRowTitle">
+                        <AccountName
+                          account={{
+                            id: item.accountId,
+                            platform: item.platform,
+                            label: item.accountLabel,
+                            handle: ''
+                          }}
+                        />
+                        <span className="opsPill">{item.mode}</span>
+                      </div>
+                      <span className="opsRowDesc">{item.title || item.state}</span>
+                    </div>
+                    {item.engine && <Identity id={item.engine} />}
+                  </div>
+                ))}
+                {!today.dueToday.length && (
+                  <small>{t('No scheduled deliveries due today.', '今日暂无排期发布任务。')}</small>
+                )}
+              </div>
+            </article>
+          </div>
+        )}
 
         {/* Tier 1: Full-width Top-Level Summary Chart Card */}
         <article className="dashCard dashAudienceCard">

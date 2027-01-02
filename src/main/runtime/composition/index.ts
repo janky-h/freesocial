@@ -8,6 +8,11 @@ import { media } from '../../../features/media'
 import { content } from '../../../features/content'
 import { setup } from '../../../features/setup'
 import { modelOps } from '../../../features/providers'
+import { playbookOps } from '../../../features/playbook'
+import { campaignOps } from '../../../features/campaigns'
+import { assetsOps } from '../../../features/assets'
+import { triageOps } from '../../../features/triage'
+import { analyticsOps } from '../../../features/analytics'
 import { requireThat } from '../core/storage'
 export function register<const T extends readonly object[]>(...modules: T) {
   const map = Object.create(null)
@@ -33,5 +38,10 @@ export const commands = register(
   modelOps,
   work,
   social,
-  agentOps
+  agentOps,
+  playbookOps,
+  campaignOps,
+  assetsOps,
+  triageOps,
+  analyticsOps
 )

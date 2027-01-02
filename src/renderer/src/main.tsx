@@ -7,10 +7,15 @@ import { Trends } from './Trends'
 import { AppSettings, useAppearance } from './AppSettings'
 import { Dashboard } from './Dashboard'
 import { ContentLibrary } from './Content'
+import { Analytics } from './Analytics'
+import { BrandPlaybook } from './BrandPlaybook'
+import { Playbooks } from './Playbooks'
 import { PublishQueue, PrepareModal } from './Queue'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  BarChart3,
+  BookOpen,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -25,7 +30,8 @@ import {
   Settings,
   TrendingUp,
   Users,
-  X
+  X,
+  Zap
 } from 'lucide-react'
 import {
   state,
@@ -173,7 +179,10 @@ function App() {
   if (!data?.active)
     return (
       <div className="empty">
-        <h2>FreeSocial</h2>
+        <div className="logo" style={{ justifyContent: 'center' }}>
+          <img className="logoMark" src={appLogo} alt="" />
+          <h2>FreeSocial</h2>
+        </div>
         <p>{notice || '…'}</p>
         {error && <button onClick={() => run(init)}>Retry</button>}
       </div>
@@ -184,8 +193,11 @@ function App() {
     queue: [t('Publish Queue', '发布队列'), Send],
     schedule: [t('Schedule', '调度计划'), CalendarDays],
     posts: [t('Posts', '已发布内容'), Newspaper],
+    analytics: [t('Analytics & Benchmarks', '数据与对标'), BarChart3],
     trends: [t('Trends', '趋势监测'), TrendingUp],
     inbox: [t('Comments Inbox', '评论收件箱'), MessageSquare],
+    playbook: [t('Brand Playbook', '品牌大脑'), BookOpen],
+    playbooks: [t('Playbooks', '自动化剧本'), Zap],
     accounts: [t('Accounts', '账号管理'), Users],
     engines: [t('Agents & models', '智能体与模型'), Layers],
     browser: [t('DSphere Browser', 'DSphere 浏览器'), DS],
@@ -229,11 +241,13 @@ function App() {
           </nav>
           <nav>
             <small>{t('Monitoring', '数据监测')}</small>
-            {(['posts', 'trends', 'inbox'] as Page[]).map(tab)}
+            {(['posts', 'analytics', 'trends', 'inbox'] as Page[]).map(tab)}
           </nav>
           <nav>
             <small>{t('Configuration', '配置')}</small>
-            {(['accounts', 'engines', 'browser', 'settings'] as Page[]).map(tab)}
+            {(['playbook', 'playbooks', 'accounts', 'engines', 'browser', 'settings'] as Page[]).map(
+              tab
+            )}
           </nav>
           <div className="sidebarFoot">
             <BrandMenu />
@@ -276,10 +290,16 @@ function App() {
           <ScheduleView />
         ) : page === 'posts' ? (
           <Posts key={data.active} />
+        ) : page === 'analytics' ? (
+          <Analytics key={data.active} />
         ) : page === 'trends' ? (
           <Trends key={data.active} />
         ) : page === 'inbox' ? (
           <Inbox key={data.active} />
+        ) : page === 'playbook' ? (
+          <BrandPlaybook key={data.active} />
+        ) : page === 'playbooks' ? (
+          <Playbooks key={data.active} />
         ) : page === 'accounts' ? (
           <Accounts />
         ) : page === 'engines' ? (

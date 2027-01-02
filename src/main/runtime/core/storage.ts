@@ -9,6 +9,7 @@ import {
   platformTrendSchema
 } from '../../../features/social/schema'
 import { contentSchema, ensureContentSessionModel } from '../../../features/content/schema'
+import { ensureOperationsSchema } from '../../../features/operations/schema'
 import { DatabaseSync } from 'node:sqlite'
 import type { Code } from '../../../shared/types'
 export class Issue extends Error {
@@ -67,6 +68,7 @@ export function openDb(file: string) {
   db.exec(agentInventorySchema)
   db.exec(contentSchema)
   ensureContentSessionModel(db)
+  ensureOperationsSchema(db)
   return db
 }
 export function pref(db: DatabaseSync, k: string) {
