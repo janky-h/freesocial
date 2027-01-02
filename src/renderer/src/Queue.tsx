@@ -76,6 +76,7 @@ export function PrepareModal() {
   const [selectedChat, setSelectedChat] = useState<ChatDetail | null>(null)
   const [selectedArtifacts, setSelectedArtifacts] = useState<string[]>(queueDraft.artifactIds ?? [])
   const [accountCovers, setAccountCovers] = useState<Record<string, string>>({})
+  const [activeCoverTab, setActiveCoverTab] = useState('')
   const [docError, setDocError] = useState(false)
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(queueDraft.accounts)
   const [mode, setMode] = useState<'publish' | 'draft'>('publish')
@@ -443,84 +444,122 @@ export function PrepareModal() {
               )}
             </small>
           ))}
-          {selectedChat && automatedTargets.length > 0 && (
-            <div
-              className="queuePlatformCovers"
-              aria-label={t('Platform cover previews', '平台封面预览')}
-            >
-              <div className="row">
-                <b>{t('Platform covers & resolution preview', '各平台封面与分辨率预览')}</b>
-                <span className="push" />
-                <small>
-                  {sessionCovers.length} {t('available in session', '张会话封面可用')}
-                </small>
-              </div>
-              {automatedTargets.map((a) => {
-                const targetPreset = primaryCoverPreset(a.platform)
-                const chosenId = accountCovers[a.id] || ''
-                const chosenCover = sessionCovers.find((c) => c.id === chosenId) || null
-                const ratioMatches = chosenCover
-                  ? coverRatioMatches(
-                      chosenCover.width || coverPresetFor(chosenCover.presetId)?.width || 0,
-                      chosenCover.height || coverPresetFor(chosenCover.presetId)?.height || 0,
-                      targetPreset.width,
-                      targetPreset.height
-                    )
-                  : true
-                return (
-                  <div key={a.id} className="queuePlatformCoverRow">
-                    <div className="queuePlatformCoverInfo">
-                      <div className="row">
-                        <AccountName account={a} />
-                        <span className="push" />
-                        <small>
-                          {t('Target', '建议')}: {targetPreset.width}×{targetPreset.height} (
-                          {targetPreset.ratio})
-                        </small>
-                      </div>
-                      <CoverCombobox
-                        covers={sessionCovers}
-                        platform={a.platform}
-                        value={chosenId}
-                        onChange={(coverId) =>
-                          setAccountCovers((prev) => ({ ...prev, [a.id]: coverId }))
-                        }
-                        ariaLabel={`${a.label} ${t('cover', '封面')}`}
-                      />
-                      {chosenCover && (
+          {selectedChat &&
+            automatedTargets.length > 0 &&
+            (() => {
+              const activeAccount =
+                automatedTargets.find((a) => a.id === activeCoverTab) ?? automatedTargets[0]
+              const targetPreset = primaryCoverPreset(activeAccount.platform)
+              const chosenId = accountCovers[activeAccount.id] || ''
+              const chosenCover = sessionCovers.find((c) => c.id === chosenId) || null
+              const ratioMatches = chosenCover
+                ? coverRatioMatches(
+                    chosenCover.width || coverPresetFor(chosenCover.presetId)?.width || 0,
+                    chosenCover.height || coverPresetFor(chosenCover.presetId)?.height || 0,
+                    targetPreset.width,
+                    targetPreset.height
+                  )
+                : true
+              return (
+                <div
+                  className="queuePlatformCovers"
+                  aria-label={t('Platform cover previews', '平台封面预览')}
+                >
+                  <div className="row">
+                    <b>{t('Platform covers & resolution preview', '各平台封面与分辨率预览')}</b>
+                    <span className="push" />
+                    <small>
+                      {sessionCovers.length} {t('available in session', '张会话封面可用')}
+                    </small>
+                  </div>
+                  <div className="queueCoverTabsCard">
+                    <div
+                      className="queueCoverTabBar"
+                      role="tablist"
+                      aria-label={t('Selected target account previews', '已选目标账号封面预览')}
+                    >
+                      {automatedTargets.map((a) => {
+                        const aPreset = primaryCoverPreset(a.platform)
+                        const aCover = sessionCovers.find((c) => c.id === (accountCovers[a.id] || ''))
+                        const aOk = aCover
+                          ? coverRatioMatches(
+                              aCover.width || coverPresetFor(aCover.presetId)?.width || 0,
+                              aCover.height || coverPresetFor(aCover.presetId)?.height || 0,
+                              aPreset.width,
+                              aPreset.height
+                            )
+                          : null
+                        const isActive = a.id === activeAccount.id
+                        return (
+                          <button
+                            key={a.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            className={'queueCoverTab' + (isActive ? ' active' : '')}
+                            onClick={() => setActiveCoverTab(a.id)}
+                          >
+                            <AccountName account={a} />
+                            {aOk !== null && (
+                              <span className={'dot ' + (aOk ? 'online' : 'warn')} aria-hidden />
+                            )}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <div key={activeAccount.id} role="tabpanel" className="queuePlatformCoverRow inTabs">
+                      <div className="queuePlatformCoverInfo">
                         <div className="row">
-                          <span className={'pill ' + (ratioMatches ? 'ok' : 'warn')}>
-                            {ratioMatches
-                              ? t(`Matches ${targetPreset.ratio}`, `匹配 ${targetPreset.ratio}`)
-                              : t(
-                                  `Ratio differs · target ${targetPreset.width}×${targetPreset.height}`,
-                                  `比例不一致 · 建议 ${targetPreset.width}×${targetPreset.height}`
-                                )}
-                          </span>
+                          <AccountName account={activeAccount} />
+                          <span className="push" />
                           <small>
-                            {chosenCover.width > 0 ? `${chosenCover.width}×${chosenCover.height}` : ''} ·{' '}
-                            {chosenCover.name}
+                            {t('Target', '建议')}: {targetPreset.width}×{targetPreset.height} (
+                            {targetPreset.ratio})
                           </small>
+                        </div>
+                        <CoverCombobox
+                          covers={sessionCovers}
+                          platform={activeAccount.platform}
+                          value={chosenId}
+                          onChange={(coverId) =>
+                            setAccountCovers((prev) => ({ ...prev, [activeAccount.id]: coverId }))
+                          }
+                          ariaLabel={`${activeAccount.label} ${t('cover', '封面')}`}
+                        />
+                        {chosenCover && (
+                          <div className="row">
+                            <span className={'pill ' + (ratioMatches ? 'ok' : 'warn')}>
+                              {ratioMatches
+                                ? t(`Matches ${targetPreset.ratio}`, `匹配 ${targetPreset.ratio}`)
+                                : t(
+                                    `Ratio differs · target ${targetPreset.width}×${targetPreset.height}`,
+                                    `比例不一致 · 建议 ${targetPreset.width}×${targetPreset.height}`
+                                  )}
+                            </span>
+                            <small className="queueCoverFileName">
+                              {chosenCover.width > 0 ? `${chosenCover.width}×${chosenCover.height}` : ''}{' '}
+                              · {chosenCover.name}
+                            </small>
+                          </div>
+                        )}
+                      </div>
+                      {chosenCover?.previewUrl && (
+                        <div
+                          className="queueCoverFrame"
+                          style={{ aspectRatio: `${targetPreset.width} / ${targetPreset.height}` }}
+                        >
+                          <img
+                            src={chosenCover.previewUrl}
+                            alt={chosenCover.name}
+                            className="queueCoverImg"
+                          />
                         </div>
                       )}
                     </div>
-                    {chosenCover?.previewUrl && (
-                      <div
-                        className="queueCoverFrame"
-                        style={{ aspectRatio: `${targetPreset.width} / ${targetPreset.height}` }}
-                      >
-                        <img
-                          src={chosenCover.previewUrl}
-                          alt={chosenCover.name}
-                          className="queueCoverImg"
-                        />
-                      </div>
-                    )}
                   </div>
-                )
-              })}
-            </div>
-          )}
+                </div>
+              )
+            })()}
           {missingBrowser.length > 0 && (
             <small className="alert">
               <DS />{' '}

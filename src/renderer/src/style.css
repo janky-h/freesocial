@@ -524,14 +524,15 @@ html[data-platform='darwin'] .narrow header {
   color: var(--dsw-alias-label-primary);
 }
 
-/* Centered breathable page view */
+/* Full-width breathable page view */
 .view {
   flex: 1;
   overflow-y: auto;
-  padding: 28px 36px 48px;
+  padding: 24px 28px 40px;
 }
 .viewInner {
-  max-width: 920px;
+  width: 100%;
+  max-width: none;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -987,6 +988,7 @@ html[data-platform='darwin'] .narrow header {
   display: flex;
   align-items: center;
   gap: 12px;
+  width: 100%;
   min-width: 0;
 }
 .contentCardCover,
@@ -1018,9 +1020,10 @@ html[data-platform='darwin'] .narrow header {
 .contentDocCell {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
+  flex: 1;
   min-width: 0;
-  max-width: 440px;
+  max-width: none;
 }
 .contentDocIcon {
   width: 15px;
@@ -1042,13 +1045,11 @@ html[data-platform='darwin'] .narrow header {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-left: 21px;
 }
 .contentDocSubRow {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-left: 21px;
   min-width: 0;
 }
 .contentDocSubRow .identity {
@@ -2178,18 +2179,91 @@ html[data-platform='darwin'] .narrow header {
 .queuePlatformCovers {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding-top: 6px;
+}
+.queueCoverTabsCard {
+  border-radius: var(--dsw-radius-lg);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.queueCoverTabBar {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg) var(--dsw-radius-lg) 0 0;
+}
+.queueCoverTab {
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 450;
+  color: var(--dsw-alias-label-secondary);
+}
+.queueCoverTab:first-child {
+  border-top-left-radius: var(--dsw-radius-lg);
+}
+.queueCoverTab:last-child {
+  border-top-right-radius: var(--dsw-radius-lg);
+}
+.queueCoverTab + .queueCoverTab {
+  border-left: 0.5px solid var(--dsw-alias-border-l2);
+}
+.queueCoverTab .identity {
+  font-size: 12.5px;
+  gap: 5px;
+  max-width: 160px;
+}
+.queueCoverTab .identity bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queueCoverTab .mark {
+  width: 14px;
+  height: 14px;
+}
+@media (hover: hover) {
+  .queueCoverTab:hover:not(.active) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+.queueCoverTab.active {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--dsw-alias-brand-primary);
 }
 .queuePlatformCoverRow {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
-  padding: 10px 12px;
+  padding: 12px;
   border-radius: var(--dsw-radius-lg);
   border: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-module-platform);
+}
+.queuePlatformCoverRow.inTabs {
+  border: 0;
+  border-radius: 0 0 var(--dsw-radius-lg) var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.queueCoverFileName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .queuePlatformCoverInfo {
   display: flex;
@@ -2859,8 +2933,9 @@ html[data-platform='darwin'] .narrow header {
   accent-color: var(--dsw-alias-brand-primary);
 }
 
-/* Tables (clean hairline rows inside card) */
+/* Tables (full-width fluid rows inside card) */
 .tableCard {
+  width: 100%;
   border-radius: var(--dsw-radius-xl);
   border: 0.5px solid var(--dsw-alias-settings-card-stroke);
   background: var(--dsw-alias-settings-card-fill);
@@ -2870,6 +2945,20 @@ table {
   border-collapse: collapse;
   text-align: left;
   width: 100%;
+}
+.contentList th:first-child,
+.contentList td:first-child,
+.accountsTable th:first-child,
+.accountsTable td:first-child {
+  width: 100%;
+  max-width: 0;
+}
+.contentList th:not(:first-child),
+.contentList td:not(:first-child),
+.accountsTable th:not(:first-child),
+.accountsTable td:not(:first-child) {
+  white-space: nowrap;
+  width: 1%;
 }
 th {
   font-size: 12px;
@@ -3011,6 +3100,16 @@ td:last-child {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow: hidden;
+}
+.accountPrimaryCell .identity {
+  min-width: 0;
+  overflow: hidden;
+}
+.accountPrimaryCell .identity bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .accountSub {
   padding-left: 27px;
@@ -3352,7 +3451,8 @@ body[data-ds-dark-theme] .dashView {
   background: var(--dsw-alias-bg-base);
 }
 .dashViewInner {
-  max-width: 1560px;
+  width: 100%;
+  max-width: none;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
