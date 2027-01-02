@@ -1,5 +1,6 @@
 import { traceEvent, traceSpan } from '../../main/runtime/core/trace'
 import { browserResult, installedBrowser } from './browser'
+import type { Ports } from '../../main/runtime/core/operation'
 import type { Session, Method } from '../social/ports'
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -51,10 +52,27 @@ export function isRetryableWorkReadError(raw: unknown): boolean {
     .safeParse(raw)
   return err.success
 }
-export function parseWorkReply(
-  op: 'list' | 'get' | 'update' | 'create' | 'options.get' | 'operations.get',
-  raw: unknown
-) {
+export function parseWorkReply(op: Parameters<Ports['work']>[2], raw: unknown) {
+  if (op === 'open') {
+    const denied = z
+      .object({
+        ok: z.literal(false),
+        error: z.object({
+          code: z.literal('POLICY_DENIED'),
+          reason: z.string().optional(),
+          details: z.object({ reason: z.string().optional(), code: z.string().optional() }).optional(),
+          hint: z.string().optional()
+        })
+      })
+      .safeParse(raw)
+    if (denied.success) {
+      const { reason, details, hint } = denied.data.error
+      const limited = [reason, details?.reason, details?.code, hint].some((value) =>
+        value?.includes('APP_ACCOUNTS_OPEN_LIMIT')
+      )
+      return { status: limited ? 'open-limit' : 'denied' }
+    }
+  }
   const gateway = z
     .object({
       ok: z.literal(true),
@@ -65,12 +83,14 @@ export function parseWorkReply(
     })
     .safeParse(raw)
   requireThat(gateway.success, 'connection')
-  if (op === 'create' || op === 'operations.get') {
+  if (op === 'create' || op === 'open' || op === 'operations.get') {
     const result = z
       .object({
         status: z.string(),
         operationId: z.string().optional(),
-        accountId: z.string().optional()
+        accountId: z.string().optional(),
+        pageContextId: z.string().optional(),
+        autofill: z.object({ status: z.string(), reason: z.string().optional() }).optional()
       })
       .safeParse(gateway.data.data.data)
     requireThat(result.success, 'connection')
@@ -179,14 +199,14 @@ async function connectionStatus(signal: AbortSignal): Promise<BrowserStatus> {
 export async function workRequest(
   signal: AbortSignal,
   instance: string,
-  op: 'list' | 'get' | 'update' | 'create' | 'options.get' | 'operations.get',
+  op: Parameters<Ports['work']>[2],
   args: Record<string, unknown>,
   key?: string
 ) {
   try {
     return await traceSpan(`work.${op}`, () =>
       withClient(signal, async (client) => {
-        const write = op === 'update' || op === 'create'
+        const write = op === 'update' || op === 'create' || op === 'open'
         requireThat(!write || !!key)
         const invoke = () =>
           client.callTool(

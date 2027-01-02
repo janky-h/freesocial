@@ -1,8 +1,9 @@
 import { Drawer } from './Drawer'
-import type { Account } from '../../shared/types'
+import type { Account, SessionStatus } from '../../shared/types'
 import { WorkPanel } from './WorkPanel'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
+  ArrowLeft,
   Check,
   Plus,
   Pencil,
@@ -15,7 +16,7 @@ import {
 import { platforms } from '../../shared/catalog'
 import { channelFor } from '../../shared/channels'
 import { readRoutes } from '../../shared/sources'
-import { AccountName } from './Identity'
+import { AccountName, DS } from './Identity'
 import { InstanceCombobox } from './Combobox'
 import { useBrowserStatus } from './browser'
 import { state, brand, call, run, t, refresh, notify } from './state'
@@ -36,10 +37,14 @@ function capabilitiesFor(a: Account) {
   return t('Manual export', '仅手动导出')
 }
 
-function sessionLabel(a: Account) {
-  switch (a.sessionStatus) {
+function sessionLabel(status: SessionStatus | undefined) {
+  switch (status) {
     case 'signed-in':
       return t('Signed in', '已登录')
+    case 'browser-signed-in':
+      return t('Browser signed in', '浏览器已登录')
+    case 'mismatch':
+      return t('Different account', '其他账号已登录')
     case 'signed-out':
       return t('Sign-in needed', '需登录')
     case 'offline':
@@ -49,11 +54,166 @@ function sessionLabel(a: Account) {
   }
 }
 
+function SessionBadge({ status }: { status: SessionStatus | undefined }) {
+  const signedIn = status === 'signed-in'
+  const warning = status === 'signed-out' || status === 'offline' || status === 'mismatch'
+  const hint =
+    status === 'browser-signed-in'
+      ? t(
+          'DSphere is signed in, but the active account could not be matched to this row.',
+          'DSphere 已登录，但未能确认当前登录的是此账号。'
+        )
+      : sessionLabel(status)
+  return (
+    <span
+      className={'accountStatus pill ' + (signedIn ? 'ok' : warning ? 'warn' : 'muted')}
+      title={hint}
+    >
+      <span
+        className={
+          'dot ' + (signedIn || status === 'browser-signed-in' ? 'online' : warning ? 'warn' : '')
+        }
+      />
+      {sessionLabel(status)}
+    </span>
+  )
+}
+
+function OpenAccount({ account }: { account: Account }) {
+  const { instance, id, workId } = account
+  if (!instance) return null
+  const label = t('Open in DSphere Browser', '在 DSphere 浏览器中打开')
+  const hint = account.pending
+    ? t('Resolve the pending Work Portal sync first.', '请先处理待核查的工作门户同步。')
+    : workId
+      ? label
+      : t('Open the platform in the bound browser’s default session', '在绑定浏览器的默认会话中打开平台')
+  return (
+    <button
+      type="button"
+      className="sm accountOpen"
+      title={hint}
+      aria-label={label}
+      disabled={!!account.pending}
+      onClick={(event) => {
+        event.stopPropagation()
+        void run(async () => {
+          try {
+            const status = await call('account.open', {
+              brand: brand(),
+              id,
+              instance,
+              workId: workId ?? null
+            })
+            // Page creation is independent of sign-in. Refresh from the browser's evidence.
+            if (status !== 'limit') {
+              void call('account.verifySession', { brand: brand(), id })
+                .then(() => refresh())
+                .catch(() => {})
+            }
+            const messages = {
+              managed: t(
+                'Account tab opened in DSphere Browser. Check sign-in there.',
+                '已在 DSphere 浏览器中打开账号页面，请在浏览器中确认登录状态。'
+              ),
+              local: t(
+                'Platform opened in the default DSphere session. Check the active account.',
+                '已在 DSphere 默认会话中打开平台，请确认当前登录的账号。'
+              ),
+              offline: t(
+                'The bound DSphere Browser is offline. Connect that instance or update the binding.',
+                '绑定的 DSphere 浏览器离线，请连接该实例或更新绑定。'
+              ),
+              limit: t(
+                'Your DSphere plan has reached its open account limit.',
+                '已达到 DSphere 套餐允许同时打开的账号数量上限。'
+              ),
+              review: t(
+                'Review the account request in DSphere Browser.',
+                '请在 DSphere 浏览器中确认账号打开请求。'
+              ),
+              'signing-in': t(
+                'Account tab opened. Sign-in is in progress in DSphere Browser.',
+                '账号页面已打开，DSphere 浏览器正在登录。'
+              ),
+              'account-details': t(
+                'Complete the extra sign-in fields in DSphere’s side panel under Account Details.',
+                '请在 DSphere 侧边栏的“账号详情”中补充登录所需的字段。'
+              ),
+              'sign-in': t(
+                'Account tab opened. Complete sign-in in DSphere Browser.',
+                '账号页面已打开，请在 DSphere 浏览器中完成登录。'
+              ),
+              unconfirmed: t(
+                'Could not confirm the tab opened. Check DSphere Browser before trying again.',
+                '无法确认页面是否已打开，请先检查 DSphere 浏览器再重试。'
+              )
+            }
+            notify(messages[status], ['offline', 'limit', 'unconfirmed'].includes(status))
+          } catch (error) {
+            if (error instanceof Error && error.message === 'denied')
+              return notify(
+                t(
+                  'Check this account’s Work Portal link and open permission.',
+                  '请检查该账号的工作门户关联和打开权限。'
+                ),
+                true
+              )
+            if (error instanceof Error && error.message === 'connection')
+              return notify(
+                t(
+                  'Connection interrupted. Check DSphere Browser before trying again.',
+                  '连接中断，请先检查 DSphere 浏览器再重试。'
+                ),
+                true
+              )
+            throw error
+          }
+        })
+      }}
+    >
+      <DS />
+      {t('Open', '打开')}
+    </button>
+  )
+}
+
 export function Accounts() {
   const data = state((s) => s.data!)
   const [editing, show] = useState<Account | 'new' | null>(null)
   const [binding, setBinding] = useState<Account | null>(null)
   const [sync, setSync] = useState(false)
+
+  // Reading the session catalogue never opens a tab or runs a monitor.
+  useEffect(() => {
+    let running = false
+    let pending = false
+    let disposed = false
+    async function check() {
+      if (running) {
+        pending = true
+        return
+      }
+      running = true
+      try {
+        await call('account.refreshSessions', { brand: data.active })
+      } catch {
+        // Keep the saved badges if the browser is unavailable during a background read.
+      } finally {
+        running = false
+        if (pending && !disposed) {
+          pending = false
+          void check()
+        }
+      }
+    }
+    void check()
+    window.addEventListener('focus', check)
+    return () => {
+      disposed = true
+      window.removeEventListener('focus', check)
+    }
+  }, [data.active])
 
   return (
     <section className="view">
@@ -116,7 +276,7 @@ export function Accounts() {
                   const platformLabel = platform ? platform.name[data.locale] : a.platform
                   const showHandle = !!a.handle && a.handle !== a.label
                   const canBind = !a.workId && !a.browserInstance
-                  const canVerify = !!a.instance && !channelFor(a.platform)?.manual
+                  const canVerify = !!a.instance && !a.pending
                   return (
                     <tr
                       key={a.id}
@@ -159,28 +319,7 @@ export function Accounts() {
                       </td>
                       <td className="accountRightCol">
                         <div className="accountRight">
-                          <span
-                            className={
-                              'accountStatus pill ' +
-                              (a.sessionStatus === 'signed-in'
-                                ? 'ok'
-                                : a.sessionStatus === 'signed-out' || a.sessionStatus === 'offline'
-                                  ? 'warn'
-                                  : 'muted')
-                            }
-                          >
-                            <span
-                              className={
-                                'dot ' +
-                                (a.sessionStatus === 'signed-in'
-                                  ? 'online'
-                                  : a.sessionStatus === 'signed-out' || a.sessionStatus === 'offline'
-                                    ? 'warn'
-                                    : '')
-                              }
-                            />
-                            {sessionLabel(a)}
-                          </span>
+                          <SessionBadge status={a.sessionStatus} />
                           <div className="accountHoverActions">
                             {canBind && (
                               <button
@@ -208,12 +347,8 @@ export function Accounts() {
                                     })
                                     await refresh()
                                     notify(
-                                      res.status === 'signed-in'
-                                        ? t(
-                                            'DSphere session verified: signed in',
-                                            '已核验 DSphere 会话：已登录'
-                                          )
-                                        : t('Session status: ', '会话状态：') + res.status
+                                      t('DSphere session · ', 'DSphere 会话 · ') +
+                                        sessionLabel(res.status)
                                     )
                                   })
                                 }}
@@ -235,6 +370,7 @@ export function Accounts() {
                               {t('Edit', '编辑')}
                             </button>
                           </div>
+                          <OpenAccount account={a} />
                         </div>
                       </td>
                     </tr>
@@ -490,19 +626,22 @@ function AccountDrawer({
             }}
           >
             <div className="selectedPlatform">
-              <AccountName platform={platform.id} />
-              <small>{platform.home}</small>
               {!account && (
                 <button
                   type="button"
+                  className="iconBtn"
+                  aria-label={t('Back to platforms', '返回平台列表')}
+                  title={t('Back to platforms', '返回平台列表')}
                   onClick={() => {
                     picking(true)
                     filter('')
                   }}
                 >
-                  {t('Change', '更换')}
+                  <ArrowLeft aria-hidden />
                 </button>
               )}
+              <AccountName platform={platform.id} />
+              <small>{platform.home}</small>
             </div>
             <label>
               {t('Account name', '账号名称')}

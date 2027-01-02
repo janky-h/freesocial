@@ -1,6 +1,11 @@
 import { upgradeProfiles } from '../../../features/providers/schema'
 import { agentInventorySchema } from '../../../features/setup/schema'
-import { upgrade, applyUpgradeV5, ensureDeliveryProgress } from '../../../features/social/schema'
+import {
+  upgrade,
+  applyUpgradeV5,
+  ensureDeliveryProgress,
+  accountSessionSchema
+} from '../../../features/social/schema'
 import { contentSchema, ensureContentSessionModel } from '../../../features/content/schema'
 import { DatabaseSync } from 'node:sqlite'
 import type { Code } from '../../../shared/types'
@@ -54,6 +59,7 @@ export function openDb(file: string) {
   if (v === 0 || v === 1 || v === 2 || v === 3) transaction(db, () => db.exec(upgradeProfiles))
   if (v !== 5) transaction(db, () => applyUpgradeV5(db))
   ensureDeliveryProgress(db)
+  db.exec(accountSessionSchema)
   db.exec(agentInventorySchema)
   db.exec(contentSchema)
   ensureContentSessionModel(db)

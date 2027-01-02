@@ -17,11 +17,14 @@ import {
   stageSessionMedia,
   type ContentSessionDetail
 } from '../content'
-import { workPlatform, platforms } from '../../shared/catalog'
+import { platforms } from '../../shared/catalog'
+import { checkWorkAccess, openAccount } from './openAccount'
+import type { QueueMeta } from '../../main/runtime/core/queue'
 import { engine, engineId, planner, type Engine } from './engine'
 import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
 import type { Invoke } from './ports'
-import type { AutomationBinding, JobStep, SessionStatus } from '../../shared/types'
+import { refreshSessions } from './accountSession'
+import type { AutomationBinding, JobStep } from '../../shared/types'
 export type Link = {
   platform: string
   handle: string
@@ -200,28 +203,7 @@ async function live(c: Context, p: Plan) {
   const l = validate(c, p)
   const e = await engine(c, p.brand, p.engine)
   requireThat(p.identity === sum(e.signature), 'stale')
-  if (l.bindingKind !== 'local') {
-    const raw = await c.ports.work(c.signal, l.instance, 'get', { accountId: l.accountId })
-    const check = z
-      .object({
-        account: z.object({
-          accountId: z.literal(l.accountId),
-          appId: z.literal(l.appId),
-          appName: z.string(),
-          enabled: z.literal(true),
-          allowedActions: z.array(z.string()),
-          accountName: z.string()
-        })
-      })
-      .safeParse(raw)
-    requireThat(
-      check.success &&
-        check.data.account.accountName === l.baseName &&
-        workPlatform(check.data.account.appName)?.id === l.platform &&
-        check.data.account.allowedActions.includes('open'),
-      'denied'
-    )
-  }
+  await checkWorkAccess(c, l)
   validate(c, p)
   return { e, l, site: c.ports.site(l) }
 }
@@ -602,17 +584,7 @@ function summary(c: Context, brand: string) {
   })
   return { jobs, watches }
 }
-function enqueue<T>(
-  c: Context,
-  meta: {
-    id: string
-    brand: string
-    kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply'
-    account: string
-    instance: string
-  },
-  fn: (c: Context) => Promise<T>
-) {
+function enqueue<T>(c: Context, meta: QueueMeta, fn: (c: Context) => Promise<T>) {
   return c.queue.enqueue(meta, c.signal, (signal) => {
     const scoped = Object.create(c) as Context
     Object.defineProperty(scoped, 'signal', { value: signal })
@@ -738,48 +710,43 @@ export const social = {
     }>
     return { deliveries, watches, activeJobs: c.queue.list() }
   }),
-  'account.verifySession': operation(z.strictObject(key), async (c, a) => {
-    const l = link(c, a.brand, a.id)
-    const site = c.ports.site(l)
-    const browser = await c.ports.detect(c.signal)
-    let status: SessionStatus = 'offline'
-    if (browser.instances.some((inst) => inst.id === l.instance)) {
-      try {
-        const raw = await c.ports.session(c.signal, l.instance, (run) =>
-          run('browser.sessions.list', { site: site.origin })
-        )
-        const parsed = z
-          .object({
-            sessions: z
-              .array(
-                z
-                  .object({ status: z.string().optional(), signedIn: z.boolean().optional() })
-                  .passthrough()
-              )
-              .optional(),
-            status: z.string().optional()
-          })
-          .safeParse(raw)
-        if (
-          parsed.success &&
-          (parsed.data.status === 'signed-in' ||
-            parsed.data.sessions?.some((s) => s.status === 'signed-in' || s.signedIn === true))
-        )
-          status = 'signed-in'
-        else status = 'signed-out'
-      } catch {
-        status = 'offline'
-      }
-    }
-    const now = Date.now()
-    c.db
-      .prepare(
-        `INSERT INTO browser_bindings(brand,id,instance,session_status,verified_at) VALUES(?,?,?,?,?)
-         ON CONFLICT(brand,id) DO UPDATE SET instance=excluded.instance,session_status=excluded.session_status,verified_at=excluded.verified_at`
+  'account.open': operation(
+    z.strictObject({
+      ...key,
+      instance: z.string().min(1).max(180),
+      workId: z.string().min(1).max(180).nullable()
+    }),
+    async (c, a) => {
+      const selected = link(c, a.brand, a.id)
+      requireThat(selected.instance === a.instance && (selected.accountId || null) === a.workId, 'stale')
+      const binding = sum(selected)
+      return enqueue(
+        c,
+        {
+          id: randomUUID(),
+          brand: a.brand,
+          account: a.id,
+          instance: selected.instance,
+          kind: 'open'
+        },
+        async (ctx) => {
+          const recheck = () => {
+            ctx.signal.throwIfAborted()
+            requireThat(sum(link(ctx, a.brand, a.id)) === binding, 'stale')
+          }
+          recheck()
+          return openAccount(ctx, selected, recheck)
+        }
       )
-      .run(a.brand, a.id, l.instance, status, now)
-    c.changed()
-    return { status, verifiedAt: now }
+    }
+  ),
+  'account.refreshSessions': operation(z.strictObject(scope), async (c, a) => {
+    return (await refreshSessions(c, a.brand)).size
+  }),
+  'account.verifySession': operation(z.strictObject(key), async (c, a) => {
+    const result = (await refreshSessions(c, a.brand, { id: a.id })).get(a.id)
+    requireThat(result, 'stale')
+    return result
   }),
   'delivery.approve': operation(
     z.strictObject({
@@ -1458,60 +1425,8 @@ export const social = {
     const inst = browser.instances.find((x) => x.id === binding.instance)
     requireThat(inst, 'connection')
     await engine(c, a.brand, binding.engine)
-    const accounts = c.db
-      .prepare(
-        `SELECT a.id,a.platform,a.handle,a.label,coalesce(w.instance,b.instance) instance
-         FROM accounts a
-         LEFT JOIN work_links w ON w.id=a.id AND w.brand=a.brand
-         LEFT JOIN browser_bindings b ON b.id=a.id AND b.brand=a.brand
-         WHERE a.brand=? AND coalesce(w.instance,b.instance)=?`
-      )
-      .all(a.brand, binding.instance) as Array<{
-      id: string
-      platform: string
-      handle: string
-      label: string
-      instance: string
-    }>
-    let verifiedAccounts = 0
-    for (const acc of accounts) {
-      if (channelFor(acc.platform)?.manual) continue
-      let status: SessionStatus = 'offline'
-      try {
-        const l = link(c, a.brand, acc.id)
-        const site = c.ports.site(l)
-        const sessionRaw = await c.ports.session(c.signal, binding.instance, (run) =>
-          run('browser.sessions.list', { site: site.origin })
-        )
-        const parsed = z
-          .object({
-            sessions: z
-              .array(
-                z
-                  .object({ status: z.string().optional(), signedIn: z.boolean().optional() })
-                  .passthrough()
-              )
-              .optional(),
-            status: z.string().optional()
-          })
-          .safeParse(sessionRaw)
-        status =
-          parsed.success &&
-          (parsed.data.status === 'signed-in' ||
-            parsed.data.sessions?.some((s) => s.status === 'signed-in' || s.signedIn === true))
-            ? 'signed-in'
-            : 'signed-out'
-        verifiedAccounts++
-      } catch {
-        status = 'offline'
-      }
-      c.db
-        .prepare(
-          `INSERT INTO browser_bindings(brand,id,instance,session_status,verified_at) VALUES(?,?,?,?,?)
-           ON CONFLICT(brand,id) DO UPDATE SET instance=excluded.instance,session_status=excluded.session_status,verified_at=excluded.verified_at`
-        )
-        .run(a.brand, acc.id, binding.instance, status, Date.now())
-    }
+    const checks = await refreshSessions(c, a.brand, { instance: binding.instance, browser })
+    const verifiedAccounts = [...checks.values()].filter((check) => check.status === 'signed-in').length
     const watches = c.db
       .prepare('SELECT * FROM watches WHERE brand=? ORDER BY rowid DESC LIMIT 10')
       .all(a.brand) as Watch[]

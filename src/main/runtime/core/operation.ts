@@ -17,7 +17,7 @@ export type Ports = {
   work: (
     signal: AbortSignal,
     instance: string,
-    op: 'list' | 'get' | 'update' | 'create' | 'options.get' | 'operations.get',
+    op: 'list' | 'get' | 'open' | 'update' | 'create' | 'options.get' | 'operations.get',
     args: Record<string, unknown>,
     key?: string
   ) => Promise<unknown>

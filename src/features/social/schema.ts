@@ -58,3 +58,16 @@ export function ensureDeliveryProgress(db: import('node:sqlite').DatabaseSync) {
   if (!cols.some((c) => c.name === 'progress'))
     db.exec('ALTER TABLE deliveries ADD COLUMN progress TEXT;')
 }
+
+// Session observations must never create or replace a binding, especially for Work accounts.
+export const accountSessionSchema = `
+CREATE TABLE IF NOT EXISTS account_sessions (
+  brand TEXT NOT NULL, id TEXT NOT NULL, instance TEXT NOT NULL, work_id TEXT NOT NULL,
+  status TEXT NOT NULL, verified_at INTEGER NOT NULL, PRIMARY KEY(brand,id),
+  FOREIGN KEY(brand,id) REFERENCES accounts(brand,id) ON DELETE CASCADE
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS invalidate_account_session AFTER UPDATE OF handle,label ON accounts
+BEGIN DELETE FROM account_sessions WHERE brand=NEW.brand AND id=NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS invalidate_unlinked_session AFTER DELETE ON work_links
+BEGIN DELETE FROM account_sessions WHERE brand=OLD.brand AND id=OLD.id; END;
+`

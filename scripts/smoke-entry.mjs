@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { writeFileSync, readdirSync, readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
+import { checkAccountPicker } from '../tests/account-picker-layout.mjs'
 const [, , dir, pass, entry] = process.argv
 app.setPath('userData', dir)
 dialog.showErrorBox = (_title, msg) => {
@@ -148,6 +149,7 @@ app.on('browser-window-created', (_e, win) => {
           process.env.FREESOCIAL_SCREENSHOT.replace('PASS', pass),
           image.resize({ width: 1150 }).toPNG()
         )
+      if (pass === 'first' && !process.env.FREESOCIAL_INTERACTION) await checkAccountPicker(wc)
       clearTimeout(timeout)
       console.log('PASS', pass, 'sandboxed Electron window, preload, workspace readback')
       app.exit(0)

@@ -5,7 +5,7 @@ import { id, operation, scope, type Context } from '../../main/runtime/core/oper
 import { setPref, pref, requireThat, transaction } from '../../main/runtime/core/storage'
 import { drafts } from '../studio'
 import { platforms } from '../../shared/catalog'
-import type { AutomationBinding, Snapshot } from '../../shared/types'
+import type { Account, AutomationBinding, Snapshot } from '../../shared/types'
 function readBinding(db: Context['db'], brand: string): AutomationBinding | null {
   if (!brand) return null
   const raw = pref(db, 'automation_binding:' + brand)
@@ -25,6 +25,19 @@ function readBinding(db: Context['db'], brand: string): AutomationBinding | null
   }
   return null
 }
+export function listAccounts(db: Context['db'], active: string) {
+  return db
+    .prepare(
+      `SELECT a.id,a.platform,a.label,a.handle,w.accountId workId,w.appId application,coalesce(w.instance,b.instance) instance,w.local remark,w.pending,b.instance browserInstance,coalesce(s.status,'unchecked') sessionStatus,s.verified_at verifiedAt
+         FROM accounts a
+         LEFT JOIN work_links w ON w.id=a.id AND w.brand=a.brand
+         LEFT JOIN browser_bindings b ON b.id=a.id AND b.brand=a.brand
+         LEFT JOIN account_sessions s ON s.id=a.id AND s.brand=a.brand
+           AND s.instance=coalesce(w.instance,b.instance) AND s.work_id=coalesce(w.accountId,'')
+         WHERE a.brand=? ORDER BY a.rowid`
+    )
+    .all(active) as Account[]
+}
 function snapshot({ db, active, locale }: Context): Snapshot {
   return {
     active,
@@ -33,15 +46,7 @@ function snapshot({ db, active, locale }: Context): Snapshot {
     automationBinding: readBinding(db, active),
     brands: db.prepare('SELECT id,name FROM brands ORDER BY rowid').all(),
     drafts: drafts(db, active),
-    accounts: db
-      .prepare(
-        `SELECT a.id,a.platform,a.label,a.handle,w.accountId workId,w.appId application,coalesce(w.instance,b.instance) instance,w.local remark,w.pending,b.instance browserInstance,b.session_status sessionStatus,b.verified_at verifiedAt
-         FROM accounts a
-         LEFT JOIN work_links w ON w.id=a.id AND w.brand=a.brand
-         LEFT JOIN browser_bindings b ON b.id=a.id AND b.brand=a.brand
-         WHERE a.brand=? ORDER BY a.rowid`
-      )
-      .all(active),
+    accounts: listAccounts(db, active),
     media: db
       .prepare('SELECT id,name,mime,length(bytes) size FROM assets WHERE brand=? ORDER BY rowid DESC')
       .all(active),
@@ -121,6 +126,7 @@ export const workspaces = {
         'denied'
       )
       transaction(c.db, () => {
+        c.db.prepare('DELETE FROM account_sessions WHERE brand=? AND id=?').run(a.brand, a.id)
         if (a.instance)
           c.db
             .prepare(

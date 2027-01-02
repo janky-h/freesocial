@@ -25,6 +25,7 @@ import { Scheduler } from './runtime/core/scheduler'
 import { detect, launchBrowser, workRequest, browserSession } from '../features/setup/connector'
 import type { Event } from '../shared/types'
 const here = fileURLToPath(new URL('.', import.meta.url))
+const appIconPath = join(here, '../../build/icon.png')
 const dev = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 const page = join(here, '../renderer/index.html')
 let win: BrowserWindow | null = null
@@ -51,9 +52,7 @@ function syncTray() {
     return
   }
   if (!tray) {
-    const icon = nativeImage
-      .createFromPath(join(here, '../../build/icon.png'))
-      .resize({ width: 18, height: 18 })
+    const icon = nativeImage.createFromPath(appIconPath).resize({ width: 18, height: 18 })
     tray = new Tray(icon)
     tray.setToolTip('FreeSocial')
     tray.on('click', () => {
@@ -158,6 +157,10 @@ function trusted(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
 app
   .whenReady()
   .then(() => {
+    if (process.platform === 'darwin' && app.dock) {
+      const dockIcon = nativeImage.createFromPath(appIconPath)
+      if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon)
+    }
     const dir = app.getPath('userData')
     const stopDiagnostics = startDiagnostics(dir, app.isPackaged, __BUILD__)
     app.once('quit', () => {
@@ -176,6 +179,7 @@ app
         minWidth: 920,
         minHeight: 640,
         title: 'FreeSocial',
+        icon: appIconPath,
         ...(process.platform === 'darwin'
           ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } }
           : {}),

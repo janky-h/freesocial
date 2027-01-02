@@ -1,6 +1,7 @@
 export type Brand = { id: string; name: string }
 export type Locale = 'en' | 'zh-CN'
-export type SessionStatus = 'unchecked' | 'signed-in' | 'signed-out' | 'mismatch' | 'offline'
+export type SessionStatus =
+  'unchecked' | 'signed-in' | 'browser-signed-in' | 'signed-out' | 'mismatch' | 'offline'
 export type Account = {
   id: string
   platform: string
@@ -47,7 +48,7 @@ export type JobStep = {
 export type ActiveJob = {
   id: string
   brand: string
-  kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply'
+  kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply' | 'open'
   account: string
   instance: string
   stage: 'queued' | 'running' | 'waiting-auth'

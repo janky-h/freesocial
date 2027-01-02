@@ -1,6 +1,7 @@
 import { checkBrowser, browserLabel } from './browser'
 import { Drawer } from './Drawer'
-import { Dashboard, Monitors, Inbox, ScheduleView } from './Social'
+import { Monitors, Inbox, ScheduleView } from './Social'
+import { Dashboard } from './Dashboard'
 import { ContentLibrary } from './Content'
 import { PublishQueue, PrepareModal } from './Queue'
 import { useEffect, useState } from 'react'
@@ -41,6 +42,7 @@ import {
 import { EngineSettings, Browser } from './Setup'
 import { Accounts } from './Accounts'
 import { DS } from './Identity'
+import appLogo from './freesocial-logo.png'
 import './style.css'
 import './drawer.css'
 import type { Event } from '../../shared/types'
@@ -210,7 +212,7 @@ function App() {
         <aside className="sidebar" inert={busy}>
           <div className="sidebarTop">
             <div className="logo">
-              <span className="logoMark">F</span>
+              <img className="logoMark" src={appLogo} alt="" />
               FreeSocial
             </div>
             <button

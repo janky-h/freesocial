@@ -170,6 +170,7 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
     installation: 'detected',
     instances: [{ name: 'Test browser', id: 'fixture' }]
   })
+  assert.equal(doc.querySelector('.accountOpen'), null)
   await click('Bind DSphere')
   q('dialog[open] button[role="combobox"]').click()
   await ready()
@@ -181,6 +182,29 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   await ready()
   await click('Save binding')
   assert(doc.body.textContent?.includes('Bound · DSphere Browser'))
+
+  const actions: string[] = []
+  f.ports.session = async (_, instance, run) => {
+    assert.equal(instance, 'fixture')
+    return run(async (method) => {
+      actions.push(method)
+      if (method === 'browser.sessions.list')
+        return {
+          sessions: [
+            {
+              session: { kind: 'default' },
+              sites: [{ site: 'xiaohongshu.com', state: 'signed-in', observedAccountLabel: 'sample-id' }]
+            }
+          ]
+        }
+      return { pageContextId: 'p1' }
+    })
+  }
+  q('.accountRow button[aria-label="Open in DSphere Browser"]').click()
+  await ready()
+  assert.deepEqual(actions, ['page.open', 'agent.work.finish', 'browser.sessions.list'])
+  assert.equal(doc.querySelector('dialog[open]'), null)
+  assert.match(q('.accountStatus').textContent!, /Signed in/)
 
   await click('Trends')
   await click('Watch trends')
@@ -714,4 +738,33 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   await ready()
   assert.match(q('dialog[open] .contentCompactPreview').textContent!, /2\/4 artifacts/)
   assert.match(q('dialog[open] .contentCompactPreview').textContent!, /Selected conversation artifacts/i)
+})
+
+test('Operations Dashboard renders overall account status overview and per-account cards', async (t) => {
+  const { doc, q } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'CommandCenter' })).active
+    await f.call('account.add', {
+      brand,
+      platform: 'xiaohongshu',
+      label: 'Studio XHS',
+      handle: 'studio_xhs'
+    })
+    await f.call('account.add', {
+      brand,
+      platform: 'douyin',
+      label: 'Studio Douyin',
+      handle: 'studio_dy'
+    })
+  })
+  assert.match(q('.dashTopBar').textContent!, /Operations Dashboard/)
+  assert.equal(doc.querySelector('.dashReleaseCard'), null)
+  assert.equal(doc.querySelector('.dashInsightsCard'), null)
+  assert(doc.querySelector('.dashAudienceCard'))
+  assert.match(q('.dashAudienceCard').textContent!, /Platform Reach & Account Overview/)
+  const accountCards = doc.querySelectorAll('.dashAccountCard')
+  assert.equal(accountCards.length, 2)
+  assert.match(doc.querySelector('.dashAccountGrid')!.textContent!, /Studio XHS/)
+  assert.match(doc.querySelector('.dashAccountGrid')!.textContent!, /Studio Douyin/)
+  // Unsampled accounts must display '—' rather than invented zeros
+  assert.match(accountCards[0].querySelector('.dashAccountNum')!.textContent!, /^—$/)
 })

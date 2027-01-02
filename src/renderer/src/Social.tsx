@@ -1,4 +1,3 @@
-import { useBrowserStatus, browserLabel } from './browser'
 import { agentFor, canUseAgent } from '../../shared/agents'
 import { ConfirmDialog, Drawer } from './Drawer'
 import { channelFor, postExamples } from '../../shared/channels'
@@ -12,15 +11,11 @@ import {
   Pause,
   Check,
   Copy,
-  ArrowRight,
   Play,
   MessageSquare,
   Radar,
   Bell,
-  AlertTriangle,
-  Trash2,
-  TrendingUp,
-  Users
+  Trash2
 } from 'lucide-react'
 import { tools, platforms } from '../../shared/catalog'
 import type { Output } from '../../shared/api'
@@ -39,8 +34,8 @@ import {
 } from './state'
 import { AccountName, DS, ProfileName, Tool } from './Identity'
 import { AccountCombobox, EngineCombobox } from './Combobox'
-import { AutomationBindingPanel } from './Setup'
 import type { Account } from '../../shared/types'
+export { Dashboard } from './Dashboard'
 
 export const accountAutomated = (a: Account) =>
   !!a.instance &&
@@ -1300,243 +1295,6 @@ export function ScheduleView() {
         ) : (
           <div className="empty">
             <p>{t('No recurring monitors enabled.', '暂无开启定时的监测项。')}</p>
-          </div>
-        )}
-      </div>
-    </section>
-  )
-}
-
-export function Dashboard() {
-  const { data, activeJobs, socialTick } = state()
-  const browser = useBrowserStatus()
-  const [summary, update] = useState<Summary>({ jobs: [], watches: [] })
-
-  async function reload() {
-    const active = brand()
-    const list = await call('social.list', { brand: active })
-    if (brand() === active) update(list)
-  }
-
-  useEffect(() => {
-    void reload().catch(() => {})
-  }, [data?.active, socialTick])
-
-  const attentionJobs = summary.jobs.filter((j) =>
-    ['needs_user', 'uncertain', 'blocked'].includes(j.state)
-  )
-  const attentionWatches = summary.watches.filter((w) => {
-    const unread = w.comments.filter((c) => !c.seen).length
-    const alertKey = w.alert_metric || 'likes'
-    const alert = !!w.threshold && (w.history[0]?.metrics?.[alertKey] ?? -1) >= w.threshold
-    return unread > 0 || alert || !!w.error
-  })
-  const scheduledJobs = summary.jobs.filter((j) => j.state === 'scheduled')
-  const unreadTotal = summary.watches.reduce(
-    (sum, w) => sum + w.comments.filter((c) => !c.seen).length,
-    0
-  )
-  const readyAccounts = (data?.accounts || []).filter((a) => accountAutomated(a)).length
-  const online = !!browser?.instances.length
-  const installedOffline = !online && browser?.installation === 'detected'
-
-  return (
-    <section className="view social">
-      <div className="viewInner">
-        <div className="heading">
-          <div>
-            <h1>{t('Operations Dashboard', '自动化控制台')}</h1>
-            <small>
-              {t(
-                'DSphere Browser publishing queue, monitoring health and unread engagement',
-                'DSphere 浏览器发布队列、内容监测状态与未读互动'
-              )}
-            </small>
-          </div>
-          <button onClick={() => go('monitors')}>
-            <Radar />
-            {t('Monitors', '内容监测')}
-          </button>
-          <button className="primary" onClick={() => openQueueComposer()}>
-            <Plus />
-            {t('Queue post', '新建发布任务')}
-          </button>
-        </div>
-
-        {!online && (
-          <div className="card">
-            <div className="row">
-              <DS />
-              <span className="dot warn" />
-              <b>
-                {t('DSphere Browser · ', 'DSphere 浏览器 · ')}
-                {browserLabel(browser)}
-              </b>
-              <span className="push" />
-              {installedOffline && (
-                <button
-                  className="primary sm"
-                  onClick={() =>
-                    run(async () => {
-                      const status = await call('browser.launch', {})
-                      state.setState({ browser: status })
-                      notify(
-                        status.instances.length
-                          ? t('DSphere Browser connected', 'DSphere 浏览器已连接')
-                          : t('Launch requested · waiting for extension', '已请求启动 · 等待浏览器连接')
-                      )
-                    })
-                  }
-                >
-                  <Play />
-                  {t('Launch DSphere Browser', '启动 DSphere 浏览器')}
-                </button>
-              )}
-              <button className="sm" onClick={() => go('browser')}>
-                {t('Browser setup', '浏览器设置')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        <AutomationBindingPanel compact />
-
-        <div className="kpiGrid">
-          <button className="kpi" onClick={() => go('queue')}>
-            <small>{t('Live / Scheduled', '运行中 / 待发')}</small>
-            <b>
-              {activeJobs.length} / {scheduledJobs.length}
-            </b>
-          </button>
-          <button className="kpi" onClick={() => go('monitors')}>
-            <small>{t('Active monitors', '监测项')}</small>
-            <b>{summary.watches.length}</b>
-          </button>
-          <button className="kpi" onClick={() => go('inbox')}>
-            <small>{t('Unread comments', '未读评论')}</small>
-            <b>{unreadTotal}</b>
-          </button>
-          <button className="kpi" onClick={() => go('accounts')}>
-            <small>{t('DSphere-ready accounts', '就绪账号')}</small>
-            <b>
-              {readyAccounts} / {data?.accounts.length ?? 0}
-            </b>
-          </button>
-        </div>
-
-        <div className="quickGrid">
-          <button className="quickCard" onClick={() => go('content')}>
-            <span className="quickIcon">
-              <Send />
-            </span>
-            <span className="quickTitle">{t('Content chat sessions', '对话内容创作')}</span>
-            <small>
-              {t(
-                'Create content with an agent or LLM, attach reference files, and publish through DSphere.',
-                '与本地智能体或大模型对话创作内容，拖拽附加文件，并通过 DSphere 批量发布。'
-              )}
-            </small>
-          </button>
-          <button className="quickCard" onClick={() => go('monitors')}>
-            <span className="quickIcon">
-              <Radar />
-            </span>
-            <span className="quickTitle">{t('Track posts & metrics', '监测已发内容数据')}</span>
-            <small>
-              {t(
-                'Auto-discover account posts, sample reads/likes and pull comments.',
-                '自动发现账号最新内容，持续采集播放/点赞与评论。'
-              )}
-            </small>
-          </button>
-          <button className="quickCard" onClick={() => go('trends')}>
-            <span className="quickIcon">
-              <TrendingUp />
-            </span>
-            <span className="quickTitle">{t('Watch platform trends', '捕捉平台热点话题')}</span>
-            <small>
-              {t(
-                'Scrape live trending boards and turn any topic into a queued post.',
-                '定时采集平台热榜，一键将热点转为发布队列任务。'
-              )}
-            </small>
-          </button>
-          <button className="quickCard" onClick={() => go('accounts')}>
-            <span className="quickIcon">
-              <Users />
-            </span>
-            <span className="quickTitle">{t('Manage DSphere accounts', '管理 DSphere 账号')}</span>
-            <small>
-              {t(
-                'Bind local DSphere Browser sessions or sync from Work Portal.',
-                '直接绑定本机 DSphere 浏览器会话或同步工作门户账号。'
-              )}
-            </small>
-          </button>
-        </div>
-
-        <div className="sectionHeader">
-          <h3>{t('Needs attention', '需要处理')}</h3>
-        </div>
-        {attentionJobs.length > 0 || attentionWatches.length > 0 ? (
-          <div className="listCard">
-            {attentionJobs.map((j) => {
-              const a = data!.accounts.find((x) => x.id === j.account)
-              return (
-                <div className="listItem" key={j.id}>
-                  {a && <AccountName account={a} />}
-                  <span className="alert">
-                    <AlertTriangle />{' '}
-                    {j.state === 'needs_user'
-                      ? t('Sign-in required in DSphere Browser', '需要在 DSphere 浏览器中登录验证')
-                      : j.state === 'uncertain'
-                        ? t('Unconfirmed publish · verify URL', '发布结果未知 · 需核实网址')
-                        : t('Blocked before submission', '提交前已阻止')}
-                  </span>
-                  <button className="sm" onClick={() => go('queue')}>
-                    {t('Resolve', '去处理')}
-                    <ArrowRight />
-                  </button>
-                </div>
-              )
-            })}
-            {attentionWatches.map((w) => {
-              const unread = w.comments.filter((c) => !c.seen).length
-              const alertKey = w.alert_metric || 'likes'
-              const alert = !!w.threshold && (w.history[0]?.metrics?.[alertKey] ?? -1) >= w.threshold
-              const a = data!.accounts.find((x) => x.id === w.account)
-              return (
-                <div className="listItem" key={w.id}>
-                  {a && <AccountName account={a} />}
-                  <small>
-                    {w.error
-                      ? t('Refresh paused', '刷新已暂停')
-                      : alert
-                        ? t('Threshold reached', '已达到提醒阈值')
-                        : t('New comments', '新评论')}
-                    {unread ? ' · ' + unread : ''}
-                  </small>
-                  <button
-                    className="sm"
-                    onClick={() =>
-                      go(unread && !w.error ? 'inbox' : w.kind === 'trend' ? 'trends' : 'monitors')
-                    }
-                  >
-                    {t('Inspect', '查看')}
-                    <ArrowRight />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <div className="empty">
-            <p>
-              {t(
-                'All clear. Queue a batch post or add a DSphere monitor to start automating.',
-                '当前无异常待办。新建发布任务或添加监测项即可开始自动化运行。'
-              )}
-            </p>
           </div>
         )}
       </div>
