@@ -6,6 +6,16 @@ import { Issue, requireThat } from '../../main/runtime/core/storage'
 import type { Invoke } from './ports'
 import type { Decide } from './engine'
 import type { JobStep } from '../../shared/types'
+import {
+  PAGE_FRESHNESS_TTL_MS,
+  clearPageFreshness,
+  findReusablePage,
+  needsReactiveReload,
+  recordPageLoaded,
+  reloadReusedPage,
+  shouldReloadReusedPage,
+  type ReloadPolicy
+} from './pageReuse'
 
 export type Site = {
   channel?: string
@@ -47,6 +57,7 @@ export const view = z.object({
   accountId: z.string().optional(),
   accountSite: z.string().optional(),
   rendered: z.boolean().optional(),
+  documentStatus: z.number().int().optional(),
   authentication: z.object({ status: z.string(), waitingOn: z.string().optional() }).optional(),
   targets: z.object({ added: z.array(target).default([]) }).optional(),
   dom: z.object({ content: z.string(), truncated: z.boolean().optional() }).optional()
@@ -211,31 +222,112 @@ export async function task<T>(
   const workflows = extractWorkflows(listed)
   if (site.accountId) await run('browser.sessions.list', { site: site.origin })
   const preview = kind === 'account' || kind === 'post' ? startPreview : undefined
-  const raw = await run('page.open', {
-    url: site.url,
-    ...(site.accountId
-      ? { accountId: site.accountId }
-      : preview || kind === 'reply'
-        ? { sessionGroup: 'default' }
-        : {}),
-    taskDescription:
-      operation + ' in FreeSocial at ' + site.url + '. Stop if sign-in or verification is required.',
-    ...(kind === 'reply' || (kind === 'post' && site.channel === 'douyin' && !site.workflowId)
-      ? { taskSpeed: 'fast' }
-      : {}),
-    taskKind: collect ? 'collection' : 'browser',
-    taskMode: 'continue',
-    taskSteps: steps,
-    recording: 'continue-without-recording',
-    ...(preview ? {} : { waitUntil: 'settled' })
+  const taskDescription =
+    operation + ' in FreeSocial at ' + site.url + '. Stop if sign-in or verification is required.'
+  const fastMode = kind === 'reply' || (kind === 'post' && site.channel === 'douyin' && !site.workflowId)
+  const allowed = (url: string) => (kind === 'post' ? url === site.url : isListingAddress(site, url))
+  const reusableUrl = (url: string) => {
+    if (url === site.url) return true
+    if (kind === 'account') return isListingAddress(site, url)
+    if (kind === 'trend' && site.channel === 'weixin-official') {
+      return isComposerAddress(site, url) && new URL(url).pathname === '/cgi-bin/home'
+    }
+    return false
+  }
+
+  let raw: unknown
+  let reused = false
+  let reusedObserved: View | undefined
+  const reloadPolicy: ReloadPolicy =
+    kind === 'post' || kind === 'trend'
+      ? { mode: 'ttl', ttlMs: PAGE_FRESHNESS_TTL_MS.post }
+      : kind === 'account'
+        ? { mode: 'ttl', ttlMs: PAGE_FRESHNESS_TTL_MS.account }
+        : { mode: 'never' }
+  const candidate = await findReusablePage(run, {
+    accountId: site.accountId,
+    matchUrl: reusableUrl
   })
+  if (candidate) {
+    let reloaded = false
+    if (shouldReloadReusedPage(candidate.pageContextId, candidate.url, reloadPolicy)) {
+      reloaded = await reloadReusedPage(
+        run,
+        candidate.pageContextId,
+        taskDescription,
+        candidate.url,
+        fastMode
+      )
+    }
+    const observeCandidate = async () =>
+      view.safeParse(
+        await run('page.observe', {
+          pageContextId: candidate.pageContextId,
+          observationMode: 'dom'
+        }).catch(() => null)
+      )
+    let probe = await observeCandidate()
+    const probeAuthWall = probe.success ? !waitForAuth && isAuthWall(probe.data, site) : false
+    // Reactive reload if the warm tab is stale, errored (HTTP >= 400 / unrendered), or hit a stale auth wall.
+    if (!reloaded && (!probe.success || needsReactiveReload(probe.data, probeAuthWall))) {
+      reloaded = await reloadReusedPage(
+        run,
+        candidate.pageContextId,
+        taskDescription,
+        candidate.url,
+        fastMode
+      )
+      if (reloaded) probe = await observeCandidate()
+    }
+    if (
+      probe.success &&
+      probe.data.pageContextId === candidate.pageContextId &&
+      probe.data.rendered !== false &&
+      !(typeof probe.data.documentStatus === 'number' && probe.data.documentStatus >= 400) &&
+      reusableUrl(probe.data.url) &&
+      (site.accountId
+        ? probe.data.accountId === site.accountId && probe.data.accountSite === 'own'
+        : !probe.data.accountId && probe.data.accountSite !== 'other') &&
+      (waitForAuth || !isAuthWall(probe.data, site))
+    ) {
+      reused = true
+      reusedObserved = probe.data
+      raw = probe.data
+    }
+  }
+  if (!reused) {
+    raw = await run('page.open', {
+      url: site.url,
+      ...(site.accountId
+        ? { accountId: site.accountId }
+        : preview || kind === 'reply'
+          ? { sessionGroup: 'default' }
+          : {}),
+      taskDescription,
+      ...(fastMode ? { taskSpeed: 'fast' } : {}),
+      taskKind: collect ? 'collection' : 'browser',
+      taskMode: 'continue',
+      taskSteps: steps,
+      recording: 'continue-without-recording',
+      ...(preview ? {} : { waitUntil: 'settled' })
+    })
+  }
   const { pageContextId } = z.object({ pageContextId: z.string() }).parse(raw)
+  if (!reused) {
+    const parsedOpen = view.partial().safeParse(raw)
+    recordPageLoaded(
+      pageContextId,
+      parsedOpen.success && parsedOpen.data.url ? parsedOpen.data.url : site.url,
+      parsedOpen.success ? parsedOpen.data.revision : undefined
+    )
+  }
   let finishPreview: ReturnType<NonNullable<PageTask['startPreview']>> | undefined
   let step = 0,
     passed = false,
-    keepTab = false
+    keepTab = true
   const report = async (status: string) => {
     const title = steps[step++]
+    if (reused) return
     await run('agent.work.step', { pageContextId, step: title, status })
   }
   const awaitSignIn = async (initial: View): Promise<View> => {
@@ -283,11 +375,9 @@ export async function task<T>(
         await sleepAbortable(Math.min(authPollMs, Math.max(0, deadline - Date.now())), signal)
       }
     }
-    keepTab = false
     emit('auth-wait', 'Sign-in completed — continuing automatically', 'done', current.url)
     return current
   }
-  const allowed = (url: string) => (kind === 'post' ? url === site.url : isListingAddress(site, url))
   try {
     const read = async () => {
       let observed = safe(
@@ -319,35 +409,54 @@ export async function task<T>(
         .pick({ accountId: true, accountSite: true, url: true, authentication: true })
         .partial()
         .parse(raw)
-      requireThat(
+      if (
         site.accountId
-          ? receipt.accountId === site.accountId && receipt.accountSite === 'own'
-          : !receipt.accountId && receipt.accountSite !== 'other',
-        'denied'
-      )
+          ? receipt.accountId !== site.accountId || receipt.accountSite !== 'own'
+          : !!receipt.accountId || receipt.accountSite === 'other'
+      ) {
+        keepTab = false
+        throw new Issue('denied')
+      }
       requireThat(!receipt.authentication || receipt.authentication.status === 'no-wall', 'needs-auth')
       requireThat(!receipt.url || receipt.url === 'about:blank' || allowed(receipt.url), 'denied')
       finishPreview = preview(pageContextId, allowed)
-      const settled = await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 15000 })
-      const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
-      if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
-      signal?.throwIfAborted()
-      listing = await read()
+      if (reused && reusedObserved) {
+        listing = reusedObserved
+      } else {
+        const settled = await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 15000 })
+        const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
+        if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
+        signal?.throwIfAborted()
+        listing = await read()
+      }
       emit('open', 'Creator page ready', 'done', listing.url)
     } else {
       let opened = safe(view.parse(raw), site, waitForAuth)
       opened = await awaitSignIn(opened)
+      if (site.accountId && (opened.accountId !== site.accountId || opened.accountSite !== 'own')) {
+        keepTab = false
+        throw new Issue('denied')
+      }
       requireThat(
-        (opened.url === site.url ||
+        opened.url === site.url ||
           (!!site.channel &&
             isComposerAddress(site, opened.url) &&
             (kind === 'publish' ||
               kind === 'draft' ||
               kind === 'account' ||
-              (kind === 'trend' && site.channel === 'weixin-official')))) &&
-          (!site.accountId || (opened.accountId === site.accountId && opened.accountSite === 'own')),
+              (kind === 'trend' && site.channel === 'weixin-official'))),
         'denied'
       )
+      if (kind === 'reply' && startPreview) {
+        requireThat(!isAuthWall(opened, site), 'needs-auth')
+        if (!site.accountId && (opened.accountId || opened.accountSite === 'other')) {
+          keepTab = false
+          throw new Issue('denied')
+        }
+        requireThat(opened.pageContextId === pageContextId, 'denied')
+        finishPreview = startPreview(pageContextId, (url) => url === site.url)
+      }
+      if (reused && reusedObserved) listing = reusedObserved
       emit('open', 'Creator page ready', 'done', opened.url)
     }
     await report('succeeded')
@@ -368,6 +477,7 @@ export async function task<T>(
     await finishPreview?.(passed).catch(() => {})
     while (step < steps.length) await report('failed').catch(() => {})
     try {
+      if (!keepTab) clearPageFreshness(pageContextId)
       await run('agent.work.finish', {
         pageContextId,
         status: passed ? 'succeeded' : 'failed',
@@ -378,7 +488,7 @@ export async function task<T>(
       // A cleanup refusal is already traced. Preserve the operation's original failure.
       // Once the read and both work steps succeeded, losing the cleanup
       // acknowledgement must not discard a post snapshot or replay its open.
-      if (passed && kind !== 'post') throw error
+      if (passed && !reused && kind !== 'post') throw error
     }
   }
 }

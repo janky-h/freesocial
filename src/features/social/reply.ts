@@ -1,8 +1,10 @@
+import type { ReportReply } from '../../shared/replyProgress'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { Issue, requireThat } from '../../main/runtime/core/storage'
 import { commentTextProgram } from './douyinPosts'
 import { task, type PageTask } from './page'
+import { PAGE_FRESHNESS_TTL_MS, isPageFresh, reloadReusedPage } from './pageReuse'
 
 type Thread = { author: string; body: string; remoteId: string; sender: string }
 
@@ -78,7 +80,8 @@ export async function replyToPost(
   p: PageTask,
   text: string,
   commit: () => Promise<string>,
-  thread: Thread
+  thread: Thread,
+  report?: ReportReply
 ) {
   const { site, decide, run, signal } = p
   requireThat(!site.readOnly, 'unsupported')
@@ -100,7 +103,11 @@ export async function replyToPost(
         )
         const input = { ...thread, text, video, stage }
         requireThat(Buffer.byteLength(JSON.stringify(input)) <= 8192, 'size')
-        if (stage === 'send') submitted = true
+        if (stage === 'send') {
+          signal?.throwIfAborted()
+          report?.('send')
+          submitted = true
+        }
         const result = response.safeParse(
           await run(
             'page.script',
@@ -116,21 +123,38 @@ export async function replyToPost(
         requireThat(result.success && result.data.final.url === site.url, 'reply-unavailable')
         return result.data
       }
+      report?.('thread')
       const evidence = { url: site.url, account: site.handle }
       await decide('Open Reply on the verified comment only', ['compose'], evidence)
       let opened = await step('open')
       // 'missing' is returned only before any click. Never repeat an effect.
+      // If a stale reused tab doesn't contain a newly arrived comment yet, reload once in-place.
+      if (
+        opened.value === 'missing' &&
+        !isPageFresh(pageContextId, site.url, PAGE_FRESHNESS_TTL_MS.post)
+      ) {
+        const reloaded = await reloadReusedPage(
+          run,
+          pageContextId,
+          'Refresh stale post page to locate the selected comment thread',
+          site.url,
+          true
+        )
+        if (reloaded) opened = await step('open')
+      }
       for (const ms of [1200, 3000]) {
         if (opened.value !== 'missing') break
         await delay(ms, undefined, { signal })
         opened = await step('open')
       }
       requireThat(opened.value === 'opened', 'reply-unavailable')
+      report?.('compose')
       requireThat((await step('input')).value === 'typed', 'reply-unavailable')
       await decide('Send the approved text once in the selected comment thread', ['submit'], evidence)
       const sent = await step('send', await commit())
       if (sent.value === 'missing' || sent.value === 'duplicate') submitted = false
       requireThat(sent.value === 'submitted', 'reply-unavailable')
+      report?.('verify')
       await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 5000 })
       let after = await step('verify')
       if (after.value === 'waiting') {

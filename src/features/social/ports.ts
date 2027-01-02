@@ -9,6 +9,8 @@ export type Method =
   | 'artifact.read'
   | 'upload'
   | 'page.open'
+  | 'page.focus'
+  | 'pages.list'
   | 'page.observe'
   | 'page.script'
   | 'page.visual.observe'
@@ -42,7 +44,9 @@ export type ApprovalTarget = {
 }
 export type Approval = {
   commentAuthor?: string
-  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply'
+  postSource?: 'published' | 'listing' | 'excerpt'
+  model?: { model: string; provider: string }
+  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply' | 'reply-draft'
   target: string
   destination: string
   description: string

@@ -113,6 +113,18 @@ function resolveEngineDetail(
   }
 }
 
+function draftSource(source: Approval['postSource'], zh: boolean) {
+  if (source === 'listing')
+    return zh
+      ? '使用已同步的作品标题或文案和原评论。'
+      : 'Uses the synced title or caption and the original comment.'
+  if (source === 'excerpt')
+    return zh
+      ? '使用已发布作品的节选和原评论。'
+      : 'Uses an excerpt from the published post and the original comment.'
+  return zh ? '使用已发布的作品正文和原评论。' : 'Uses the published post text and the original comment.'
+}
+
 export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt {
   const zh = locale === 'zh-CN'
   const titles: Record<Approval['purpose'], string> = zh
@@ -123,6 +135,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         watch: '批准只读监测？',
         start: '确认提交这条公开内容？',
         agent: '发送文稿给本地智能体？',
+        'reply-draft': '生成回复草稿？',
         reply: '批准通过 DSphere 发送评论回复？'
       }
     : {
@@ -132,6 +145,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         watch: 'Approve read-only monitoring?',
         start: 'Submit this public post now?',
         agent: 'Send text to the local agent?',
+        'reply-draft': 'Generate a reply draft?',
         reply: 'Approve sending this reply via DSphere?'
       }
 
@@ -166,7 +180,12 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     details.push({ label: zh ? '回复对象' : 'Reply to', value: a.commentAuthor, platform: a.platform })
     if (a.summary?.source) details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
   }
-  const engineDetail = resolveEngineDetail(a.engine, a.engineKey, zh)
+  const drafting = a.purpose === 'reply-draft'
+  if (drafting && a.summary?.source)
+    details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
+  const engineDetail = a.model
+    ? { label: zh ? '模型' : 'Model', value: a.model.model, ...a.model }
+    : resolveEngineDetail(a.engine, a.engineKey, zh)
   if (engineDetail) details.push(engineDetail)
 
   const destinations = Array.from(
@@ -179,7 +198,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
   )
   if (destinations.length) {
     details.push({
-      label: zh ? '目标页面' : 'Destination',
+      label: drafting ? (zh ? '服务地址' : 'Provider host') : zh ? '目标页面' : 'Destination',
       value: destinations.join('\n'),
       mono: true
     })
@@ -187,7 +206,11 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
 
   const rawPreview = a.summary?.preview ?? a.description
   const preview =
-    a.purpose === 'reply' ? rawPreview : rawPreview ? stripMarkdown(rawPreview).slice(0, 600) : undefined
+    drafting || a.purpose === 'reply'
+      ? rawPreview
+      : rawPreview
+        ? stripMarkdown(rawPreview).slice(0, 600)
+        : undefined
   const uniquePlatforms = targets
     ? Array.from(new Set(targets.map((item) => item.platform)))
     : a.platform
@@ -196,17 +219,25 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
 
   return {
     title: titles[a.purpose],
-    message: a.commentAuthor ? undefined : a.summary?.source || undefined,
+    message: drafting
+      ? draftSource(a.postSource, zh)
+      : a.commentAuthor
+        ? undefined
+        : a.summary?.source || undefined,
     ...(targets?.length ? { targets } : {}),
     ...(details.length ? { details } : {}),
     ...(preview ? { preview } : {}),
-    note: zh
-      ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
-      : 'The selected engine receives necessary page controls and target details. Charges may apply.',
+    note: drafting
+      ? zh
+        ? '所选引擎将收到上面的内容，可能产生费用。草稿仅供编辑，发送前仍需你确认。'
+        : 'The selected engine will receive this content. Charges may apply. You can edit the draft before approving a reply.'
+      : zh
+        ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
+        : 'The selected engine receives necessary page controls and target details. Charges may apply.',
     ...(uniquePlatforms.length === 1 ? { platform: uniquePlatforms[0] } : {}),
     ...(uniquePlatforms.length === 0 && engineDetail?.tool ? { tool: engineDetail.tool } : {}),
     tone: 'primary',
-    confirmLabel: zh ? '批准' : 'Approve',
+    confirmLabel: drafting ? (zh ? '生成草稿' : 'Generate draft') : zh ? '批准' : 'Approve',
     cancelLabel: zh ? '取消' : 'Cancel'
   }
 }

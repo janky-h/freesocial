@@ -6,6 +6,15 @@ import type { AutomationBinding } from '../../shared/types'
 import { operation, scope, type Context } from '../../main/runtime/core/operation'
 import { Issue, pref, requireThat, transaction } from '../../main/runtime/core/storage'
 import { attr, elements, isAuthWall, text, tryDocument, view, type Element, type View } from './page'
+import {
+  PAGE_FRESHNESS_TTL_MS,
+  findReusablePage,
+  needsReactiveReload,
+  recordPageLoaded,
+  reloadReusedPage,
+  sameOriginAndPath,
+  shouldReloadReusedPage
+} from './pageReuse'
 
 export type TrendItem = {
   rank: number
@@ -563,16 +572,72 @@ async function scrapeTrendViaDsphere(
       `Open ${source.platform} trending page`,
       `Collect top trending topics from ${source.url}`
     ]
-    const openedRaw = await run('page.open', {
-      url: source.url,
-      taskDescription: `Read-only collection of top trending topics from ${source.url} in FreeSocial.`,
-      taskKind: 'collection',
-      taskMode: 'continue',
-      taskSteps: steps,
-      recording: 'continue-without-recording',
-      waitUntil: 'settled'
+    const taskDescription = `Read-only collection of top trending topics from ${source.url} in FreeSocial.`
+    let openedView: View | undefined
+    let reused = false
+    let reloaded = false
+    const candidate = await findReusablePage(run, {
+      matchUrl: (u) => allowedTrendUrl(source, u) && sameOriginAndPath(u, source.url)
     })
-    const openedView = view.parse(openedRaw)
+    if (candidate) {
+      if (
+        shouldReloadReusedPage(candidate.pageContextId, candidate.url, {
+          mode: 'ttl',
+          ttlMs: PAGE_FRESHNESS_TTL_MS.trend
+        })
+      ) {
+        reloaded = await reloadReusedPage(
+          run,
+          candidate.pageContextId,
+          taskDescription,
+          candidate.url,
+          true
+        )
+      }
+      const observeCandidate = async () =>
+        view.safeParse(
+          await run('page.observe', {
+            pageContextId: candidate.pageContextId,
+            observationMode: 'dom'
+          }).catch(() => null)
+        )
+      let probe = await observeCandidate()
+      const probeAuthWall = probe.success ? isTrendAuthWall(probe.data, source) : false
+      if (!reloaded && (!probe.success || needsReactiveReload(probe.data, probeAuthWall))) {
+        reloaded = await reloadReusedPage(
+          run,
+          candidate.pageContextId,
+          taskDescription,
+          candidate.url,
+          true
+        )
+        if (reloaded) probe = await observeCandidate()
+      }
+      if (
+        probe.success &&
+        probe.data.pageContextId === candidate.pageContextId &&
+        probe.data.rendered !== false &&
+        !(typeof probe.data.documentStatus === 'number' && probe.data.documentStatus >= 400) &&
+        allowedTrendUrl(source, probe.data.url) &&
+        !isTrendAuthWall(probe.data, source)
+      ) {
+        reused = true
+        openedView = probe.data
+      }
+    }
+    if (!openedView) {
+      const openedRaw = await run('page.open', {
+        url: source.url,
+        taskDescription,
+        taskKind: 'collection',
+        taskMode: 'continue',
+        taskSteps: steps,
+        recording: 'continue-without-recording',
+        waitUntil: 'settled'
+      })
+      openedView = view.parse(openedRaw)
+      recordPageLoaded(openedView.pageContextId, openedView.url, openedView.revision)
+    }
     const { pageContextId } = openedView
     let passed = false
     try {
@@ -588,15 +653,39 @@ async function scrapeTrendViaDsphere(
       requireThat(openedView.rendered !== false, 'denied')
       requireThat(allowedTrendUrl(source, openedView.url), 'denied')
 
-      await run('agent.work.step', { pageContextId, step: steps[0], status: 'succeeded' }).catch(
-        () => {}
-      )
+      if (!reused) {
+        await run('agent.work.step', { pageContextId, step: steps[0], status: 'succeeded' }).catch(
+          () => {}
+        )
+      }
 
-      let { obs, md } = await readSnapshot()
+      let obs = openedView
+      let md = ''
+      if (reused) {
+        const mdRaw = await run('page.markdown', { pageContextId }).catch(() => null)
+        md = extractMarkdownText(mdRaw)
+      } else {
+        const first = await readSnapshot()
+        obs = first.obs
+        md = first.md
+      }
       if (isTrendAuthWall(obs, source)) throw new Issue('needs-auth')
       requireThat(obs.rendered !== false && allowedTrendUrl(source, obs.url), 'denied')
 
       let items = extractTrendingTopics(source.platform, obs, md, obs.url)
+
+      // Reactive reload when a warm reused tab has no extracted topics yet.
+      if (!items.length && reused && !reloaded) {
+        reloaded = await reloadReusedPage(run, pageContextId, taskDescription, obs.url, true)
+        if (reloaded) {
+          const refreshed = await readSnapshot()
+          obs = refreshed.obs
+          md = refreshed.md
+          if (isTrendAuthWall(obs, source)) throw new Issue('needs-auth')
+          requireThat(obs.rendered !== false && allowedTrendUrl(source, obs.url), 'denied')
+          items = extractTrendingTopics(source.platform, obs, md, obs.url)
+        }
+      }
 
       // SPA trend feeds occasionally need one extra settled cycle to hydrate ranked cards.
       if (!items.length) {
@@ -610,9 +699,11 @@ async function scrapeTrendViaDsphere(
       }
 
       requireThat(items.length > 0, 'unsupported')
-      await run('agent.work.step', { pageContextId, step: steps[1], status: 'succeeded' }).catch(
-        () => {}
-      )
+      if (!reused) {
+        await run('agent.work.step', { pageContextId, step: steps[1], status: 'succeeded' }).catch(
+          () => {}
+        )
+      }
       passed = true
       return {
         url: obs.url,
@@ -625,7 +716,7 @@ async function scrapeTrendViaDsphere(
         pageContextId,
         status: passed ? 'succeeded' : 'failed',
         ...(!passed ? { reason: 'other' } : {}),
-        keep: []
+        keep: [pageContextId]
       }).catch(() => {})
     }
   })
@@ -893,6 +984,13 @@ export const trendOps = {
       requireThat(source, 'unsupported')
       const instance = await resolveTrendInstance(c, a.brand)
       return c.ports.session(c.signal, instance, async (run) => {
+        const existing = await findReusablePage(run, {
+          matchUrl: (u) => allowedTrendUrl(source, u) && sameOriginAndPath(u, source.url)
+        })
+        if (existing) {
+          await run('page.focus', { pageContextId: existing.pageContextId }).catch(() => {})
+          return { url: existing.url, instance }
+        }
         const openedRaw = await run('page.open', {
           url: source.url,
           taskDescription: `Open ${source.platform} trending page in DSphere Browser.`,
@@ -902,7 +1000,8 @@ export const trendOps = {
           recording: 'continue-without-recording',
           waitUntil: 'settled'
         })
-        const { pageContextId, url } = view.parse(openedRaw)
+        const { pageContextId, url, revision } = view.parse(openedRaw)
+        recordPageLoaded(pageContextId, url, revision)
         await run('agent.work.finish', {
           pageContextId,
           status: 'succeeded',

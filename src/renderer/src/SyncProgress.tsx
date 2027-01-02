@@ -33,6 +33,7 @@ export function observeSync<K extends string>(
 }
 
 export function SyncTimeline<K extends string>({
+  heading,
   steps,
   labels,
   step,
@@ -41,6 +42,7 @@ export function SyncTimeline<K extends string>({
   warning,
   detail
 }: {
+  heading?: string
   steps: K[]
   labels: Labels<K>
   step: K
@@ -53,7 +55,7 @@ export function SyncTimeline<K extends string>({
   const current = steps.indexOf(step)
   return (
     <div className="openingTimeline">
-      <h3>{t('Sync progress', '同步进度')}</h3>
+      <h3>{heading ?? t('Sync progress', '同步进度')}</h3>
       {steps.map((key, index) => (
         <div
           className="row"

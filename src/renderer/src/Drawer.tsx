@@ -10,9 +10,18 @@ type Props = {
   children: ReactNode
   actions?: ReactNode
   size?: 'normal' | 'wide' | 'editor'
+  dismissDisabled?: boolean
   focus?: string
 }
-export function Drawer({ title, close, children, actions, size = 'normal', focus }: Props) {
+export function Drawer({
+  title,
+  close,
+  children,
+  actions,
+  size = 'normal',
+  focus,
+  dismissDisabled
+}: Props) {
   const id = useId(),
     ref = useRef<HTMLDialogElement>(null)
   const { busy, notice, error } = state()
@@ -33,7 +42,7 @@ export function Drawer({ title, close, children, actions, size = 'normal', focus
     }
   }, [])
   function dismiss() {
-    if (get().busy) return
+    if (get().busy || dismissDisabled) return
     if (get().error) set({ notice: '', error: false })
     close()
   }
@@ -57,7 +66,7 @@ export function Drawer({ title, close, children, actions, size = 'normal', focus
           type="button"
           className="bare"
           aria-label={t('Close', '关闭')}
-          disabled={busy}
+          disabled={busy || dismissDisabled}
           onClick={dismiss}
         >
           <X />

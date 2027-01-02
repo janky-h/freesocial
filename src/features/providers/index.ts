@@ -78,7 +78,7 @@ async function sendCompletion(
       payload.max_tokens = 32
     }
   }
-  return requestText(c, base + path, headers, payload)
+  return requestText(c, base + path, headers, payload, task === 'test')
 }
 
 export async function complete(
@@ -120,7 +120,8 @@ export async function requestText(
   c: Context,
   target: string,
   headers: Record<string, string>,
-  payload: Record<string, unknown>
+  payload: Record<string, unknown>,
+  connectionProbe = false
 ): Promise<string> {
   return traceSpan('provider.request', async () => {
     try {
@@ -163,7 +164,12 @@ export async function requestText(
       }
       const text = [
         data.choices?.[0]?.message?.content,
-        data.choices?.[0]?.message?.reasoning_content,
+        // A connectivity probe only needs evidence of a response. Never use reasoning as output.
+        connectionProbe &&
+        typeof data.choices?.[0]?.message?.reasoning_content === 'string' &&
+        data.choices[0].message.reasoning_content.trim()
+          ? 'OK'
+          : undefined,
         data.content?.find((b: { text?: unknown }) => typeof b?.text === 'string' && b.text.trim())
           ?.text,
         data.output?.find((v: { type: string }) => v.type === 'message')?.content?.[0]?.text

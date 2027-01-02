@@ -104,7 +104,7 @@ test('publish waits for user sign-in on a DSphere auth wall without terminating 
 
   assert.equal(waitCalls, 2)
   assert.equal(res.drafted, true)
-  assert.deepEqual(finishedKeep, [])
+  assert.deepEqual(finishedKeep, ['ctx-wx-1'])
   assert(steps.some((s) => s.key === 'auth-wait' && s.status === 'waiting-auth'))
   assert(steps.some((s) => s.key === 'auth-wait' && s.status === 'done'))
   assert(steps.some((s) => s.key === 'upload' && s.status === 'done'))

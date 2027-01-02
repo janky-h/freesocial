@@ -327,6 +327,7 @@ const effects = new Set<Method>([
   'wizard.cancel',
   'wizard.choose',
   'page.open',
+  'page.focus',
   'page.script',
   'page.action',
   'page.actions',

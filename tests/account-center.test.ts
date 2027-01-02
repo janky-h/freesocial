@@ -41,6 +41,7 @@ test('the account name suffices and the stored URL is validated on edit and used
   f.ports.session = async (_, current, run) =>
     run(async (method, args) => {
       assert.equal(current, instance)
+      if (method === 'pages.list') return { pages: [], total: 0 }
       if (method === 'page.open') {
         assert.equal(args.url, centerUrl)
         assert.equal(args.sessionGroup, 'default')
@@ -77,6 +78,7 @@ test('review only associates a saved Douyin observation with its original browse
     run(async (method, args) => {
       assert.equal(current, instance)
       const page = { pageContextId: 'one', revision: 'r1', url: destination }
+      if (method === 'pages.list') return { pages: [], total: 0 }
       if (method === 'page.open') {
         assert.equal(args.url, url)
         assert.equal(args.sessionGroup, 'default')
@@ -91,7 +93,7 @@ test('review only associates a saved Douyin observation with its original browse
           }
         }
       assert.equal(method, 'agent.work.finish')
-      assert.deepEqual(args.keep, [])
+      assert.deepEqual(args.keep, ['one'])
       return {}
     })
   const preview = await f.call('account.profileRefresh', target)

@@ -54,6 +54,7 @@ test('local open uses the stored instance and directory home, keeps the tab and 
     assert.equal(current, instance)
     return run(async (method, args) => {
       calls.push(method)
+      if (method === 'pages.list') return { pages: [], total: 0 }
       if (method === 'page.open') {
         assert.equal(args.url, platforms.find((p) => p.id === 'douyin')!.home)
         assert.equal(args.sessionGroup, 'default')
@@ -65,7 +66,7 @@ test('local open uses the stored instance and directory home, keeps the tab and 
     })
   }
   assert.equal(await f.call('account.open', target), 'local')
-  assert.deepEqual(calls, ['page.open', 'agent.work.finish'])
+  assert.deepEqual(calls, ['pages.list', 'page.open', 'agent.work.finish'])
   assert.equal((await f.call('workspace.list', {})).accounts[0].sessionStatus, 'unchecked')
 })
 

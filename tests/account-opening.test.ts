@@ -117,7 +117,13 @@ test('an unexpected origin withholds the preview without replaying or failing a 
       return { pageContextId: context, revision: 'r1', url: 'https://other.example/' }
     })
   assert.equal(await f.call('account.open', target), 'local')
-  assert.deepEqual(methods, ['page.open', 'page.observe', 'browser.sessions.list', 'agent.work.finish'])
+  assert.deepEqual(methods, [
+    'pages.list',
+    'page.open',
+    'page.observe',
+    'browser.sessions.list',
+    'agent.work.finish'
+  ])
   assert(events.some((e) => e.progress.stage === 'preview-unavailable'))
   assert(!events.some((e) => e.progress.stage === 'frame'))
 })

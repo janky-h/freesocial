@@ -302,7 +302,7 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   }
   q('.accountRow button[aria-label="Open in DSphere Browser"]').click()
   await ready()
-  assert.deepEqual(actions, ['page.open', 'agent.work.finish', 'browser.sessions.list'])
+  assert.deepEqual(actions, ['pages.list', 'page.open', 'agent.work.finish', 'browser.sessions.list'])
   assert.match(q('dialog[open] .openingResult').textContent!, /Tab opened/)
   assert.match(q('.openingTimeline').textContent!, /Signed in/)
   assert.match(q('.openingScreen').textContent!, /No preview/)
@@ -322,7 +322,7 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
       (b) => b.textContent?.trim() === 'Sync profile'
     )
   )
-  assert.deepEqual(actions, ['page.open', 'agent.work.finish', 'browser.sessions.list'])
+  assert.deepEqual(actions, ['pages.list', 'page.open', 'agent.work.finish', 'browser.sessions.list'])
   q('.viewInner button').click()
   await ready()
   assert(q('.accountRow'))
@@ -1193,52 +1193,82 @@ test('Sync posts shows a live timeline and retries with the same selections', as
   assert.match(q('.postMetrics').textContent!, /Comments0/)
 })
 
-test('Posts opens a bilingual subpage with scoped comments and restores the filtered list', async (t) => {
-  const { q, doc, click, ready, enter, menu } = await desktop(t, async (f) => {
-    const brand = (await f.call('workspace.create', { name: 'Articles' })).active
-    const db = f.app.state.db
-    for (const label of ['North', 'South']) {
-      const { id } = await f.call('account.add', { brand, platform: 'douyin', label })
-      await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
-      const feed = 'https://creator.douyin.com/creator-micro/content/manage'
-      db.prepare(
-        "INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity) VALUES(?,?,'account',?,?,'binding','agent','model')"
-      ).run(label, brand, feed, id)
-      db.prepare(
-        `INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
+async function prepareComments(f: ReturnType<typeof fixture>) {
+  const brand = (await f.call('workspace.create', { name: 'Articles' })).active
+  const engine = await f.call('profile.save', {
+    brand,
+    region: 'custom',
+    provider: 'custom',
+    protocol: 'chat-completions',
+    model: 'draft-model',
+    key: '',
+    baseUrl: 'http://127.0.0.1:38129/v1'
+  })
+  const db = f.app.state.db
+  for (const label of ['North', 'South']) {
+    const { id } = await f.call('account.add', { brand, platform: 'douyin', label })
+    await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
+    const feed = 'https://creator.douyin.com/creator-micro/content/manage'
+    db.prepare(
+      "INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity) VALUES(?,?,'account',?,?,'binding','agent','model')"
+    ).run(label, brand, feed, id)
+    db.prepare(
+      `INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
       VALUES(?,?,?,'dsphere-agent',?,'r','desk','agent','{}',?,0)`
-      ).run(
-        label,
-        label,
-        Date.now(),
-        feed,
-        JSON.stringify([
-          { url: 'https://www.douyin.com/video/123456', topic: label + ' news', volume: '0' }
-        ])
-      )
-      db.prepare("UPDATE watch_days SET work_id='' WHERE sample=?").run(label)
-      const post = 'https://www.douyin.com/video/123456'
-      const watch = randomUUID()
-      db.prepare(
-        "INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity) VALUES(?,?,'post',?,?,'binding','agent','model')"
-      ).run(watch, brand, post, id)
-      db.prepare(
-        `INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
+    ).run(
+      label,
+      label,
+      Date.now(),
+      feed,
+      JSON.stringify([
+        { url: 'https://www.douyin.com/video/123456', topic: label + ' news', volume: '0' }
+      ])
+    )
+    db.prepare("UPDATE watch_days SET work_id='' WHERE sample=?").run(label)
+    const post = 'https://www.douyin.com/video/123456'
+    const watch = randomUUID()
+    db.prepare(
+      "INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity) VALUES(?,?,'post',?,?,'binding','agent','model')"
+    ).run(watch, brand, post, id)
+    db.prepare(
+      `INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
         VALUES(?,?,?,'dsphere-agent',?,'r','desk','agent','{"comments":5}','[]',1)`
-      ).run(watch, watch, Date.now(), post)
-      const comment = {
-        author: label + ' reader',
-        body: 'Enjoyed the article',
-        posted: 'Today',
-        remoteId: '1'
-      }
-      db.prepare("UPDATE watch_days SET work_id='', captured_comments=? WHERE sample=?").run(
-        JSON.stringify([comment]),
-        watch
-      )
-      db.prepare(
-        "INSERT INTO comments(watch,key,author,body,posted,firstSeen) VALUES(?,'id:1',?,?,?,?)"
-      ).run(watch, comment.author, comment.body, comment.posted, Date.now())
+    ).run(watch, watch, Date.now(), post)
+    const comment = {
+      author: label + ' reader',
+      body: 'Enjoyed the article',
+      posted: 'Today',
+      remoteId: '1'
+    }
+    db.prepare("UPDATE watch_days SET work_id='', captured_comments=? WHERE sample=?").run(
+      JSON.stringify([comment]),
+      watch
+    )
+    db.prepare(
+      "INSERT INTO comments(watch,key,author,body,posted,firstSeen) VALUES(?,'id:1',?,?,?,?)"
+    ).run(watch, comment.author, comment.body, comment.posted, Date.now())
+  }
+  db.prepare('UPDATE samples SET engine=?').run(engine)
+}
+test('Posts opens a bilingual subpage with scoped comments and restores the filtered list', async (t) => {
+  let reviewed = ''
+  let approveDraft = false
+  const previousFetch = global.fetch
+  t.after(() => {
+    global.fetch = previousFetch
+  })
+  global.fetch = async (_, init) => {
+    const input = JSON.parse(String(init?.body)).messages[0].content
+    assert.match(input, /South news/)
+    assert.match(input, /Enjoyed the article/)
+    assert.doesNotMatch(input, /North news/)
+    return Response.json({ choices: [{ message: { content: 'Suggested reply' } }] })
+  }
+  const { q, doc, click, ready, enter, menu } = await desktop(t, async (f) => {
+    await prepareComments(f)
+    f.ports.approve = async (approval) => {
+      if (approval.purpose === 'reply') reviewed = approval.description
+      return approval.purpose === 'reply-draft' && approveDraft
     }
   })
   await click('Posts')
@@ -1258,10 +1288,36 @@ test('Posts opens a bilingual subpage with scoped comments and restores the filt
   await click('Reply')
   assert.match(q('dialog').textContent!, /South reader/)
   assert.match(q('dialog').textContent!, /Enjoyed the article/)
-  assert.equal(doc.querySelectorAll('dialog .identity .mark').length, 2)
+  assert.equal(
+    doc.querySelectorAll('dialog .row .identity .mark, dialog .info .identity .mark').length,
+    2
+  )
   assert.equal(doc.activeElement, q('dialog textarea'))
   assert.equal((q('dialog .primary') as HTMLButtonElement).disabled, true)
   await enter('dialog textarea', 'Test draft')
+  const reply = q('dialog textarea') as HTMLTextAreaElement
+  const consent = q('dialog .consent input') as HTMLInputElement
+  await click('Generate reply')
+  assert.equal(reply.value, 'Test draft')
+  approveDraft = true
+  consent.click()
+  await ready()
+  await click('Generate reply')
+  assert.equal(reply.value, 'Suggested reply')
+  assert.equal(consent.checked, false)
+  assert.equal(reviewed, '')
+  assert.equal((q('dialog .primary') as HTMLButtonElement).disabled, true)
+  await click('Restore previous text')
+  assert.equal(reply.value, 'Test draft')
+  await click('Generate reply')
+  await click('Regenerate')
+  await enter('dialog textarea', 'Edited reply')
+  consent.click()
+  await ready()
+  await click('Review reply…')
+  assert.equal(reviewed, 'Edited reply')
+  assert.equal(reply.value, 'Edited reply')
+  assert.equal(consent.checked, false)
   await click('Cancel')
   assert.match(q('.postComments').textContent!, /Mark read/)
   await enter('.postComments input', 'North')
@@ -1302,7 +1358,149 @@ test('Posts opens a bilingual subpage with scoped comments and restores the filt
   assert.equal(q('.postComments li .identity bdi').textContent, 'North reader')
   assert.match(q('.postComments').textContent!, /标为已读/)
   await click('回复')
+  assert.match(q('dialog').textContent!, /生成回复/)
   assert.equal((q('dialog textarea') as HTMLTextAreaElement).value, '')
   assert.match(q('dialog').textContent!, /North reader/)
   await click('取消')
+})
+
+test('reply panel tracks generation, one thread and verified delivery without touching the live browser', async (t) => {
+  const previous = global.fetch
+  t.after(() => {
+    global.fetch = previous
+  })
+  let draftDone!: () => void
+  const draftGate = new Promise<void>((resolve) => {
+    draftDone = resolve
+  })
+  let sendDone!: () => void
+  const sendGate = new Promise<void>((resolve) => {
+    sendDone = resolve
+  })
+  let sends = 0
+  let mode: 'failed' | 'uncertain' | 'ok' = 'failed'
+  global.fetch = async (_, init) => {
+    const request = JSON.parse(String(init?.body))
+    const choices = request.response_format?.json_schema.schema.properties.choice.enum
+    if (!choices) await draftGate
+    const content = choices ? JSON.stringify({ choice: choices[0] }) : 'Thanks for reading!'
+    return Response.json({ choices: [{ message: { content } }] })
+  }
+  const { click, ready, doc, q, enter, menu, f } = await desktop(t, async (f) => {
+    await prepareComments(f)
+    f.ports.approve = async () => true
+    const url = 'https://www.douyin.com/video/123456'
+    const view = { url, revision: 'r1', pageContextId: 'tab', authentication: { status: 'no-wall' } }
+    f.ports.session = async (_, instance, run) =>
+      run(async (method, args) => {
+        assert.equal(instance, 'desk')
+        if (method === 'browser.sessions.list')
+          return {
+            sessions: [
+              {
+                session: { kind: 'default' },
+                sites: [
+                  {
+                    site: 'douyin.com',
+                    state: 'signed-in',
+                    accountLabel: mode === 'ok' ? 'North' : 'South'
+                  }
+                ]
+              }
+            ]
+          }
+        if (method === 'page.open' || method === 'page.observe') return view
+        if (method === 'page.visual.observe') return 'YWJj'
+        if (method === 'page.script') {
+          const input = args.input as { stage: string }
+          if (input.stage === 'open' && mode === 'failed') return { value: 'duplicate', final: view }
+          if (input.stage === 'send') {
+            sends++
+            await sendGate
+            if (mode === 'uncertain') throw Error('lost receipt')
+          }
+          return {
+            value: { open: 'opened', input: 'typed', send: 'submitted', verify: 'verified' }[
+              input.stage
+            ],
+            final: view
+          }
+        }
+        return {}
+      })
+  })
+  await click('Posts')
+  await ready()
+  await enter('.postsFilter input[type=search]', 'South news')
+  q('.postName').click()
+  await ready()
+  await click('Reply')
+  await enter('dialog textarea', 'Original text')
+  await click('Generate reply')
+  assert.equal(q('.replyProgress [aria-current=step]').dataset.step, 'generate')
+  assert.equal(doc.querySelector('.openingScreen'), null)
+  await click('Stop drafting')
+  draftDone()
+  async function waitForEditor() {
+    for (let i = 0; i < 40 && doc.querySelector('.replyProgress'); i++) await ready()
+    assert(!doc.querySelector('.replyProgress'), q('dialog').textContent!)
+  }
+  await waitForEditor()
+  assert.equal((q('dialog textarea') as HTMLTextAreaElement).value, 'Original text')
+  await click('Generate reply')
+  await waitForEditor()
+  assert.equal((q('dialog textarea') as HTMLTextAreaElement).value, 'Thanks for reading!')
+  async function send() {
+    q('dialog .consent input').click()
+    await ready()
+    await click('Review reply…')
+    await ready()
+  }
+  await send()
+  assert.match(q('.replyProgress [role=alert]').textContent!, /Find the original comment/)
+  assert.equal(sends, 0)
+  await click('Back to editor')
+  assert.equal((q('dialog textarea') as HTMLTextAreaElement).value, 'Thanks for reading!')
+  mode = 'uncertain'
+  await send()
+  assert.equal(q('.replyProgress [aria-current=step]').dataset.step, 'send')
+  assert.match(q('.replyProgress img').getAttribute('src')!, /YWJj/)
+  assert.doesNotMatch(q('.openingActions').textContent!, /Stop reply/)
+  assert.equal((q('dialog .drawerTitle button') as HTMLButtonElement).disabled, true)
+  sendDone()
+  await ready()
+  assert.match(q('.replyProgress [role=alert]').textContent!, /Delivery unconfirmed/)
+  assert.doesNotMatch(q('.openingActions').textContent!, /Retry|Back to editor/)
+  assert.equal(doc.querySelector('.replyProgress img'), null)
+  await click('Done')
+  assert.equal(sends, 1)
+  assert.match(q('.postComments').textContent!, /Mark read/)
+  q('.postBack').click()
+  await ready()
+  await enter('.postsFilter input[type=search]', 'North news')
+  q('.postName').click()
+  await ready()
+  mode = 'ok'
+  await click('Reply')
+  await enter('dialog textarea', 'Second thread reply')
+  await send()
+  assert.match(q('.replyProgress .success').textContent!, /sent and verified/)
+  assert.equal(q('.replyProgress [data-step=save] .openSuccess').tagName.toLowerCase(), 'svg')
+  assert.equal(sends, 2)
+  await click('Done')
+  assert.doesNotMatch(q('.postComments').textContent!, /Mark read/)
+  await menu('locale')
+  f.app.state.db.exec(
+    "CREATE TRIGGER fail_read BEFORE UPDATE OF seen ON comments BEGIN SELECT RAISE(ABORT,'failed'); END"
+  )
+  await click('回复')
+  await enter('dialog textarea', '感谢！')
+  q('dialog .consent input').click()
+  await ready()
+  await click('审核回复…')
+  await ready()
+  assert.match(q('.replyProgress').textContent!, /回复进度/)
+  assert.match(q('.replyProgress .attention').textContent!, /回复已发送 · 未能更新已读状态/)
+  assert.doesNotMatch(q('.replyProgress .openingActions').textContent!, /重试|返回编辑/)
+  await click('完成')
 })

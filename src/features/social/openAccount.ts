@@ -1,5 +1,6 @@
 import { setTimeout as pause } from 'node:timers/promises'
 import { startOpenPreview, type ReportOpen } from './openPreview'
+import { findReusablePage, recordPageLoaded, sameOriginAndPath } from './pageReuse'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Context } from '../../main/runtime/core/operation'
@@ -158,6 +159,17 @@ export async function openAccount(
   return c.ports.session(c.signal, l.instance, async (run) => {
     recheck()
     report?.({ stage: 'open' })
+    const existing = await findReusablePage(run, {
+      accountId: l.accountId || undefined,
+      matchUrl: (u) => sameOriginAndPath(u, home)
+    })
+    if (existing) {
+      await run('page.focus', { pageContextId: existing.pageContextId }).catch(() => {})
+      if (report) {
+        await startOpenPreview(c, l, recheck, report, existing.pageContextId, verify, home, run).finish()
+      }
+      return l.accountId ? ('managed' as const) : ('local' as const)
+    }
     const result = z
       .object({
         pageContextId: z.string().min(1),
@@ -183,6 +195,7 @@ export async function openAccount(
       await run('agent.work.finish', { pageContextId, status: 'failed', reason: 'other', keep: [] })
       return 'unconfirmed' as const
     }
+    recordPageLoaded(pageContextId, home)
     try {
       if (report)
         await startOpenPreview(c, l, recheck, report, pageContextId, verify, home, run).finish()

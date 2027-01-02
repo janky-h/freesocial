@@ -167,3 +167,48 @@
   margin: 8px 0 0;
   user-select: text;
 }
+.replyEngineRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+.replyEngineRow > button {
+  height: auto;
+  white-space: nowrap;
+}
+.commentReply .restoreReply {
+  align-self: flex-start;
+}
+
+.form.commentReply[hidden] {
+  display: none;
+}
+.replyProgress {
+  gap: 12px;
+}
+.replyProgress .replyContext {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.replyProgress .replyContext p {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: 13px;
+  max-height: 4.5em;
+  overflow-y: auto;
+  user-select: text;
+}
+.replyProgress:focus,
+.replyProgress .openingResult:focus {
+  outline: none;
+}
+.replyProgress .openingResult.success .row {
+  margin: 0;
+}
+.replyProgress .openingScreen {
+  max-height: 188px;
+  width: 100%;
+}

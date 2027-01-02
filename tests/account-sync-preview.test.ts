@@ -31,6 +31,7 @@ test(
     f.ports.session = async (_, __, run) =>
       run(async (method, args) => {
         const page = { pageContextId: 'selected', url: centerPreset('douyin'), revision: 'r1' }
+        if (method === 'pages.list') return { pages: [], total: 0 }
         if (method === 'page.open') {
           opens++
           return page
@@ -57,7 +58,7 @@ test(
           return '/9j/2Q=='
         }
         assert.equal(method, 'agent.work.finish')
-        assert.deepEqual(args.keep, [])
+        assert.deepEqual(args.keep, ['selected'])
         closed = true
         return {}
       })

@@ -41,6 +41,7 @@ test('Weixin Official Account and Xiaohongshu Account Centers support DSphere pr
         accountId: remote.accountId,
         accountSite: 'own'
       }
+      if (method === 'pages.list') return { pages: [], total: 0 }
       if (method === 'page.open') {
         assert.equal(args.url, wxPreset)
         assert.equal(args.accountId, remote.accountId)
@@ -56,7 +57,7 @@ test('Weixin Official Account and Xiaohongshu Account Centers support DSphere pr
         }
       }
       assert.equal(method, 'agent.work.finish')
-      assert.deepEqual(args.keep, [])
+      assert.deepEqual(args.keep, ['wx-tab'])
       return {}
     })
 

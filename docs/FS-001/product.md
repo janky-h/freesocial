@@ -297,3 +297,13 @@ For a confirmed local Douyin account, read the ID and up to 20 published links f
 ## Posts · 2.1
 
 From Post details, offer Reply beside Mark read on eligible saved comments, including previously read rows. Keep the selected post, filters and scroll position. Open a right drawer showing the sender, original author, exact comment, reply, engine and permission check. Require individual confirmation. Use the same operation from Comments Inbox. Recheck the binding, destination and exact thread before sending once through DSphere. A general post composer is never sufficient. Mark only the selected comment read upon verified success. Block unsupported, mismatched and ambiguous threads. Localize the flow in English and Simplified Chinese.
+
+## Posts 2.2 · suggested replies
+
+In Post details and Comments Inbox, the operator can generate one editable reply with the selected local agent or model. Show the saved post text and original comment before sharing them. Prefer the exact verified published revision, otherwise use the synced caption or title for that account and browser binding. Indicate limited context. With no saved post text, explain how to refresh or reply manually.
+
+Drafting must never open the browser, send a reply, change read status or grant send permission. Keep an existing draft on cancellation or failure and offer undo after a successful replacement. Allow review and editing, then require separate permission and confirmation of the final text through the existing reply flow. Support English and Simplified Chinese. Keep suggestions in the drawer only.
+
+## Posts 2.3 · reply progress
+
+Post details and Comments Inbox share a right-side progress view for drafting and sending. Show the sender, recipient, chosen engine and current operation. Report actual steps and a live preview of the verified DSphere post tab during delivery. An approved draft returns to the editor. Declining approval preserves the text. Before submission, allow stopping just this request. Keep verified delivery, failed steps and uncertain outcomes visible. Never offer a resend for an uncertain outcome. Keep previews temporary and localize both flows in English and Simplified Chinese.

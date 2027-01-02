@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { SessionStatus } from '../../shared/types'
 import type { Context } from '../../main/runtime/core/operation'
-import { requireThat, transaction } from '../../main/runtime/core/storage'
+import { Issue, requireThat, transaction } from '../../main/runtime/core/storage'
 import { centerPreset, validCenterUrl, type SyncStep } from '../../shared/accountCenter'
 import { platforms } from '../../shared/catalog'
 import { listAccounts } from '../workspaces'
@@ -12,6 +12,15 @@ import { readDouyinProfile } from './douyinPosts'
 import type { Invoke } from './ports'
 import { checkWorkAccess } from './openAccount'
 import { attr, elements, text, tryDocument, view, type View } from './page'
+import {
+  PAGE_FRESHNESS_TTL_MS,
+  clearPageFreshness,
+  findReusablePage,
+  needsReactiveReload,
+  recordPageLoaded,
+  reloadReusedPage,
+  shouldReloadReusedPage
+} from './pageReuse'
 
 function defaultAddress(platform: string) {
   return centerPreset(platform) || platforms.find((p) => p.id === platform)?.home
@@ -277,15 +286,87 @@ async function readCenterPage<T>(
   report?.('open')
   return c.ports.session(c.signal, l.instance, async (run) => {
     recheck()
-    const raw = await run('page.open', {
-      url: address,
-      ...(l.accountId ? { accountId: l.accountId } : { sessionGroup: 'default' }),
-      ...(preview ? {} : { waitUntil: 'settled' }),
-      taskSpeed: 'fast',
-      taskDescription: `Read the visible ${platformName} account center profile and account totals without changing anything.`
+    const allowed = (url: string) => profileLocation(url, l, address)
+    const taskDescription = `Read the visible ${platformName} account center profile and account totals without changing anything.`
+    let raw: unknown
+    let reused = false
+    let reusedObserved: View | undefined
+    const candidate = await findReusablePage(run, {
+      accountId: l.accountId || undefined,
+      matchUrl: allowed
     })
+    if (candidate) {
+      let reloaded = false
+      if (
+        shouldReloadReusedPage(candidate.pageContextId, candidate.url, {
+          mode: 'ttl',
+          ttlMs: PAGE_FRESHNESS_TTL_MS.account
+        })
+      ) {
+        reloaded = await reloadReusedPage(
+          run,
+          candidate.pageContextId,
+          taskDescription,
+          candidate.url,
+          true
+        )
+      }
+      const probeCheck = async () => {
+        const probe = await run('page.observe', {
+          pageContextId: candidate.pageContextId,
+          observationMode: 'dom'
+        }).catch(() => null)
+        try {
+          const checked = checkPage(probe, l, false, address)
+          if (
+            checked.pageContextId === candidate.pageContextId &&
+            checked.accountSite !== 'other' &&
+            !needsReactiveReload(checked, false)
+          ) {
+            return checked
+          }
+        } catch {
+          // Fall through to reactive reload or page.open fallback.
+        }
+        return null
+      }
+      let checked = await probeCheck()
+      if (!checked && !reloaded) {
+        reloaded = await reloadReusedPage(
+          run,
+          candidate.pageContextId,
+          taskDescription,
+          candidate.url,
+          true
+        )
+        if (reloaded) checked = await probeCheck()
+      }
+      if (checked) {
+        reused = true
+        reusedObserved = checked
+        raw = checked
+      }
+    }
+    if (!reused) {
+      raw = await run('page.open', {
+        url: address,
+        ...(l.accountId ? { accountId: l.accountId } : { sessionGroup: 'default' }),
+        ...(preview ? {} : { waitUntil: 'settled' }),
+        taskSpeed: 'fast',
+        taskDescription
+      })
+    }
     const { pageContextId } = z.object({ pageContextId: z.string().min(1) }).parse(raw)
+    if (!reused) {
+      const parsedOpen = view.partial().safeParse(raw)
+      recordPageLoaded(
+        pageContextId,
+        parsedOpen.success && parsedOpen.data.url ? parsedOpen.data.url : address,
+        parsedOpen.success ? parsedOpen.data.revision : undefined
+      )
+    }
     let success = false
+    let keepTab = true
     let finishPreview: ReturnType<typeof startSyncPreview> | undefined
     try {
       recheck()
@@ -300,49 +381,62 @@ async function readCenterPage<T>(
             authentication: z.object({ status: z.string() }).optional()
           })
           .parse(raw)
-        requireThat(
+        if (
           l.accountId
-            ? receipt.accountId === l.accountId && receipt.accountSite === 'own'
-            : !receipt.accountId && receipt.accountSite !== 'other',
-          'denied'
-        )
+            ? receipt.accountId !== l.accountId || receipt.accountSite !== 'own'
+            : !!receipt.accountId || receipt.accountSite === 'other'
+        ) {
+          keepTab = false
+          throw new Issue('denied')
+        }
         requireThat(!receipt.authentication || receipt.authentication.status === 'no-wall', 'denied')
-        const allowed = (url: string) => profileLocation(url, l, address)
         requireThat(!receipt.url || receipt.url === 'about:blank' || allowed(receipt.url), 'denied')
         finishPreview = startSyncPreview(c, l, recheck, preview, pageContextId, run, allowed)
-        const settled = await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 15000 })
-        const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
-        if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
+        if (!reused) {
+          const settled = await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 15000 })
+          const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
+          if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
+        }
         recheck()
       } else {
-        const opened = checkPage(raw, l, true, address)
-        requireThat(opened.accountSite !== 'other', 'denied')
+        const opened = checkPage(raw, l, !reused, address)
+        if (opened.accountSite === 'other') {
+          keepTab = false
+          throw new Issue('denied')
+        }
       }
       report?.('read')
-      const observed = checkPage(
-        await run('page.observe', { pageContextId, observationMode: 'dom' }),
-        l,
-        false,
-        address
-      )
+      const observed =
+        reused && reusedObserved
+          ? reusedObserved
+          : checkPage(
+              await run('page.observe', { pageContextId, observationMode: 'dom' }),
+              l,
+              false,
+              address
+            )
       recheck()
       report?.('validate')
       requireThat(observed.pageContextId === pageContextId, 'stale')
-      requireThat(observed.accountSite !== 'other', 'denied')
+      if (observed.accountSite === 'other') {
+        keepTab = false
+        throw new Issue('denied')
+      }
       const result = await inspect(observed, run)
       recheck()
       success = true
       return result
     } finally {
       await finishPreview?.(success)
+      if (!keepTab) clearPageFreshness(pageContextId)
       const finish = run('agent.work.finish', {
         pageContextId,
         status: success ? 'succeeded' : 'failed',
         ...(!success ? { reason: 'other' } : {}),
-        keep: []
+        keep: keepTab ? [pageContextId] : []
       })
       // A cleanup failure must not mask a verification error.
-      if (success) await finish
+      if (success && !reused) await finish
       else await finish.catch(() => {})
     }
   })

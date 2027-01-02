@@ -1,3 +1,4 @@
+import { ReplyProgress, useReplyProgress } from './ReplyProgress'
 import { agentFor, canUseAgent } from '../../shared/agents'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
@@ -9,6 +10,8 @@ import {
   Clock,
   Plus,
   RefreshCw,
+  Sparkles,
+  Undo2,
   Send,
   Pause,
   Check,
@@ -995,81 +998,137 @@ export function CommentReply({
 }) {
   const { data, profile, busy } = state()
   const { account } = target
+  const locale = data!.locale
+  const platformName = platforms.find((p) => p.id === account.platform)?.name[locale] ?? account.platform
   const [engine, pick] = useState(target.engine || data?.automationBinding?.engine || profile || '')
   const [text, edit] = useState('')
   const [permitted, permit] = useState(false)
-  const [uncertain, lock] = useState(false)
   const ready = useEngineReady(engine)
-  const send = () =>
-    run(async () => {
-      try {
-        await call('comment.reply', {
-          brand: brand(),
-          id: target.watchId,
-          commentKey: target.commentKey,
-          target: {
-            id: account.id,
-            instance: account.instance!,
-            workId: account.workId ?? null,
-            postUrl: target.url,
-            author: target.author,
-            body: target.body
-          },
-          engine,
-          text: text.trim(),
-          permitted: true
-        })
-      } catch (error) {
-        permit(false)
-        if (error instanceof Error && error.message === 'reply-unconfirmed') lock(true)
-        throw error
-      }
-      close()
-      refresh()
-      notify(t('Reply sent via DSphere', '已通过 DSphere 发送回复'))
-    })
+  const [previous, remember] = useState('')
+  const [suggested, setSuggested] = useState(false)
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const focusDraft = useRef(false)
+  const { progress, start, dismiss, dismissDisabled } = useReplyProgress(
+    target,
+    engine,
+    close,
+    refresh,
+    (draft) => {
+      permit(false)
+      focusDraft.current = true
+      if (draft === undefined) return
+      if (draft !== text) remember(text)
+      setSuggested(true)
+      edit(draft)
+    }
+  )
+  useEffect(() => {
+    if (!progress && focusDraft.current) {
+      editor.current?.focus()
+      focusDraft.current = false
+    }
+  }, [progress])
+  function changeText(value: string) {
+    permit(false)
+    edit(value)
+  }
   return (
     <Drawer
-      title={t('Reply to comment', '回复评论')}
-      close={close}
+      title={
+        progress
+          ? progress.drafting
+            ? t('Generate reply', '生成回复')
+            : t('Reply via DSphere', '通过 DSphere 回复')
+          : t('Reply to comment', '回复评论')
+      }
+      close={dismiss}
+      dismissDisabled={dismissDisabled}
       focus="textarea"
       actions={
-        <button
-          className="primary"
-          disabled={busy || uncertain || !text.trim() || !ready || !permitted}
-          onClick={send}
-        >
-          <Send />
-          {t('Review reply…', '审核回复…')}
-        </button>
+        !progress && (
+          <button
+            className="primary"
+            disabled={busy || !text.trim() || !ready || !permitted}
+            onClick={() => void start(text)}
+          >
+            <Send />
+            {t('Review reply…', '审核回复…')}
+          </button>
+        )
       }
     >
-      <div className="form commentReply">
+      {progress && (
+        <ReplyProgress
+          target={target}
+          engine={engine}
+          text={text}
+          progress={progress}
+          dismiss={dismiss}
+        />
+      )}
+      <div className="form commentReply" hidden={!!progress}>
         <div className="row">
           <small>{t('Reply as', '回复账号')}</small>
           <AccountName account={account} />
+          <small>· {platformName}</small>
         </div>
         <div className="info">
           <AccountName account={{ ...account, label: target.author }} />
           <p dir="auto">{target.body}</p>
         </div>
+        <b>{t('Reply engine', '回复引擎')}</b>
+        <div className="replyEngineRow">
+          <EngineCombobox
+            value={engine}
+            onChange={(id) => {
+              pick(id)
+              permit(false)
+            }}
+            ariaLabel={t('Reply engine', '回复引擎')}
+          />
+          <button type="button" disabled={busy || !ready} onClick={() => void start()}>
+            <Sparkles aria-hidden />
+            {suggested && text ? t('Regenerate', '重新生成') : t('Generate reply', '生成回复')}
+          </button>
+        </div>
+        {engine && !ready ? (
+          <small>{t('Choose an available engine.', '请选择可用的执行引擎。')}</small>
+        ) : (
+          <small>
+            {t(
+              'Draft from the saved post and comment. You can edit the reply before sending.',
+              '根据已保存的作品和评论生成草稿，发送前可编辑。'
+            )}
+          </small>
+        )}
         <label>
           <span className="row">
             {t('Your reply', '回复内容')}
             <small className="push">{text.length} / 1000</small>
           </span>
           <textarea
+            ref={editor}
             rows={5}
             maxLength={1000}
             value={text}
-            onChange={(e) => edit(e.target.value)}
+            onChange={(e) => changeText(e.target.value)}
             dir="auto"
           />
         </label>
-        <b>{t('Reply engine', '回复引擎')}</b>
-        <EngineCombobox value={engine} onChange={pick} ariaLabel={t('Reply engine', '回复引擎')} />
-        {!!engine && !ready && (
-          <small>{t('Choose an available engine.', '请选择可用的执行引擎。')}</small>
+        {previous && previous !== text && (
+          <button
+            className="sm ghost restoreReply"
+            type="button"
+            onClick={() => {
+              changeText(previous)
+              remember('')
+              setSuggested(false)
+              editor.current?.focus()
+            }}
+          >
+            <Undo2 aria-hidden />
+            {t('Restore previous text', '恢复之前的内容')}
+          </button>
         )}
         <Permit value={permitted} onChange={permit} />
         <small>{target.url}</small>
@@ -1080,14 +1139,26 @@ export function CommentReply({
 
 export function Inbox() {
   const { data, socialTick } = state()
+  const locale = data!.locale
   const [summary, update] = useState<Summary>({ jobs: [], watches: [] })
+  const [postTitles, setPostTitles] = useState<Map<string, string>>(new Map())
   const [unreadOnly, setUnreadOnly] = useState(true)
+  const [accountFilter, setAccountFilter] = useState('')
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null)
 
   async function reload() {
     const active = brand()
-    const list = await call('social.list', { brand: active })
-    if (brand() === active) update(list)
+    const [list, posts] = await Promise.all([
+      call('social.list', { brand: active }),
+      call('social.posts', { brand: active }).catch(() => [])
+    ])
+    if (brand() !== active) return
+    update(list)
+    const titles = new Map<string, string>()
+    for (const p of posts) {
+      if (p.url && p.title) titles.set(p.account + '\0' + p.url, p.title)
+    }
+    setPostTitles(titles)
   }
 
   useEffect(() => {
@@ -1095,13 +1166,16 @@ export function Inbox() {
   }, [data?.active, socialTick])
 
   const items = summary.watches
-    .filter((w) => w.kind === 'post')
+    .filter((w) => w.kind === 'post' && (!accountFilter || w.account === accountFilter))
     .flatMap((w) => {
       const account = data!.accounts.find((a) => a.id === w.account)
       if (!account) return []
+      const platformName =
+        platforms.find((p) => p.id === account.platform)?.name[locale] ?? account.platform
+      const postTitle = postTitles.get(account.id + '\0' + w.url) || ''
       return w.comments
         .filter((c) => !unreadOnly || !c.seen)
-        .map((c) => ({ watch: w, account, comment: c }))
+        .map((c) => ({ watch: w, account, platformName, postTitle, comment: c }))
     })
     .sort((a, b) => b.comment.firstSeen - a.comment.firstSeen)
 
@@ -1130,7 +1204,16 @@ export function Inbox() {
             disabled={!items.some((x) => !x.comment.seen)}
             onClick={() =>
               run(async () => {
-                await call('comment.seenAll', { brand: brand() })
+                if (accountFilter) {
+                  const watchIds = Array.from(
+                    new Set(items.filter((x) => !x.comment.seen).map((x) => x.watch.id))
+                  )
+                  for (const watchId of watchIds) {
+                    await call('comment.seenAll', { brand: brand(), id: watchId })
+                  }
+                } else {
+                  await call('comment.seenAll', { brand: brand() })
+                }
                 await reload()
                 notify(t('All comments marked read', '已全部标为已读'))
               })
@@ -1140,50 +1223,90 @@ export function Inbox() {
             {t('Mark all read', '全部标为已读')}
           </button>
         </div>
-        {items.map(({ watch, account, comment }) => (
-          <div key={watch.id + ':' + comment.key} className="watch">
-            <div className="row">
-              <AccountName account={{ ...account, label: comment.author || t('Unknown', '未知') }} />
-              <small>{comment.posted}</small>
-              <span className="push" />
-              {!comment.seen && (
-                <button
-                  className="sm ghost"
-                  onClick={() =>
-                    run(async () => {
-                      await call('comment.seen', { brand: brand(), id: watch.id, key: comment.key })
-                      await reload()
-                    })
-                  }
-                >
-                  <Check />
-                  {t('Mark read', '标为已读')}
-                </button>
-              )}
-              {accountAutomated(account) && (
-                <button
-                  className="sm"
-                  onClick={() => {
-                    setReplyTarget({
-                      watchId: watch.id,
-                      account,
-                      url: watch.url,
-                      commentKey: comment.key,
-                      author: comment.author,
-                      body: comment.body,
-                      engine: watch.engine
-                    })
-                  }}
-                >
-                  <Send />
-                  {t('Reply via DSphere…', '通过 DSphere 回复…')}
-                </button>
-              )}
-            </div>
-            <p className="commentBody">{comment.body}</p>
-            <small>{watch.url}</small>
+        {data!.accounts.length > 1 && (
+          <div className="inboxFilterBar">
+            <AccountCombobox
+              accounts={data!.accounts}
+              value={accountFilter}
+              onChange={setAccountFilter}
+              includeAllLabel={t('All accounts', '全部账号')}
+              ariaLabel={t('Filter comments by account', '按账号筛选评论')}
+            />
           </div>
-        ))}
+        )}
+        {items.map(({ watch, account, platformName, postTitle, comment }) => {
+          const showHandle =
+            !!account.handle &&
+            account.handle.trim().toLowerCase() !== account.label.trim().toLowerCase()
+          return (
+            <div key={watch.id + ':' + comment.key} className="watch inboxCommentCard">
+              <div className="row">
+                <AccountName account={{ ...account, label: comment.author || t('Unknown', '未知') }} />
+                {comment.posted && <small>{comment.posted}</small>}
+                <span className="push" />
+                {!comment.seen && (
+                  <button
+                    className="sm ghost"
+                    onClick={() =>
+                      run(async () => {
+                        await call('comment.seen', {
+                          brand: brand(),
+                          id: watch.id,
+                          key: comment.key
+                        })
+                        await reload()
+                      })
+                    }
+                  >
+                    <Check />
+                    {t('Mark read', '标为已读')}
+                  </button>
+                )}
+                {accountAutomated(account) && (
+                  <button
+                    className="sm"
+                    onClick={() => {
+                      setReplyTarget({
+                        watchId: watch.id,
+                        account,
+                        url: watch.url,
+                        commentKey: comment.key,
+                        author: comment.author,
+                        body: comment.body,
+                        engine: watch.engine
+                      })
+                    }}
+                  >
+                    <Send />
+                    {t('Reply via DSphere…', '通过 DSphere 回复…')}
+                  </button>
+                )}
+              </div>
+              <p className="commentBody" dir="auto">
+                {comment.body}
+              </p>
+              <div className="inboxCommentMeta">
+                <span className="inboxAccountBadge" aria-label={`${platformName} · ${account.label}`}>
+                  <AccountName account={account} />
+                  {showHandle && (
+                    <small className="inboxAccountHandle">@{account.handle.replace(/^@/, '')}</small>
+                  )}
+                  <small className="inboxPlatformName">{platformName}</small>
+                </span>
+                <span className="inboxPostRef">
+                  {postTitle && (
+                    <span className="inboxPostTitle" title={postTitle}>
+                      {postTitle}
+                    </span>
+                  )}
+                  <small className="inboxPostUrl" title={watch.url}>
+                    {watch.url}
+                  </small>
+                </span>
+              </div>
+            </div>
+          )
+        })}
         {!items.length && (
           <div className="empty">
             <MessageSquare />

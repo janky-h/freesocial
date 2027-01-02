@@ -62,6 +62,18 @@ const messages: Record<Code, [string, string]> = {
     'A different Douyin account is signed in. Switch to the selected account in DSphere Browser, then try again.',
     '当前登录的抖音账号与所选账号不符。请在 DSphere 浏览器中切换到所选账号后重试。'
   ],
+  'reply-draft-invalid': [
+    'The engine returned an empty or invalid draft. Try again or write a reply of up to 1,000 characters.',
+    '引擎返回的草稿为空或无效。请重试或手动填写不超过 1000 字的回复。'
+  ],
+  'reply-context-missing': [
+    'No saved post text is available. Sync posts or write the reply yourself.',
+    '没有已保存的作品内容。请先同步作品或手动填写回复。'
+  ],
+  'reply-save-failed': [
+    'The reply was verified in DSphere. Mark the comment read manually. Do not send it again.',
+    '已在 DSphere 核验回复。请手动将评论标为已读，勿重复发送。'
+  ],
   'reply-unconfirmed': [
     'Could not confirm delivery. Check this thread in DSphere before replying again.',
     '尚未确认回复是否已发送。请先在 DSphere 中查看该评论，避免重复回复。'
