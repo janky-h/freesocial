@@ -22,8 +22,12 @@ export type WorkspaceAssetItem = {
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined || raw === '') return fallback
   try {
-    return JSON.parse(String(raw)) as T
+    const parsed = JSON.parse(String(raw))
+    if (parsed === null || parsed === undefined) return fallback
+    if (Array.isArray(fallback) && !Array.isArray(parsed)) return fallback
+    return parsed as T
   } catch {
     return fallback
   }
