@@ -16,13 +16,16 @@ function publicIdLabel(platform: string) {
   if (platform === 'xiaohongshu') return t('RedNote ID', '小红书号')
   return t('Public ID', '公开 ID')
 }
-export function profileMetrics(details?: Sample['details']) {
+export function profileMeasures() {
   return [
-    [t('Followers', '粉丝'), details?.followers],
-    [t('Following', '关注'), details?.following],
-    [t('Likes received', '获赞'), details?.likes],
-    [t('Posts', '作品'), details?.posts]
-  ]
+    ['followers', t('Followers', '粉丝')],
+    ['following', t('Following', '关注')],
+    ['likes', t('Likes received', '获赞')],
+    ['posts', t('Posts', '作品')]
+  ] as const
+}
+export function profileMetrics(details?: Sample['details']) {
+  return profileMeasures().map(([key, label]) => [label, details?.[key]] as const)
 }
 function Profile({ account, sample }: { account: Account; sample: Sample | null }) {
   const locale = state((s) => s.data!.locale)

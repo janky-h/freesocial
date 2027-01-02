@@ -4,6 +4,10 @@
 
 [Development diagnostics](development-tracing.md) cover startup, dispatch, queue waits, publication steps, DSphere calls and model requests in unpackaged builds. Trace files stay in the local application profile.
 
+**Dashboard · [Account growth](data.md#dashboard-account-growth--10).** Four linked profile charts use the existing SQLite daily history query for the selected account. The default is 30 local days with 7 and 90 day options. Hover or use the arrow keys to compare dates. Counts preserve source units, missing observations leave gaps and the delta compares the inspected reading with the first available reading for that metric in range. No schema or collection changes.
+
+`pnpm build`, `pnpm lint` and `git diff --check` passed. New calculation and renderer fixtures compiled. Automated test execution remains paused at the owner's request. The desktop view has not been visually verified.
+
 **Desktop · [Settings](setup.md#desktop-settings--10).** The sidebar and native File menu open the app preferences page. The dashboard tray indicator links to the same page. Language and background tray mode use the existing SQLite preferences. Appearance keeps the existing local theme selection and supports following system changes. Schedule now focuses on scheduled work. Both READMEs describe the new navigation.
 
 `pnpm build`, `pnpm lint` and `git diff --check` passed. The renderer fixtures cover navigation, language, appearance and tray mode. Automated execution remains paused at the owner's request. The running desktop and native shortcuts have not been checked.

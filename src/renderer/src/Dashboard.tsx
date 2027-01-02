@@ -5,6 +5,7 @@ import { AccountName, DS, Logo } from './Identity'
 import { platforms } from '../../shared/catalog'
 import { Identity } from './Social'
 import type { Output } from '../../shared/api'
+import { AccountGrowth } from './AccountGrowth'
 import { profileMetrics } from './AccountCenter'
 import { SessionBadge } from './Accounts'
 import type { Account, Locale } from '../../shared/types'
@@ -810,6 +811,15 @@ export function Dashboard() {
             )}
           </small>
         </article>
+
+        {accounts.length > 0 && (
+          <AccountGrowth
+            accounts={accounts}
+            profiles={summary.profiles}
+            today={nowDate}
+            locale={locale}
+          />
+        )}
 
         {/* Tier 2: Per-Account Cards with Followers / Following / Likes received / Posts */}
         <div className="dashAccountSection">

@@ -109,3 +109,11 @@ The social runtime owns per-observation calendar records for account profiles, a
 For chart queries use one observation per local day in ascending order. Use the last accepted profile for the current account, browser binding and page. For the selected watch prefer the latest complete sample, otherwise return the latest partial sample marked as such. Use the insertion order to break ties. Never combine different reads or fill missing days. Record only actual scrapes using existing schedules and manual actions. This change neither starts a new collection schedule nor creates a chart.
 
 Additive SQLite tables reference the original observations. Backfill existing dates using this computer's local time rules at upgrade. Historical watch samples predate per-run Work IDs and comment lists, so do not invent either. Exclude unverifiable bindings from account-specific charts. Rollback can leave the additive records in place. Verify intraday selection, day boundaries, scope, restart, review and missing values.
+
+## Dashboard account growth · 1.0
+
+A solo operator can compare followers, following, likes received and posts for one account without starting a sync. The desktop dashboard owns the account picker, date range and charts. The existing social operation `account.profileDays` reads accepted SQLite samples for the current workspace, account, binding and Account Center page. No migration or new browser permission is needed.
+
+- Start with a synced account when possible. Show the platform mark and offer 7, 30 (default) and 90 local calendar days through today. Keep the selection on refresh. Support English and Simplified Chinese.
+- Use independent scales with aligned dates. Inspect a day across all four charts with a pointer or keyboard. Show original counters, the date of the reading and change from the first available value in range. Mark rounded differences as approximate and suppress differences for lower bounds. Keep zero, missing counters and days without readings distinct. Do not connect across gaps.
+- Show one point for a single reading. Explain missing history, allow retry on a read failure and offer Account Center for setup or sync. Replace the visible history on account, binding, workspace or date changes. Ignore obsolete results. Verify the daily query boundary, date math, gaps, units, navigation and refresh.

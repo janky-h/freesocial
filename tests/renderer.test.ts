@@ -1021,3 +1021,66 @@ test('Settings shares appearance and language across desktop pages', async (t) =
   await click('English')
   assert.equal(doc.documentElement.lang, 'en')
 })
+
+test('dashboard growth reads accepted daily profiles and keeps all four charts on the same date', async (t) => {
+  const { doc, q, ready, click, menu } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Growth' })).active
+    await f.call('account.add', { brand, platform: 'douyin', label: 'Other' })
+    const { id } = await f.call('account.add', { brand, platform: 'douyin', label: 'Harbor' })
+    await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
+    const insert = f.app.state.db
+      .prepare(`INSERT INTO account_profiles(brand,id,sample,instance,work_id,source,url,revision,observed_at,details,accepted)
+    VALUES(?,?,?,'desk','','dsphere-agent','https://www.douyin.com/user/self?from_tab_name=main','r1',?,?,?)`)
+    const now = new Date()
+    for (const [offset, followers, accepted] of [
+      [-12, 10, 1],
+      [-1, 12, 1],
+      [0, 15, 1],
+      [0, 19, 0]
+    ] as const) {
+      insert.run(
+        brand,
+        id,
+        'sample' + followers,
+        new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 0).getTime(),
+        JSON.stringify({
+          name: 'Studio',
+          publicId: 'studio',
+          followers: String(followers),
+          following: '0',
+          likes: null,
+          posts: String(followers + 2)
+        }),
+        accepted
+      )
+    }
+  })
+  const readings = () =>
+    Array.from(doc.querySelectorAll('.growthTile strong'), (node) => node.textContent)
+  const change = () => q('.growthTile[data-metric="followers"] .dashDeltaPill').textContent
+  await ready()
+  assert(q('.growthCard .comboboxTrigger .mark'))
+  assert.equal(q('.growthCard .identity bdi').textContent, 'Harbor')
+  assert.deepEqual(readings(), ['15', '0', '—', '17'])
+  assert.equal(change(), '+5')
+  await click('7D')
+  assert.equal(change(), '+3')
+  const plot = q('.growthPlot')
+  plot.dispatchEvent(new doc.defaultView!.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+  await ready()
+  assert.deepEqual(readings(), ['12', '0', '—', '14'])
+  await click('90D')
+  assert.equal(change(), '+5')
+  await menu('locale')
+  assert.match(q('.growthCard').textContent!, /账号增长/)
+  q('.growthCard .comboboxTrigger').click()
+  await ready()
+  const other = Array.from(doc.querySelectorAll<HTMLElement>('.growthCard [role=option]')).find((b) =>
+    b.textContent?.includes('Other')
+  )
+  assert(other)
+  other.click()
+  await ready()
+  assert.equal(doc.querySelector('.growthPlot'), null)
+  assert.match(q('.growthMessage').textContent!, /同步/)
+})

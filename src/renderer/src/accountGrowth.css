@@ -1,0 +1,180 @@
+.growthCard {
+  font-variant-numeric: tabular-nums;
+}
+.growthCard .dashCardHead {
+  margin-bottom: 14px;
+}
+.growthCard .combobox {
+  width: min(240px, 100%);
+  margin-right: auto;
+}
+.growthCard .comboboxTrigger {
+  min-height: 34px;
+  padding: 5px 10px;
+}
+.growthReadout,
+.growthFooter,
+.growthMessage,
+.growthDelta,
+.growthAxis {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.growthReadout {
+  padding: 0 0 10px;
+  flex-wrap: wrap;
+}
+.growthReadout time {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 550;
+}
+.growthGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.growthTile {
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  padding: 12px 14px 8px;
+  --series: #3472d8;
+}
+.growthTile[data-metric='following'] {
+  --series: #088a82;
+}
+.growthTile[data-metric='likes'] {
+  --series: #d34d77;
+}
+.growthTile[data-metric='posts'] {
+  --series: #8459cf;
+}
+body[data-ds-dark-theme] .growthTile {
+  --series-ink: color-mix(in srgb, var(--series) 70%, white);
+}
+.growthTile h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dsw-alias-label-secondary);
+}
+.growthTile h3::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--series-ink, var(--series));
+  border-radius: 50%;
+}
+.growthTile strong {
+  display: block;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  margin: 4px 0 2px;
+}
+.growthDelta {
+  min-height: 22px;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.growthGraph {
+  display: grid;
+  grid-template-columns: fit-content(32%) minmax(0, 1fr);
+  margin-top: 10px;
+}
+.growthScale {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  padding-right: 7px;
+}
+.growthScale small {
+  line-height: 11px;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.growthPlot {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  height: 84px;
+  margin: 0 3px;
+  color: var(--series-ink, var(--series));
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+.growthPlot:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+.growthPlot svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  stroke-width: 1px;
+}
+.growthGridLines {
+  stroke: var(--dsw-alias-border-l2);
+  stroke-dasharray: 3 3;
+  fill: none;
+}
+.growthDot,
+.growthCursor {
+  position: absolute;
+  pointer-events: none;
+  background: currentColor;
+}
+.growthCursor {
+  inset-block: 0;
+  width: 1px;
+  opacity: 0.35;
+}
+.growthDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.growthDot.current {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-1);
+}
+.growthAxis,
+.growthFooter {
+  justify-content: space-between;
+}
+.growthAxis {
+  grid-column: 2;
+  margin-top: 5px;
+}
+.growthAxis small {
+  font-size: 11px;
+}
+.growthFooter {
+  margin-top: 10px;
+}
+.growthMessage {
+  padding: 18px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  justify-content: center;
+}
+@media (max-width: 1150px) {
+  .growthGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 680px) {
+  .growthGrid {
+    grid-template-columns: 1fr;
+  }
+}

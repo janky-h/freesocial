@@ -48,6 +48,8 @@ Choose public publishing or a supported platform draft, select the engine, and r
 
 ## Follow posts and trends
 
+Open **Dashboard → Account growth** and select an account to compare followers, following, likes received and posts over 7, 30 or 90 days. Hover over a chart or focus it and use the arrow keys to inspect the same day across all four charts. Each day uses the last confirmed profile sync saved locally. Gaps mean a reading was unavailable.
+
 Open **Monitors** to track a post by URL or discover posts for a connected account. Select a saved sample to compare counts over time. A failed read pauses the schedule and keeps the previous samples in SQLite.
 
 ![Post monitors showing metric changes, a likes alert and unread comments](docs/FS-001/desktop/0.6/monitors.png)
