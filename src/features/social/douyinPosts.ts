@@ -28,6 +28,13 @@ if (list && input.list && labels.some(label => label.replace(':','ï¼š').split('ï
   }
 }
 return {labels,items}`
+export const commentTextProgram = `const messageText = (node) => {
+  if (node.nodeType === 3) return node.textContent
+  if (node.nodeType !== 1 || node.matches('[hidden],[aria-hidden="true"],script,style')) return ''
+  if (node.tagName === 'IMG') return node.getAttribute('alt') || ''
+  return [...node.childNodes].map(messageText).join('')
+}
+`
 const engagement = `const doc = await page.dom()
 const roots = doc.querySelectorAll('[data-e2e="video-detail"]')
 if (roots.length !== 1) return null
@@ -41,12 +48,7 @@ const counts = ['video-player-digg','feed-comment-icon','video-player-collect','
   const controls = player.querySelectorAll('[data-e2e="' + tag + '"]')
   return controls.length === 1 ? controls[0].textContent.trim().slice(0,40) : ''
 })
-const messageText = (node) => {
-  if (node.nodeType === 3) return node.textContent
-  if (node.nodeType !== 1 || node.matches('[hidden],[aria-hidden="true"],script,style')) return ''
-  if (node.tagName === 'IMG') return node.getAttribute('alt') || ''
-  return [...node.childNodes].map(messageText).join('')
-}
+${commentTextProgram}
 const comments = []
 for (const row of root.querySelectorAll('[data-e2e="comment-list"] [data-e2e="comment-item"]')) {
   const header = row.querySelector('.comment-item-info-wrap')

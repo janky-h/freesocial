@@ -25,7 +25,7 @@ const sessions = z.object({
 const normalize = (v: string) => v.normalize('NFKC').trim().replace(/^@/, '').toLowerCase()
 const homes = new Map(platforms.map((p) => [p.id, new URL(p.home)]))
 
-function statusFor(raw: unknown, account: Account, peers: Account[]): SessionStatus {
+export function statusFor(raw: unknown, account: Account, peers: Account[]): SessionStatus {
   const parsed = sessions.safeParse(raw)
   const locals = peers.filter((p) => !p.workId)
   if (!parsed.success) {

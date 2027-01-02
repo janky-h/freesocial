@@ -162,6 +162,10 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     })
   }
 
+  if (a.purpose === 'reply' && a.commentAuthor && a.platform) {
+    details.push({ label: zh ? '回复对象' : 'Reply to', value: a.commentAuthor, platform: a.platform })
+    if (a.summary?.source) details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
+  }
   const engineDetail = resolveEngineDetail(a.engine, a.engineKey, zh)
   if (engineDetail) details.push(engineDetail)
 
@@ -182,7 +186,8 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
   }
 
   const rawPreview = a.summary?.preview ?? a.description
-  const preview = rawPreview ? stripMarkdown(rawPreview).slice(0, 600) : undefined
+  const preview =
+    a.purpose === 'reply' ? rawPreview : rawPreview ? stripMarkdown(rawPreview).slice(0, 600) : undefined
   const uniquePlatforms = targets
     ? Array.from(new Set(targets.map((item) => item.platform)))
     : a.platform
@@ -191,7 +196,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
 
   return {
     title: titles[a.purpose],
-    message: a.summary?.source || undefined,
+    message: a.commentAuthor ? undefined : a.summary?.source || undefined,
     ...(targets?.length ? { targets } : {}),
     ...(details.length ? { details } : {}),
     ...(preview ? { preview } : {}),

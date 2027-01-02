@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixtureSite } from './social-fixture.mjs'
 import { fixture, doc } from '../tests/support.ts'
-import { detect, browserSession } from '../src/features/setup/connector.ts'
+import { detect, browserSession, closeConnector } from '../src/features/setup/connector.ts'
 
 import { channels } from '../src/shared/channels.ts'
 import { platforms } from '../src/shared/catalog.ts'
@@ -71,6 +71,7 @@ for (const id of selected === 'all' ? Object.keys(matrix) : selected?.split(',')
         title: !!rule?.title
       })
       t.after(() => site.close())
+      t.after(() => closeConnector())
       const brand = (await f.call('workspace.create', { name: 'DSphere local test' })).active
       const remote = {
         accountName: 'Ferry test',

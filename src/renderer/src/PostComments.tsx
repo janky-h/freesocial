@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Check, MessageSquare, Search } from 'lucide-react'
+import { Check, MessageSquare, Reply, Search } from 'lucide-react'
 import type { Output } from '../../shared/api'
 import type { Account } from '../../shared/types'
 import { AccountName } from './Identity'
-import { accountMonitorable } from './Social'
+import { accountAutomated, accountMonitorable, CommentReply, type ReplyTarget } from './Social'
 import { call, run, state, t } from './state'
 
 type Comment = Output<'social.postComments'>[number]
@@ -19,6 +19,7 @@ export function PostComments({
   const { data, busy, socialTick } = state()
   const workspace = data!.active
   const [rows, update] = useState<Comment[]>()
+  const [reply, select] = useState<ReplyTarget>()
   const [failed, fail] = useState(false)
   const [revision, retry] = useState(0)
   const [query, search] = useState('')
@@ -156,6 +157,26 @@ export function PostComments({
                     {t('Mark read', '标为已读')}
                   </button>
                 )}
+                {row.seen !== null && row.author && accountAutomated(account) && (
+                  <button
+                    className="sm ghost"
+                    disabled={busy}
+                    onClick={() =>
+                      select({
+                        watchId: row.watch,
+                        account,
+                        url: post.url,
+                        commentKey: row.key,
+                        author: row.author,
+                        body: row.body,
+                        engine: post.engine
+                      })
+                    }
+                  >
+                    <Reply />
+                    {t('Reply', '回复')}
+                  </button>
+                )}
               </div>
               <p className="commentBody" dir="auto">
                 {row.body}
@@ -168,6 +189,13 @@ export function PostComments({
         <button className="sm ghost" onClick={() => show((n) => n + 25)}>
           {t('Show more', '显示更多')} ({visible.length - limit})
         </button>
+      )}
+      {reply && (
+        <CommentReply
+          target={reply}
+          close={() => select(undefined)}
+          refresh={() => retry((n) => n + 1)}
+        />
       )}
     </section>
   )

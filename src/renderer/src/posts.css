@@ -156,3 +156,14 @@
   display: flex;
   margin: 0 auto 16px;
 }
+
+.commentReply {
+  overflow-wrap: anywhere;
+}
+.commentReply .info p {
+  white-space: pre-wrap;
+  max-height: 9em;
+  overflow-y: auto;
+  margin: 8px 0 0;
+  user-select: text;
+}

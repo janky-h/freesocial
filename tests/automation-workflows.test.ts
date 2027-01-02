@@ -406,12 +406,19 @@ test('account discovery auto-enrolls posts, comments deduplicate across relative
           rows: [{ 作者: '小王', 评论: '很实用！', 时间: relativeTime }]
         }
       }
-      if (method === 'page.action') {
-        if (args.action === 'input') {
-          replySent = String(args.text)
-          return { success: true, contentVerified: true, revision: 'r2' }
+      if (method === 'browser.sessions.list') return { status: 'signed-in' }
+      if (method === 'page.script') {
+        const input = args.input as { stage: string; author: string; body: string; text: string }
+        assert.equal(input.author, '小王')
+        assert.equal(input.body, '很实用！')
+        if (input.stage === 'send') {
+          assert.equal(replySent, '')
+          replySent = input.text
         }
-        return { success: true }
+        const value = { open: 'opened', input: 'typed', send: 'submitted', verify: 'verified' }[
+          input.stage
+        ]
+        return { value, final: { url: currentUrl, revision: 'r3' } }
       }
       return {}
     })
@@ -457,14 +464,36 @@ test('account discovery auto-enrolls posts, comments deduplicate across relative
   assert.equal(refreshed.comments[0].seen, 0)
 
   // 3. Approved DSphere reply sends once and marks the comment read.
-  await f.call('comment.reply', {
+  const request = {
     brand,
     id: discoveredPost.id,
     commentKey: refreshed.comments[0].key,
     engine,
+    target: {
+      id: dy,
+      instance: 'ds-1',
+      workId: null,
+      postUrl: discoveredPost.url,
+      author: '小王',
+      body: '很实用！'
+    },
     text: '感谢支持！',
-    permitted: true
-  })
+    permitted: true as const
+  }
+  await assert.rejects(
+    f.call('comment.reply', { ...request, target: { ...request.target, body: 'Changed' } }),
+    /stale/
+  )
+  await assert.rejects(
+    f.call('comment.reply', { ...request, target: { ...request.target, instance: 'different' } }),
+    /stale/
+  )
+  f.ports.approve = async () => false
+  await assert.rejects(f.call('comment.reply', request), /canceled/)
+  assert.equal(replySent, '')
+  f.ports.approve = async (a) =>
+    a.purpose === 'reply' && a.commentAuthor === request.target.author && a.description === request.text
+  await f.call('comment.reply', request)
   assert.equal(replySent, '感谢支持！')
   list = await f.call('social.list', { brand })
   assert.equal(list.watches.find((w) => w.id === discoveredPost.id)!.comments[0].seen, 1)

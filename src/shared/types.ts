@@ -100,6 +100,8 @@ export type Code =
   | 'douyin-profile-required'
   | 'douyin-id-unavailable'
   | 'douyin-account-mismatch'
+  | 'reply-unconfirmed'
+  | 'reply-unavailable'
   | 'post-metrics-unavailable'
   | 'agent-unavailable'
   | 'denied'

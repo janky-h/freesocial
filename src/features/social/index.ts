@@ -52,7 +52,7 @@ import {
 import { discoveryLink, listingReading, publishedPosts, savedPostComments } from './posts'
 import { dayRange, profileDays, watchDays } from './dailyHistory'
 import { withPostOpenRecovery, waitForBoundBrowser } from './postOpen'
-import { refreshSessions } from './accountSession'
+import { refreshSessions, statusFor } from './accountSession'
 import { runDuePlatformTrend, trendOps } from './platformTrends'
 import type { AutomationBinding, JobStep, Locale, SessionStatus } from '../../shared/types'
 export type Link = {
@@ -1888,43 +1888,111 @@ export const social = {
     z.strictObject({
       ...key,
       commentKey: z.string().min(1),
+      target: boundAccount
+        .omit({ brand: true })
+        .extend({ postUrl: url, author: z.string().min(1), body: z.string().min(1) }),
       engine: engineId,
       text: z.string().trim().min(1).max(1000),
       permitted: z.literal(true)
     }),
     async (c, a) => {
       const w = watch(c, a.brand, a.id)
-      requireThat(w.kind === 'post', 'unsupported')
-      const comment = c.db
-        .prepare('SELECT author,body FROM comments WHERE watch=? AND key=?')
-        .get(w.id, a.commentKey)
-      requireThat(comment, 'forbidden')
+      const target = a.target
+      requireThat(w.kind === 'post' && w.url === target.postUrl && w.account === target.id, 'stale')
       const l = link(c, a.brand, w.account)
+      requireThat(l.instance === target.instance && (l.accountId || null) === target.workId, 'stale')
       const site = { ...c.ports.site(l), url: w.url }
       requireThat(!site.readOnly && postPath(site, w.url), 'unsupported')
+      const saved = savedPostComments(c, { ...target, brand: a.brand }, commentKey).find(
+        (row) => row.watch === w.id && row.key === a.commentKey
+      )
+      requireThat(saved && saved.author === target.author && saved.body === target.body, 'stale')
+      const current = c.db.prepare(
+        'SELECT remote_id FROM comments WHERE watch=? AND key=? AND author=? AND body=?'
+      )
+      const selected = () => current.get(w.id, a.commentKey, target.author, target.body)
+      const comment = selected()
+      requireThat(comment, 'stale')
+      const profile = l.platform === 'douyin' && !l.accountId ? readProfile(c, a.brand, w.account) : null
       const e = await engine(c, a.brand, a.engine)
+      const plan = { ...w, binding: sum(l), identity: sum(e.signature), engine: a.engine }
+      const recheck = (ctx: Context) => {
+        validate(ctx, plan)
+        const liveWatch = watch(ctx, a.brand, w.id)
+        requireThat(
+          liveWatch.kind === 'post' &&
+            liveWatch.account === w.account &&
+            liveWatch.url === w.url &&
+            selected()?.remote_id === comment.remote_id,
+          'stale'
+        )
+        if (profile)
+          requireThat(readProfile(ctx, a.brand, w.account)?.sample === profile.sample, 'stale')
+      }
+      const approval = message(l, e, site, a.text, 'reply')
       requireThat(
-        await c.ports.approve(
-          message(
-            l,
-            e,
-            site,
-            `${String(comment.author)}: ${String(comment.body).slice(0, 120)}\n→ ${a.text}`,
-            'reply'
-          )
-        ),
+        await c.ports.approve({
+          ...approval,
+          summary: { ...approval.summary, source: target.body },
+          commentAuthor: target.author
+        }),
         'canceled'
       )
       const replyId = 'reply:' + randomUUID()
       const result = await enqueue(
         c,
         { id: replyId, brand: a.brand, kind: 'reply', account: w.account, instance: l.instance },
-        (scoped) =>
-          scoped.ports.session(scoped.signal, l.instance, (run) =>
-            replyToPost({ run, decide: planner(e), site }, a.text, async () => replyId)
-          )
+        async (scoped) => {
+          recheck(scoped)
+          const { e: approved } = await live(scoped, plan)
+          if (profile)
+            await verifyDouyinSelf(
+              scoped,
+              l,
+              () => recheck(scoped),
+              profile.details.publicId,
+              undefined,
+              false
+            )
+          return scoped.ports.session(scoped.signal, l.instance, async (run) => {
+            const checkSession = async () => {
+              if (!l.accountId) {
+                const raw = await run('browser.sessions.list', { site: site.origin })
+                const peers = listAccounts(scoped.db, a.brand).filter(
+                  (row) => row.instance === l.instance && row.platform === l.platform
+                )
+                const account = peers.find((row) => row.id === w.account)
+                requireThat(account, 'stale')
+                const status = statusFor(raw, account, peers)
+                requireThat(
+                  status === 'signed-in' || (profile && status === 'browser-signed-in'),
+                  'denied'
+                )
+              }
+              recheck(scoped)
+            }
+            await checkSession()
+            return replyToPost(
+              { run, decide: planner(approved), site, signal: scoped.signal },
+              a.text,
+              async () => {
+                await live(scoped, plan)
+                await checkSession()
+                return replyId
+              },
+              {
+                author: target.author,
+                body: target.body,
+                remoteId: String(comment.remote_id || ''),
+                sender: profile?.details.name || l.label
+              }
+            )
+          })
+        }
       )
-      c.db.prepare('UPDATE comments SET seen=1 WHERE watch=? AND key=?').run(w.id, a.commentKey)
+      c.db
+        .prepare('UPDATE comments SET seen=1 WHERE watch=? AND key=? AND author=? AND body=?')
+        .run(w.id, a.commentKey, target.author, target.body)
       c.changed()
       return result
     }

@@ -62,6 +62,14 @@ const messages: Record<Code, [string, string]> = {
     'A different Douyin account is signed in. Switch to the selected account in DSphere Browser, then try again.',
     '当前登录的抖音账号与所选账号不符。请在 DSphere 浏览器中切换到所选账号后重试。'
   ],
+  'reply-unconfirmed': [
+    'Could not confirm delivery. Check this thread in DSphere before replying again.',
+    '尚未确认回复是否已发送。请先在 DSphere 中查看该评论，避免重复回复。'
+  ],
+  'reply-unavailable': [
+    'Could not verify this comment or its reply box. Refresh the post or reply directly in DSphere.',
+    '无法核实这条评论或其回复框。请刷新作品或在 DSphere 中直接回复。'
+  ],
   'post-metrics-unavailable': [
     'Weixin didn’t expose engagement on the article or a matching count in the recent posts list. Previous readings are unchanged.',
     '微信文章未显示互动数据，近期作品列表中也没有匹配的计数。已保留之前的数据。'

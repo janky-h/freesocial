@@ -293,3 +293,7 @@ When several local Douyin accounts share one signed-in default browser session a
 ## Posts · 2.0
 
 For a confirmed local Douyin account, read the ID and up to 20 published links from the self profile in the same DSphere task. Ignore unrelated menus, liked videos, recommendations and private entries. Match each video by its canonical URL and displayed video ID. Read the visible player counters and comment rows even when the initial browser observation is truncated. Save each validated page and its daily comment snapshot in SQLite. Show partial results for unavailable fields. Do not treat a play count as likes or an unnumbered button as zero.
+
+## Posts · 2.1
+
+From Post details, offer Reply beside Mark read on eligible saved comments, including previously read rows. Keep the selected post, filters and scroll position. Open a right drawer showing the sender, original author, exact comment, reply, engine and permission check. Require individual confirmation. Use the same operation from Comments Inbox. Recheck the binding, destination and exact thread before sending once through DSphere. A general post composer is never sufficient. Mark only the selected comment read upon verified success. Block unsupported, mismatched and ambiguous threads. Localize the flow in English and Simplified Chinese.

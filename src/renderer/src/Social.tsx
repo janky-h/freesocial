@@ -974,22 +974,115 @@ export function Monitors({ trend }: { trend: boolean }) {
   )
 }
 
+export type ReplyTarget = {
+  watchId: string
+  account: Account
+  url: string
+  commentKey: string
+  author: string
+  body: string
+  engine: string
+}
+
+export function CommentReply({
+  target,
+  close,
+  refresh
+}: {
+  target: ReplyTarget
+  close: () => void
+  refresh: () => void
+}) {
+  const { data, profile, busy } = state()
+  const { account } = target
+  const [engine, pick] = useState(target.engine || data?.automationBinding?.engine || profile || '')
+  const [text, edit] = useState('')
+  const [permitted, permit] = useState(false)
+  const [uncertain, lock] = useState(false)
+  const ready = useEngineReady(engine)
+  const send = () =>
+    run(async () => {
+      try {
+        await call('comment.reply', {
+          brand: brand(),
+          id: target.watchId,
+          commentKey: target.commentKey,
+          target: {
+            id: account.id,
+            instance: account.instance!,
+            workId: account.workId ?? null,
+            postUrl: target.url,
+            author: target.author,
+            body: target.body
+          },
+          engine,
+          text: text.trim(),
+          permitted: true
+        })
+      } catch (error) {
+        permit(false)
+        if (error instanceof Error && error.message === 'reply-unconfirmed') lock(true)
+        throw error
+      }
+      close()
+      refresh()
+      notify(t('Reply sent via DSphere', '已通过 DSphere 发送回复'))
+    })
+  return (
+    <Drawer
+      title={t('Reply to comment', '回复评论')}
+      close={close}
+      focus="textarea"
+      actions={
+        <button
+          className="primary"
+          disabled={busy || uncertain || !text.trim() || !ready || !permitted}
+          onClick={send}
+        >
+          <Send />
+          {t('Review reply…', '审核回复…')}
+        </button>
+      }
+    >
+      <div className="form commentReply">
+        <div className="row">
+          <small>{t('Reply as', '回复账号')}</small>
+          <AccountName account={account} />
+        </div>
+        <div className="info">
+          <AccountName account={{ ...account, label: target.author }} />
+          <p dir="auto">{target.body}</p>
+        </div>
+        <label>
+          <span className="row">
+            {t('Your reply', '回复内容')}
+            <small className="push">{text.length} / 1000</small>
+          </span>
+          <textarea
+            rows={5}
+            maxLength={1000}
+            value={text}
+            onChange={(e) => edit(e.target.value)}
+            dir="auto"
+          />
+        </label>
+        <b>{t('Reply engine', '回复引擎')}</b>
+        <EngineCombobox value={engine} onChange={pick} ariaLabel={t('Reply engine', '回复引擎')} />
+        {!!engine && !ready && (
+          <small>{t('Choose an available engine.', '请选择可用的执行引擎。')}</small>
+        )}
+        <Permit value={permitted} onChange={permit} />
+        <small>{target.url}</small>
+      </div>
+    </Drawer>
+  )
+}
+
 export function Inbox() {
-  const { data, socialTick, profile } = state()
+  const { data, socialTick } = state()
   const [summary, update] = useState<Summary>({ jobs: [], watches: [] })
   const [unreadOnly, setUnreadOnly] = useState(true)
-  const [replyTarget, setReplyTarget] = useState<{
-    watchId: string
-    account: Account
-    url: string
-    commentKey: string
-    author: string
-    body: string
-  } | null>(null)
-  const [replyText, setReplyText] = useState('')
-  const [engine, setEngine] = useState(profile || data?.automationBinding?.engine || '')
-  const [permitted, setPermitted] = useState(false)
-  const readyEngine = useEngineReady(engine)
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null)
 
   async function reload() {
     const active = brand()
@@ -1077,10 +1170,9 @@ export function Inbox() {
                       url: watch.url,
                       commentKey: comment.key,
                       author: comment.author,
-                      body: comment.body
+                      body: comment.body,
+                      engine: watch.engine
                     })
-                    setReplyText('')
-                    setPermitted(false)
                   }}
                 >
                   <Send />
@@ -1109,54 +1201,11 @@ export function Inbox() {
           </div>
         )}
         {replyTarget && (
-          <Drawer
-            title={t('Approve reply via DSphere', '审核 DSphere 评论回复')}
+          <CommentReply
+            target={replyTarget}
             close={() => setReplyTarget(null)}
-          >
-            <div className="form">
-              <AccountName account={replyTarget.account} />
-              <small>{replyTarget.url}</small>
-              <div className="info">
-                <b>{replyTarget.author}</b>
-                <p>{replyTarget.body}</p>
-              </div>
-              <label>
-                {t('Reply text', '回复内容')}
-                <textarea
-                  rows={4}
-                  maxLength={1000}
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                />
-              </label>
-              <b>{t('Publishing engine', '执行引擎')}</b>
-              <Engines id={engine} pick={setEngine} />
-              <Permit value={permitted} onChange={setPermitted} />
-              <button
-                className="primary"
-                disabled={!replyText.trim() || !readyEngine || !permitted}
-                onClick={() =>
-                  runBackground(async () => {
-                    const target = replyTarget
-                    setReplyTarget(null)
-                    await call('comment.reply', {
-                      brand: brand(),
-                      id: target.watchId,
-                      commentKey: target.commentKey,
-                      engine,
-                      text: replyText,
-                      permitted: true
-                    })
-                    await reload()
-                    notify(t('Reply sent via DSphere', '已通过 DSphere 发送回复'))
-                  })
-                }
-              >
-                <Send />
-                {t('Approve & send reply…', '批准并发送回复…')}
-              </button>
-            </div>
-          </Drawer>
+            refresh={() => void reload().catch(() => {})}
+          />
         )}
       </div>
     </section>

@@ -1,6 +1,6 @@
 import { fixtureSite } from './social-fixture.mjs'
 import assert from 'node:assert/strict'
-import { detect, browserSession } from '../src/features/setup/connector.ts'
+import { detect, browserSession, closeConnector } from '../src/features/setup/connector.ts'
 import { publish, monitor, verify } from '../src/features/social/browser.ts'
 import { planner } from '../src/features/social/engine.ts'
 const s = AbortSignal.timeout(245000),
@@ -38,4 +38,5 @@ try {
   console.log('PASS verified post, metrics, comments and trends in DSphere')
 } finally {
   site.close()
+  await closeConnector()
 }

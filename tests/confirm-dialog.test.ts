@@ -223,3 +223,27 @@ test('shared ConfirmDialog handles IPC approval while busy and replaces native c
   )
   assert.equal(nativeConfirmCalled, false)
 })
+
+test('reply approval displays the exact full reply, original comment and platform identity', () => {
+  const text = '**literal** ' + 'Long reply '.repeat(70)
+  const prompt = formatApprovalPrompt(
+    {
+      purpose: 'reply',
+      engine: 'codex',
+      target: 'Studio',
+      platform: 'douyin',
+      destination: 'https://www.douyin.com/video/123',
+      description: text,
+      commentAuthor: 'Reader',
+      summary: { source: 'First question', preview: text }
+    },
+    'en'
+  )
+  assert.equal(prompt.preview, text)
+  assert(
+    prompt.details?.some(
+      (d) => d.label === 'Reply to' && d.value === 'Reader' && d.platform === 'douyin'
+    )
+  )
+  assert(prompt.details?.some((d) => d.label === 'Comment' && d.value === 'First question'))
+})

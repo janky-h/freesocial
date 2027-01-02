@@ -213,10 +213,16 @@ export async function task<T>(
   const preview = kind === 'account' || kind === 'post' ? startPreview : undefined
   const raw = await run('page.open', {
     url: site.url,
-    ...(site.accountId ? { accountId: site.accountId } : preview ? { sessionGroup: 'default' } : {}),
+    ...(site.accountId
+      ? { accountId: site.accountId }
+      : preview || kind === 'reply'
+        ? { sessionGroup: 'default' }
+        : {}),
     taskDescription:
       operation + ' in FreeSocial at ' + site.url + '. Stop if sign-in or verification is required.',
-    ...(kind === 'post' && site.channel === 'douyin' && !site.workflowId ? { taskSpeed: 'fast' } : {}),
+    ...(kind === 'reply' || (kind === 'post' && site.channel === 'douyin' && !site.workflowId)
+      ? { taskSpeed: 'fast' }
+      : {}),
     taskKind: collect ? 'collection' : 'browser',
     taskMode: 'continue',
     taskSteps: steps,

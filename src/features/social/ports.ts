@@ -41,6 +41,7 @@ export type ApprovalTarget = {
   schedule?: string
 }
 export type Approval = {
+  commentAuthor?: string
   purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply'
   target: string
   destination: string
