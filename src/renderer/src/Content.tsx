@@ -35,10 +35,11 @@ import {
 } from './artifacts'
 import { ConfirmDialog, Drawer } from './Drawer'
 import { MarkdownView } from './MarkdownView'
-import { AgentLevelCombobox, AgentModelCombobox, CoverPresetCombobox, EngineCombobox } from './Combobox'
-import type { AgentModelsResult } from '../../features/setup/models'
-import { agentFor } from '../../shared/agents'
-import { coverPresetFor, coverRatioMatches } from '../../shared/covers'
+import { CoverPresetCombobox } from './Combobox'
+import { ChatEngineMenu } from './ChatEngineMenu'
+import { useChatChoice } from './chatChoice'
+import { LocalModel } from './Identity'
+import { coverPresetFor, coverRatioMatches, inferCoverPreset } from '../../shared/covers'
 import { Identity, useEngineReady } from './Social'
 import { brand, call, errorText, notify, openQueueComposer, refresh, run, set, state, t } from './state'
 
@@ -179,7 +180,11 @@ export function ContentLibrary() {
                         </div>
                         <div className="contentDocSubRow">
                           {c.engine && <Identity id={c.engine} />}
-                          {c.model && <span className="pill muted">{c.model}</span>}
+                          {c.model && (
+                            <span className="pill muted">
+                              <LocalModel id={c.model} />
+                            </span>
+                          )}
                           {c.excerpt && <small className="contentExcerptInline">· {c.excerpt}</small>}
                         </div>
                       </div>
@@ -290,10 +295,9 @@ function ContentChatWorkspace({
 }) {
   const { data } = state()
   const [detail, setDetail] = useState<ChatDetail | null>(null)
-  const [engine, setEngine] = useState(defaultEngine)
-  const [agentModel, setAgentModel] = useState('')
-  const [agentEffort, setAgentEffort] = useState('')
-  const [agentModelsInfo, setAgentModelsInfo] = useState<AgentModelsResult | null>(null)
+  const selection = useChatChoice(defaultEngine)
+  const { setChoice, settings } = selection
+  const { engine } = selection.choice
   const [title, setTitle] = useState('')
   const [draftMsg, setDraftMsg] = useState('')
   const [pendingMsg, setPendingMsg] = useState('')
@@ -304,6 +308,7 @@ function ContentChatWorkspace({
   const [catalogOpen, setCatalogOpen] = useState(true)
   const [catalogTab, setCatalogTab] = useState<'artifacts' | 'covers'>('artifacts')
   const [coverPreset, setCoverPreset] = useState('portrait-3x4')
+  const [composerCoverPreset, setComposerCoverPreset] = useState('')
   const [promotePreset, setPromotePreset] = useState('portrait-3x4')
   const [workingCover, setWorkingCover] = useState(false)
   const [previewArtifactId, setPreviewArtifactId] = useState('')
@@ -313,30 +318,6 @@ function ContentChatWorkspace({
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const readyEngine = useEngineReady(engine)
-  const isLocalAgent = !!agentFor(engine)
-
-  const activeModelOption = useMemo(() => {
-    if (!agentModelsInfo) return null
-    const id = agentModel || agentModelsInfo.defaultModel || ''
-    return agentModelsInfo.models.find((m) => m.id === id) || agentModelsInfo.models[0] || null
-  }, [agentModelsInfo, agentModel])
-
-  const availableLevels = activeModelOption?.levels ?? []
-  const defaultLevel =
-    (agentModelsInfo?.defaultLevel && availableLevels.some((l) => l.id === agentModelsInfo.defaultLevel)
-      ? agentModelsInfo.defaultLevel
-      : activeModelOption?.defaultLevel) || null
-
-  useEffect(() => {
-    if (
-      agentEffort &&
-      availableLevels.length > 0 &&
-      !availableLevels.some((l) => l.id === agentEffort)
-    ) {
-      setAgentEffort('')
-    }
-  }, [agentEffort, availableLevels])
-
   const messages = detail?.messages || []
   const files = detail?.files || []
   const covers = detail?.covers || []
@@ -439,11 +420,11 @@ function ContentChatWorkspace({
   useEffect(() => {
     setPreviewArtifactId('')
     setPreviewCoverId('')
+    setComposerCoverPreset('')
     if (!sessionId) {
       setDetail(null)
       setTitle('')
-      setAgentModel('')
-      setAgentEffort('')
+      setChoice({ engine: defaultEngine, model: '', effort: '' })
       return
     }
     let active = true
@@ -452,9 +433,12 @@ function ContentChatWorkspace({
         if (!active) return
         setDetail(res)
         setTitle(res.session.title)
-        if (res.session.engine) setEngine(res.session.engine)
-        setAgentModel(res.session.model || '')
-        setAgentEffort(res.session.effort || '')
+        setChoice((previous) => ({
+          engine: res.session.engine || previous.engine,
+          model: res.session.model || '',
+          effort: res.session.effort || '',
+          info: previous.info
+        }))
       })
       .catch(() => {
         if (active) notify(t('Could not load chat session', '无法加载对话内容'), true)
@@ -497,10 +481,7 @@ function ContentChatWorkspace({
         brand: brand(),
         ...(detail ? { sessionId: detail.session.id } : {}),
         ...(engine ? { engine } : {}),
-        ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
-        ...(isLocalAgent && (agentEffort || defaultLevel)
-          ? { effort: agentEffort || defaultLevel || undefined }
-          : {})
+        ...settings
       })
       if (!res) return
       setDetail(res)
@@ -529,10 +510,7 @@ function ContentChatWorkspace({
           brand: brand(),
           ...(currentSessionId ? { sessionId: currentSessionId } : {}),
           ...(engine ? { engine } : {}),
-          ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
-          ...(isLocalAgent && (agentEffort || defaultLevel)
-            ? { effort: agentEffort || defaultLevel || undefined }
-            : {}),
+          ...settings,
           name: file.name || 'file',
           mime: file.type || '',
           bytes
@@ -590,31 +568,19 @@ function ContentChatWorkspace({
     }
   }
 
-  async function generateCover() {
-    if (!detail || !readyEngine || workingCover || sending) return
-    setWorkingCover(true)
-    try {
-      const updated = await call('content.chatGenerateCover', {
-        brand: brand(),
-        sessionId: detail.session.id,
-        presetId: coverPreset,
-        engine,
-        ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
-        ...(isLocalAgent && (agentEffort || defaultLevel)
-          ? { effort: agentEffort || defaultLevel || undefined }
-          : {})
-      })
-      setDetail(updated)
-      onUpdated()
-      const created = updated.covers.find((c) => c.presetId === coverPreset)
-      if (created) openCover(created.id)
-      notify(t('Cover generated and saved', '封面已生成并保存'))
-    } catch (e) {
-      const err = errorText(e)
-      notify(err.message, err.code !== 'canceled')
-    } finally {
-      setWorkingCover(false)
+  function startCoverDesignInChat(presetId: string) {
+    const preset = coverPresetFor(presetId)
+    setCoverPreset(presetId)
+    setComposerCoverPreset(presetId)
+    if (!draftMsg.trim() && preset) {
+      setDraftMsg(
+        t(
+          `Design a ${preset.name.en} (${preset.width}×${preset.height}, ${preset.ratio}) cover for this content.`,
+          `请为本内容设计一张 ${preset.name['zh-CN']}（${preset.width}×${preset.height}，${preset.ratio}）封面。`
+        )
+      )
     }
+    requestAnimationFrame(() => inputRef.current?.focus())
   }
 
   async function promoteFileAsCover(fileId: string, presetId: string) {
@@ -667,10 +633,8 @@ function ContentChatWorkspace({
         brand: brand(),
         ...(detail ? { sessionId: detail.session.id } : {}),
         engine,
-        ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
-        ...(isLocalAgent && (agentEffort || defaultLevel)
-          ? { effort: agentEffort || defaultLevel || undefined }
-          : {}),
+        ...settings,
+        ...(composerCoverPreset ? { coverPresetId: composerCoverPreset } : {}),
         message: text
       })
       setDetail(res)
@@ -789,10 +753,20 @@ function ContentChatWorkspace({
             }}
             placeholder={
               readyEngine
-                ? t(
-                    'Describe what to write, or drop files here…',
-                    '输入你想创作的主题、修改意见，或直接拖入参考文件与素材…'
-                  )
+                ? composerCoverPreset
+                  ? (() => {
+                      const p = coverPresetFor(composerCoverPreset)
+                      return p
+                        ? t(
+                            `Describe or tune the ${p.width}×${p.height} (${p.ratio}) cover design…`,
+                            `描述或微调 ${p.width}×${p.height} (${p.ratio}) 封面设计（如标题、配色、构图）…`
+                          )
+                        : t('Describe or tune the cover design…', '描述或微调封面设计…')
+                    })()
+                  : t(
+                      'Describe what to write, or drop files here…',
+                      '输入你想创作的主题、修改意见，或直接拖入参考文件与素材…'
+                    )
                 : t(
                     'Choose a ready local agent or LLM below to start…',
                     '请先在下方选择一个就绪的本地智能体或大模型…'
@@ -816,50 +790,53 @@ function ContentChatWorkspace({
                 <Plus style={{ width: 16, height: 16 }} />
               )}
             </button>
-            <span className="ewComposerHint">
-              {t('Drop files or press Enter to send', '支持拖入文件 · Enter 发送')}
-            </span>
+            {composerCoverPreset ? (
+              <div className="composerCoverBar">
+                <CoverPresetCombobox
+                  compact
+                  placement={isHero ? 'down' : 'up'}
+                  value={composerCoverPreset}
+                  onChange={(id) => {
+                    setComposerCoverPreset(id)
+                    setCoverPreset(id)
+                  }}
+                  ariaLabel={t('Composer cover resolution', '封面分辨率规格')}
+                />
+                <button
+                  type="button"
+                  className="composerCoverClear"
+                  aria-label={t('Exit cover mode', '退出封面模式')}
+                  title={t('Exit cover mode', '退出封面模式')}
+                  onClick={() => setComposerCoverPreset('')}
+                >
+                  <X />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="sm ghost composerCoverToggle"
+                disabled={sending}
+                aria-label={t('Cover mode', '封面设计模式')}
+                title={t(
+                  'Generate and tune platform-sized covers directly in chat',
+                  '在对话中生成并反复微调适配各平台分辨率的封面'
+                )}
+                onClick={() => setComposerCoverPreset(coverPreset)}
+              >
+                <ImageIcon style={{ width: 14, height: 14 }} />
+                {t('Cover', '封面')}
+              </button>
+            )}
           </div>
           <div className="ewComposerTrailing">
-            <div className="chatEnginePicker">
-              <EngineCombobox
-                compact
-                placement={isHero ? 'down' : 'up'}
-                value={engine}
-                onChange={(id) => {
-                  if (id !== engine) {
-                    setAgentModel('')
-                    setAgentEffort('')
-                    setAgentModelsInfo(null)
-                  }
-                  setEngine(id)
-                  set({ profile: id })
-                }}
-                ariaLabel={t('Chat agent or LLM', '创作智能体或模型')}
-              />
-            </div>
-            {isLocalAgent && (
-              <div className="chatModelPicker">
-                <AgentModelCombobox
-                  agentId={engine}
-                  value={agentModel}
-                  onChange={setAgentModel}
-                  onLoaded={setAgentModelsInfo}
-                  placement={isHero ? 'down' : 'up'}
-                />
-              </div>
-            )}
-            {isLocalAgent && availableLevels.length > 0 && (
-              <div className="chatLevelPicker">
-                <AgentLevelCombobox
-                  levels={availableLevels}
-                  defaultLevel={defaultLevel}
-                  value={agentEffort}
-                  onChange={setAgentEffort}
-                  placement={isHero ? 'down' : 'up'}
-                />
-              </div>
-            )}
+            <ChatEngineMenu
+              selection={selection}
+              onChange={(choice) => {
+                setChoice(choice)
+                set({ profile: choice.engine })
+              }}
+            />
             {sending ? (
               <button
                 type="button"
@@ -1025,23 +1002,60 @@ function ContentChatWorkspace({
                         />
                         {(filesByMessage.get(m.id) || []).length > 0 && (
                           <div className="chatInlineArtifacts">
-                            {(filesByMessage.get(m.id) || []).map((f) =>
-                              f.previewUrl ? (
-                                <button
+                            {(filesByMessage.get(m.id) || []).map((f) => {
+                              const matchedPresetFromName = coverPresetFor(
+                                f.name.match(/^([a-z0-9-]+?)-(?:exec|cover|graphic)/)?.[1] || ''
+                              )
+                              const inferredPreset =
+                                matchedPresetFromName ||
+                                (f.width && f.height ? inferCoverPreset(f.width, f.height) : null) ||
+                                coverPresetFor(composerCoverPreset || coverPreset)
+                              const existingCover = covers.find((cv) => cv.name === f.name)
+                              return f.previewUrl ? (
+                                <div
                                   key={f.id}
-                                  type="button"
                                   className={
-                                    'chatInlineImageBtn' +
+                                    'chatInlineImageCard' +
                                     (previewArtifact?.id === 'file:' + f.id ? ' active' : '')
                                   }
-                                  onClick={() => openArtifact('file:' + f.id)}
                                 >
-                                  <img src={f.previewUrl} alt={f.name} className="chatInlineImage" />
-                                  <span className="chatInlineCaption">
-                                    <span>{f.name}</span>
-                                    <small>{formatArtifactSize(f.size)}</small>
-                                  </span>
-                                </button>
+                                  <button
+                                    type="button"
+                                    className="chatInlineImageBtn"
+                                    onClick={() => {
+                                      if (inferredPreset) setPromotePreset(inferredPreset.id)
+                                      openArtifact('file:' + f.id)
+                                    }}
+                                  >
+                                    <img src={f.previewUrl} alt={f.name} className="chatInlineImage" />
+                                  </button>
+                                  <div className="chatInlineFooter">
+                                    <div className="chatInlineMeta">
+                                      <span>{f.name}</span>
+                                      <small>
+                                        {f.width && f.height ? `${f.width}×${f.height} · ` : ''}
+                                        {formatArtifactSize(f.size)}
+                                      </small>
+                                    </div>
+                                    {existingCover ? (
+                                      <span className="pill ok">{t('Final cover', '已设为封面')}</span>
+                                    ) : (
+                                      inferredPreset && (
+                                        <button
+                                          type="button"
+                                          className="sm"
+                                          disabled={workingCover}
+                                          onClick={() =>
+                                            void promoteFileAsCover(f.id, inferredPreset.id)
+                                          }
+                                        >
+                                          <ImageIcon />
+                                          {t('Set as cover', '设为封面')}
+                                        </button>
+                                      )
+                                    )}
+                                  </div>
+                                </div>
                               ) : (
                                 <button
                                   key={f.id}
@@ -1062,7 +1076,7 @@ function ContentChatWorkspace({
                                   </span>
                                 </button>
                               )
-                            )}
+                            })}
                           </div>
                         )}
                       </div>
@@ -1188,7 +1202,6 @@ function ContentChatWorkspace({
                 <div className="coversPanel">
                   <div className="coversControls">
                     <CoverPresetCombobox
-                      compact
                       value={coverPreset}
                       onChange={setCoverPreset}
                       ariaLabel={t('Target cover resolution', '目标封面分辨率')}
@@ -1203,34 +1216,16 @@ function ContentChatWorkspace({
                         <Upload />
                         {t('Upload', '上传封面')}
                       </button>
-                      {workingCover ? (
-                        <button type="button" className="sm" onClick={() => window.social.cancel()}>
-                          <Square style={{ width: 11, height: 11, fill: 'currentColor' }} />
-                          {t('Stop', '停止')}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="sm primary"
-                          disabled={!detail || !readyEngine || sending}
-                          onClick={() => void generateCover()}
-                        >
-                          <Sparkles />
-                          {t('Generate', '生成封面')}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="sm primary"
+                        disabled={!detail || sending}
+                        onClick={() => startCoverDesignInChat(coverPreset)}
+                      >
+                        <Sparkles />
+                        {t('Design in chat', '在对话中生成')}
+                      </button>
                     </div>
-                    {workingCover && (
-                      <div className="chatThinking" style={{ padding: '2px 0' }}>
-                        <Loader2 className="spin" />
-                        <small>
-                          {t(
-                            `Generating ${coverPresetFor(coverPreset)?.width ?? ''}×${coverPresetFor(coverPreset)?.height ?? ''} cover…`,
-                            `正在生成 ${coverPresetFor(coverPreset)?.width ?? ''}×${coverPresetFor(coverPreset)?.height ?? ''} 封面…`
-                          )}
-                        </small>
-                      </div>
-                    )}
                   </div>
 
                   <div
@@ -1319,6 +1314,7 @@ function ContentChatWorkspace({
                   <div className="promoteCoverBar">
                     <CoverPresetCombobox
                       compact
+                      align="end"
                       value={promotePreset}
                       onChange={setPromotePreset}
                       ariaLabel={t('Cover preset for promotion', '设为封面的规格')}

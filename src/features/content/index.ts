@@ -98,6 +98,8 @@ export type SessionFile = {
   storedName: string
   mime: string
   size: number
+  width?: number
+  height?: number
   path: string
   messageId: string | null
   source: 'upload' | 'generated'
@@ -376,6 +378,11 @@ export async function readContentSession(
         const bytes = await readFile(f.path).catch(() => null)
         if (bytes) {
           f.previewUrl = `data:${f.mime};base64,${bytes.toString('base64')}`
+          const dims = parseImageDimensions(new Uint8Array(bytes), f.mime)
+          if (dims.width > 0 && dims.height > 0) {
+            f.width = dims.width
+            f.height = dims.height
+          }
           if (f.mime === 'image/svg+xml' && f.size <= MAX_TEXT_PREVIEW_BYTES) {
             f.textContent = bytes.toString('utf8')
           }
@@ -447,7 +454,12 @@ async function readAttachedTextContext(files: SessionFile[]) {
   return sections.join('\n\n')
 }
 
-async function buildChatPrompt(messages: ContentMessage[], files: SessionFile[], folderPath: string) {
+async function buildChatPrompt(
+  messages: ContentMessage[],
+  files: SessionFile[],
+  folderPath: string,
+  coverPresetIdValue?: string | null
+) {
   const history = messages.slice(-24)
   const turns = history
     .map((m) => `[${m.role === 'user' ? 'User' : 'Assistant'}]\n${m.content.trim()}`)
@@ -464,6 +476,25 @@ async function buildChatPrompt(messages: ContentMessage[], files: SessionFile[],
     : ''
 
   const textContext = files.length ? await readAttachedTextContext(files) : ''
+  const coverPreset = coverPresetIdValue ? coverPresetFor(coverPresetIdValue) : undefined
+
+  if (coverPreset) {
+    return [
+      'You are collaborating with the user in cover design mode inside a content session.',
+      `Target cover preset: ${coverPreset.id} — ${coverPreset.width}x${coverPreset.height} (${coverPreset.ratio}) for ${coverPreset.use.en}.`,
+      'Non-interactive single-pass rules: Do NOT ask clarifying questions, do NOT wait for user input, and do NOT inspect workspace files. Always follow the latest user instructions and conversation content.',
+      `- Generate or refine ONE high-impact cover image composed specifically for the ${coverPreset.ratio} (${coverPreset.width}x${coverPreset.height}) frame.`,
+      '- Call your image generation tool once immediately to produce a clean PNG/JPEG cover image (only if no image generation tool exists, output a standalone ```svg ... ``` graphic with exact viewBox="0 0 ' +
+        coverPreset.width +
+        ' ' +
+        coverPreset.height +
+        '"), then reply with a concise 1-2 sentence summary of the cover design so the user can review and tune it further.',
+      '',
+      ...(fileList ? [fileList] : []),
+      ...(textContext ? ['Attached file contents:', textContext, ''] : []),
+      turns
+    ].join('\n')
+  }
 
   return [
     'You are collaborating with the user to create and refine social media content in clean Markdown.',
@@ -1201,12 +1232,14 @@ export const content = {
       engine: engineId,
       model: optionalModel,
       effort: optionalEffort,
+      coverPresetId: coverPresetId.optional(),
       message: z.string().trim().min(1).max(80000)
     }),
     async (c, a) => {
       const model = a.model?.trim() || null
       const effort = a.effort?.trim().toLowerCase() || null
-      const e = await engine(c, a.brand, a.engine, model || undefined, effort || undefined)
+      const runEffort = a.coverPresetId && a.engine === 'codex' ? 'low' : effort
+      const e = await engine(c, a.brand, a.engine, model || undefined, runEffort || undefined)
       const now = Date.now()
       const isNewSession = !a.sessionId
       const {
@@ -1239,7 +1272,7 @@ export const content = {
       try {
         const files = listSessionFileRows(c.db, c.ports.sessionsDir, a.brand, sessionId)
         const folderPath = sessionFolder(c.ports.sessionsDir, a.brand, sessionId)
-        const prompt = await buildChatPrompt(prior, files, folderPath)
+        const prompt = await buildChatPrompt(prior, files, folderPath, a.coverPresetId)
         reply = (
           await e.ask(prompt, undefined, (artifact) => {
             collectedArtifacts.push(artifact)
@@ -1307,7 +1340,12 @@ export const content = {
           if (existingCount + added >= MAX_FILES_PER_SESSION) break
           if (!art.bytes.byteLength || art.bytes.byteLength > MAX_FILE_BYTES) continue
           const fileId = randomUUID()
-          const name = sanitizeFileName(art.name || 'artifact')
+          const ext = extname(art.name || '') || (art.mime === 'image/svg+xml' ? '.svg' : '.png')
+          const rawArtName =
+            a.coverPresetId && art.mime.startsWith('image/') && !art.name.includes(a.coverPresetId)
+              ? `${a.coverPresetId}-${art.name || `cover${ext}`}`
+              : art.name || 'artifact'
+          const name = sanitizeFileName(rawArtName)
           const storedName = `${fileId.slice(0, 8)}-${name}`
           await writeFile(join(filesDir, storedName), art.bytes, { mode: 0o600 })
           const mime = guessMime(name, art.mime)

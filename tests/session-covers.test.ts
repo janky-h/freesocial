@@ -144,16 +144,29 @@ test('content session supports per-resolution covers, promotion, generation, and
   assert(xhsCover.previewUrl?.startsWith('data:image/png;base64,'))
   assert(existsSync(xhsCover.path))
 
-  // 2. Generate a dedicated 1800x766 cover for WeChat Official Account (non-interactive + fast effort)
-  const afterGen = await f.call('content.chatGenerateCover', {
+  // 2. Generate and tune a cover directly inside chat via content.chatSend({ coverPresetId })
+  const afterChatCover = await f.call('content.chatSend', {
     brand,
     sessionId: created.session.id,
-    presetId: 'wechat-article-2x',
     engine: 'codex',
-    effort: 'high'
+    effort: 'high',
+    coverPresetId: 'wechat-article-2x',
+    message: 'Generate a 1800x766 WeChat wide cover with bold typography'
   })
   assert.equal(coverGenEffort, 'low')
   assert.match(coverGenPrompt, /Do NOT ask clarifying questions/i)
+  assert.match(coverGenPrompt, /wechat-article-2x/)
+  const wxInlineFile = afterChatCover.files.find((x) => x.name.includes('wechat-article-2x'))!
+  assert(wxInlineFile)
+  assert.equal(wxInlineFile.width, 1800)
+  assert.equal(wxInlineFile.height, 766)
+  // User tunes in chat, then finalizes the chosen iteration as the WeChat cover
+  const afterGen = await f.call('content.chatPromoteCover', {
+    brand,
+    sessionId: created.session.id,
+    fileId: wxInlineFile.id,
+    presetId: 'wechat-article-2x'
+  })
   assert.equal(afterGen.covers.length, 2)
   const wxCover = afterGen.covers.find((c) => c.presetId === 'wechat-article-2x')!
   assert(wxCover)
@@ -205,7 +218,7 @@ test('content session supports per-resolution covers, promotion, generation, and
           .name
     )
   }
-  assert.deepEqual(getAttachmentNames(wxJob.id), ['wx-cover.png'])
+  assert.deepEqual(getAttachmentNames(wxJob.id), ['wechat-article-2x-wx-cover.png'])
   assert.deepEqual(getAttachmentNames(xhsJob.id), ['xhs-poster.png'])
 
   // 4. Reject forged coverId

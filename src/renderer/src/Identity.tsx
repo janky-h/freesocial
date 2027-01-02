@@ -60,6 +60,14 @@ export function Model({ model, provider, icon }: { model?: string; provider: str
     </span>
   )
 }
+const localModelIcons = new Map(
+  providers.flatMap((p) =>
+    p.profiles.flatMap((region) => region.models.map((m) => [m.id, m.logo] as const))
+  )
+)
+export function LocalModel({ id, name = id }: { id: string; name?: string }) {
+  return <Model model={name} provider="" icon={localModelIcons.get(id)} />
+}
 export function ProfileName({ p }: { p: Profile }) {
   return (
     <span className="stack">

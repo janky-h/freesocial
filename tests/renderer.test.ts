@@ -494,6 +494,16 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   const { doc, q, enter, click, ready, f } = await desktop(
     t,
     async (f) => {
+      const brand = (await f.call('workspace.create', { name: 'Chat' })).active
+      await f.call('profile.save', {
+        brand,
+        provider: 'custom',
+        region: 'custom',
+        model: 'Local Runner',
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        protocol: 'chat-completions',
+        key: ''
+      })
       const fakeCodex = join(f.dir, 'codex')
       writeFileSync(fakeCodex, '#!/bin/sh\nexit 0\n')
       chmodSync(fakeCodex, 0o755)
@@ -555,34 +565,58 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   assert(!doc.body.textContent?.includes('Link folder'))
   assert(!doc.body.textContent?.includes('Add .md files'))
   await click('New chat')
-  q('.chatEnginePicker button[role="combobox"]').click()
+  const picker = () => q('button.chatEnginePicker')
+  async function choose(label: string) {
+    const row = Array.from(
+      doc.querySelectorAll<HTMLButtonElement>('.chatEngineMenu .comboboxOption')
+    ).find(
+      (el) =>
+        (el.querySelector('bdi')?.textContent === label &&
+          !el.textContent?.startsWith('Agent default')) ||
+        el.textContent?.trim().startsWith(label)
+    )
+    assert(row && !row.disabled, label)
+    row.click()
+    await ready()
+  }
+  assert.equal(doc.querySelectorAll('.ewComposerTrailing [aria-haspopup]').length, 1)
+  picker().click()
   await ready()
-  const codexOpt = Array.from(doc.querySelectorAll('.chatEnginePicker [role="option"]')).find((el) =>
-    el.textContent?.includes('Codex')
-  ) as HTMLButtonElement
-  assert(codexOpt)
-  codexOpt.click()
+  await choose('Codex')
+  await enter('.chatEngineMenu input', 'custom-model')
+  await choose('custom-model')
+  assert.equal(doc.querySelector('.chatEngineMenu'), null)
+  assert.match(picker().textContent!, /Codex.*custom-model/)
+  assert.doesNotMatch(picker().textContent!, /High/)
+  picker().click()
   await ready()
-  // Local agent shows its companion Model combobox populated from real local discovery
-  q('.chatModelPicker button[role="combobox"]').click()
+  await choose('Local Runner')
+  assert.equal(doc.querySelector('.chatEngineMenu'), null)
+  assert.match(picker().textContent!, /Local Runner/)
+  assert.doesNotMatch(picker().textContent!, /Codex|custom-model/)
+  picker().click()
   await ready()
-  const modelOpt = Array.from(doc.querySelectorAll('.chatModelPicker [role="option"]')).find((el) =>
-    el.textContent?.includes('GPT-6.2-Sol')
-  ) as HTMLButtonElement
-  assert(modelOpt)
-  modelOpt.click()
+  await choose('Codex')
+  await choose('GPT-6.2-Sol')
+  assert.equal(q('.chatEngineMenu').getAttribute('aria-label'), 'Reasoning level')
+  assert(!q('.chatEngineMenu').textContent?.includes('Extra high'))
+  await choose('Medium')
+  assert.equal(doc.querySelector('.chatEngineMenu'), null)
+  assert.match(picker().textContent!, /Codex.*GPT-6\.2-Sol.*Medium/)
+  assert.equal(doc.activeElement, picker())
+  picker().click()
   await ready()
-  assert.match(q('.chatModelPicker button[role="combobox"]').textContent!, /GPT-6\.2-Sol/)
-  // Reasoning level combobox appears for Codex models and lets user pick a level
-  q('.chatLevelPicker button[role="combobox"]').click()
+  await choose('Codex')
+  await choose('GPT-6.3-Astra')
+  q('.chatEngineMenu button[aria-label="Back"]').click()
   await ready()
-  const levelOpt = Array.from(doc.querySelectorAll('.chatLevelPicker [role="option"]')).find((el) =>
-    el.textContent?.includes('Medium')
-  ) as HTMLButtonElement
-  assert(levelOpt)
-  levelOpt.click()
+  assert.match(q('.chatEngineMenu [aria-current=true]').textContent!, /GPT-6\.2-Sol/)
+  q('.chatEngineMenu input').dispatchEvent(
+    new doc.defaultView!.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+  )
   await ready()
-  assert.match(q('.chatLevelPicker button[role="combobox"]').textContent!, /Medium/)
+  assert.equal(doc.querySelector('.chatEngineMenu'), null)
+  assert.match(picker().textContent!, /Codex.*GPT-6\.2-Sol.*Medium/)
   // Attach file via composer + button
   q('button[aria-label="Add files"]').click()
   await ready()
@@ -591,10 +625,16 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   q('button[aria-label="Send"]').click()
   await ready()
   assert.match(q('.chatMessages').textContent!, /Crafted together in FreeSocial chat \(99\.9%\)/)
+  const brand = (await f.call('workspace.list', {})).active
+  const [saved] = await f.call('content.chatList', { brand })
+  assert.deepEqual([saved.engine, saved.model, saved.effort], ['codex', 'gpt-6.2-sol', 'medium'])
   // Right column shows the artifact catalog list only; preview drawer stays closed until an artifact is clicked
   assert(doc.querySelector('.artifactsCatalog'))
   assert.equal(doc.querySelector('dialog[open]'), null)
-  // Second turn generates a poster image artifact: rendered inline in chat + listed in right catalog, preview drawer still closed
+  // Activate Cover mode right in the chat composer to generate & tune a poster cover in chat
+  q('button[aria-label="Cover mode"]').click()
+  await ready()
+  assert(doc.querySelector('button[role="combobox"][aria-label="Composer cover resolution"]'))
   await enter('textarea[name="chatPrompt"]', 'Design a poster')
   q('button[aria-label="Send"]').click()
   await ready()
@@ -609,13 +649,18 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   await ready()
   const previewImg = doc.querySelector<HTMLImageElement>('dialog[open] img.artifactPreviewImage')
   assert(previewImg && previewImg.src.startsWith('data:image/png;base64,'))
-  // Promote the poster directly into a platform cover slot from the preview drawer
-  await click('Set as cover')
-  // Closing the preview drawer dismisses it
+  // Closing the preview drawer, then finalizing the cover directly from the inline chat card
   q('dialog[open] button[aria-label="Close"]').click()
   await ready()
   assert.equal(doc.querySelector('dialog[open]'), null)
-  // Covers tab shows the saved platform cover
+  const inlineSetCover = Array.from(doc.querySelectorAll('.chatInlineImageCard button')).find((el) =>
+    el.textContent?.includes('Set as cover')
+  ) as HTMLButtonElement
+  assert(inlineSetCover)
+  inlineSetCover.click()
+  await ready()
+  assert.match(q('.chatInlineImageCard').textContent!, /Final cover/)
+  // Covers tab shows the finalized platform cover and offers "Design in chat"
   const coversTab = Array.from(doc.querySelectorAll('.artifactsTabGroup [role="tab"]')).find((el) =>
     el.textContent?.includes('Covers')
   ) as HTMLButtonElement
@@ -623,6 +668,7 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   coversTab.click()
   await ready()
   assert.match(q('.coversPanel').textContent!, /Portrait 3:4/)
+  assert.match(q('.coversPanel').textContent!, /Design in chat/)
   // Switch back to Artifacts tab and click Markdown draft to open its preview in the separate drawer
   const artifactsTab = Array.from(doc.querySelectorAll('.artifactsTabGroup [role="tab"]')).find((el) =>
     el.textContent?.includes('Artifacts')

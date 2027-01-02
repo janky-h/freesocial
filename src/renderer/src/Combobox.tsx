@@ -3,10 +3,8 @@ import {
   Check,
   ChevronDown,
   Code2,
-  Cpu,
   File,
   FileText,
-  Gauge,
   Globe,
   Image as ImageIcon,
   MessageSquare,
@@ -16,13 +14,12 @@ import {
   X
 } from 'lucide-react'
 import { providers, tools } from '../../shared/catalog'
-import { agentFor, SAFE_MODEL_RE } from '../../shared/agents'
+import { agentFor } from '../../shared/agents'
 import { channelFor } from '../../shared/channels'
-import { call, go, state, t } from './state'
+import { go, state, t } from './state'
 import { AccountName, DS, Model, ProfileName, Tool } from './Identity'
 import type { Account, Asset, BrowserStatus } from '../../shared/types'
 import type { ContentSessionSummary, SessionCover } from '../../features/content'
-import type { AgentModelLevel, AgentModelsResult } from '../../features/setup/models'
 import { COVER_PRESETS, coverPresetFor, platformCoverPresets } from '../../shared/covers'
 import type { SessionArtifact } from './artifacts'
 
@@ -64,32 +61,9 @@ function useComboboxDismiss(open: boolean, close: () => void) {
   return rootRef
 }
 
-export function EngineCombobox({
-  value,
-  onChange,
-  ariaLabel,
-  compact = false,
-  placement = 'down'
-}: {
-  value: string
-  onChange: (id: string) => void
-  ariaLabel?: string
-  compact?: boolean
-  placement?: 'down' | 'up'
-}) {
+export function useEngineOptions() {
   const { data, agentResults, agentScan } = state()
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const rootRef = useComboboxDismiss(open, () => setOpen(false))
-  const searchRef = useRef<HTMLInputElement>(null)
-  const listboxId = useId()
-
-  useEffect(() => {
-    if (open) searchRef.current?.focus({ preventScroll: true })
-    else setQuery('')
-  }, [open])
-
-  const options = useMemo<EngineOption[]>(() => {
+  return useMemo<EngineOption[]>(() => {
     if (!data) return []
     const local: EngineOption[] = tools.flatMap((tool) => {
       const record = agentResults?.find((r) => r.id === tool.id && r.detected)
@@ -120,6 +94,33 @@ export function EngineCombobox({
     })
     return [...local, ...models]
   }, [data, agentResults, agentScan])
+}
+
+export function EngineCombobox({
+  value,
+  onChange,
+  ariaLabel,
+  compact = false,
+  placement = 'down'
+}: {
+  value: string
+  onChange: (id: string) => void
+  ariaLabel?: string
+  compact?: boolean
+  placement?: 'down' | 'up'
+}) {
+  const { data } = state()
+  const options = useEngineOptions()
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -258,271 +259,6 @@ export function EngineCombobox({
               <Plus />
               {t('Add or manage LLM models…', '添加或管理 LLM 模型…')}
             </button>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export function AgentModelCombobox({
-  agentId,
-  value,
-  onChange,
-  onLoaded,
-  placement = 'up'
-}: {
-  agentId: string
-  value: string
-  onChange: (model: string) => void
-  onLoaded?: (info: AgentModelsResult | null) => void
-  placement?: 'down' | 'up'
-}) {
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const [info, setInfo] = useState<AgentModelsResult | null>(null)
-  const rootRef = useComboboxDismiss(open, () => setOpen(false))
-  const searchRef = useRef<HTMLInputElement>(null)
-  const listboxId = useId()
-
-  useEffect(() => {
-    let active = true
-    setInfo(null)
-    onLoaded?.(null)
-    void call('agent.models', { id: agentId })
-      .then((res) => {
-        if (!active) return
-        setInfo(res)
-        onLoaded?.(res)
-      })
-      .catch(() => {
-        if (!active) return
-        const empty: AgentModelsResult = { agentId, defaultModel: null, models: [], source: null }
-        setInfo(empty)
-        onLoaded?.(empty)
-      })
-    return () => {
-      active = false
-    }
-  }, [agentId])
-
-  useEffect(() => {
-    if (open) searchRef.current?.focus({ preventScroll: true })
-    else setQuery('')
-  }, [open])
-
-  const discovered = useMemo(() => {
-    const base = info?.models ?? []
-    if (value && !base.some((m) => m.id === value)) {
-      return [{ id: value, name: value }, ...base]
-    }
-    return base
-  }, [info, value])
-
-  const trimmed = query.trim()
-  const filtered = useMemo(() => {
-    const q = trimmed.toLowerCase()
-    if (!q) return discovered
-    return discovered.filter((m) => m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
-  }, [discovered, trimmed])
-
-  const canUseCustom =
-    !!trimmed && SAFE_MODEL_RE.test(trimmed) && !discovered.some((m) => m.id === trimmed)
-
-  const selectedOption = discovered.find((m) => m.id === value)
-  const defaultOption = info?.defaultModel
-    ? discovered.find((m) => m.id === info.defaultModel)
-    : undefined
-  const triggerLabel = value
-    ? selectedOption?.name || value
-    : defaultOption?.name || info?.defaultModel || t('Default model', '默认模型')
-
-  return (
-    <div className="combobox comboboxCompact" ref={rootRef}>
-      <button
-        type="button"
-        className="comboboxTrigger compact"
-        role="combobox"
-        aria-label={t('Model', '模型')}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        aria-controls={listboxId}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="comboboxValue">
-          <span className="identity">
-            <Cpu style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
-            <span>{triggerLabel}</span>
-          </span>
-        </span>
-        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
-      </button>
-
-      {open && (
-        <div
-          className={'comboboxMenu alignEnd' + (placement === 'up' ? ' upward' : '')}
-          role="listbox"
-          id={listboxId}
-        >
-          <label className="search comboboxSearch">
-            <Search />
-            <input
-              ref={searchRef}
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('Filter or type model ID…', '搜索或输入模型 ID…')}
-              aria-label={t('Filter or enter model ID', '搜索或输入模型 ID')}
-            />
-          </label>
-          <div className="comboboxList">
-            {!trimmed && (
-              <button
-                type="button"
-                role="option"
-                className="comboboxOption"
-                aria-selected={!value}
-                onClick={() => {
-                  onChange('')
-                  setOpen(false)
-                }}
-              >
-                <span>{t('Agent default', '跟随智能体默认')}</span>
-                <span className="comboboxMeta">
-                  {info?.defaultModel && <small>{info.defaultModel}</small>}
-                  {!value && <Check className="comboboxCheck" aria-hidden />}
-                </span>
-              </button>
-            )}
-            {filtered.map((m) => (
-              <button
-                type="button"
-                key={m.id}
-                role="option"
-                className="comboboxOption"
-                aria-selected={value === m.id}
-                onClick={() => {
-                  onChange(m.id)
-                  setOpen(false)
-                }}
-              >
-                <span>{m.name}</span>
-                <span className="comboboxMeta">
-                  {m.name !== m.id && <small>{m.id}</small>}
-                  {value === m.id && <Check className="comboboxCheck" aria-hidden />}
-                </span>
-              </button>
-            ))}
-            {canUseCustom && (
-              <button
-                type="button"
-                role="option"
-                className="comboboxOption"
-                aria-selected={value === trimmed}
-                onClick={() => {
-                  onChange(trimmed)
-                  setOpen(false)
-                }}
-              >
-                <span>
-                  {t('Use model: ', '使用模型：')}
-                  <b>{trimmed}</b>
-                </span>
-              </button>
-            )}
-            {!filtered.length && !canUseCustom && (
-              <div className="comboboxEmpty">
-                <small>
-                  {info === null
-                    ? t('Loading models…', '正在加载模型列表…')
-                    : discovered.length
-                      ? t('No matching model', '没有匹配的模型')
-                      : t(
-                          'No local model list detected on this machine. Uses agent default, or type a model ID above.',
-                          '本机未检测到该智能体的本地模型列表，将使用默认模型或在上方手动输入模型 ID。'
-                        )}
-                </small>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export function AgentLevelCombobox({
-  levels,
-  defaultLevel,
-  value,
-  onChange,
-  placement = 'up'
-}: {
-  levels: AgentModelLevel[]
-  defaultLevel?: string | null
-  value: string
-  onChange: (level: string) => void
-  placement?: 'down' | 'up'
-}) {
-  const [open, setOpen] = useState(false)
-  const rootRef = useComboboxDismiss(open, () => setOpen(false))
-  const listboxId = useId()
-
-  const activeItem = levels.find((l) => l.id === value)
-  const defaultItem = defaultLevel ? levels.find((l) => l.id === defaultLevel) : undefined
-  const triggerLabel = activeItem?.label || defaultItem?.label || value || t('Default', '默认')
-
-  return (
-    <div className="combobox comboboxCompact" ref={rootRef}>
-      <button
-        type="button"
-        className="comboboxTrigger compact"
-        role="combobox"
-        aria-label={t('Reasoning level', '推理强度')}
-        aria-expanded={open}
-        aria-haspopup="listbox"
-        aria-controls={listboxId}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <span className="comboboxValue">
-          <span className="identity">
-            <Gauge style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
-            <span>{triggerLabel}</span>
-          </span>
-        </span>
-        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
-      </button>
-
-      {open && (
-        <div
-          className={'comboboxMenu alignEnd' + (placement === 'up' ? ' upward' : '')}
-          role="listbox"
-          id={listboxId}
-        >
-          <div className="comboboxList">
-            {levels.map((lvl) => {
-              const picked = value ? value === lvl.id : defaultLevel === lvl.id
-              return (
-                <button
-                  type="button"
-                  key={lvl.id}
-                  role="option"
-                  className="comboboxOption"
-                  aria-selected={picked}
-                  title={lvl.description}
-                  onClick={() => {
-                    onChange(lvl.id)
-                    setOpen(false)
-                  }}
-                >
-                  <span>{lvl.label}</span>
-                  <span className="comboboxMeta">
-                    {defaultLevel === lvl.id && <small>{t('Default', '默认')}</small>}
-                    {picked && <Check className="comboboxCheck" aria-hidden />}
-                  </span>
-                </button>
-              )
-            })}
           </div>
         </div>
       )}
@@ -1467,11 +1203,15 @@ export function CoverPresetCombobox({
   value,
   onChange,
   compact = false,
+  placement = 'down',
+  align = 'start',
   ariaLabel
 }: {
   value: string
   onChange: (presetId: string) => void
   compact?: boolean
+  placement?: 'down' | 'up'
+  align?: 'start' | 'end'
   ariaLabel?: string
 }) {
   const { data } = state()
@@ -1533,7 +1273,15 @@ export function CoverPresetCombobox({
       </button>
 
       {open && (
-        <div className="comboboxMenu" role="listbox" id={listboxId}>
+        <div
+          className={
+            'comboboxMenu coverPresetMenu' +
+            (placement === 'up' ? ' upward' : '') +
+            (align === 'end' ? ' alignEnd' : '')
+          }
+          role="listbox"
+          id={listboxId}
+        >
           <label className="search comboboxSearch">
             <Search />
             <input
@@ -1553,7 +1301,7 @@ export function CoverPresetCombobox({
                   type="button"
                   key={p.id}
                   role="option"
-                  className="comboboxOption"
+                  className="comboboxOption coverPresetOption"
                   aria-selected={picked}
                   onClick={() => {
                     onChange(p.id)
@@ -1561,13 +1309,16 @@ export function CoverPresetCombobox({
                   }}
                 >
                   <span className="coverPresetOptionText">
-                    <span>{p.name[locale]}</span>
+                    <span className="coverPresetOptionTitle">{p.name[locale]}</span>
                     <small>{p.use[locale]}</small>
                   </span>
-                  <span className="comboboxMeta">
-                    <small>
-                      {p.width}×{p.height} · {p.ratio}
-                    </small>
+                  <span className="comboboxMeta coverPresetMeta">
+                    <span className="coverPresetSpec">
+                      <span className="coverPresetDims">
+                        {p.width}×{p.height}
+                      </span>
+                      <small className="coverPresetRatio">{p.ratio}</small>
+                    </span>
                     {picked && <Check className="comboboxCheck" aria-hidden />}
                   </span>
                 </button>

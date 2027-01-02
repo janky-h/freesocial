@@ -1135,10 +1135,6 @@ html[data-platform='darwin'] .narrow header {
   background: var(--dsw-alias-settings-card-fill);
   border-color: var(--dsw-alias-border-l3);
 }
-.chatEnginePicker {
-  flex: none;
-  max-width: 240px;
-}
 
 /* Compact ework chip trigger for model/agent picker inside composer */
 .comboboxCompact {
@@ -1179,6 +1175,16 @@ html[data-platform='darwin'] .narrow header {
   right: 0;
   min-width: 280px;
 }
+.comboboxCompact .comboboxMenu.coverPresetMenu {
+  left: 0;
+  right: auto;
+  width: 348px;
+  max-width: calc(100vw - 48px);
+}
+.comboboxCompact .comboboxMenu.coverPresetMenu.alignEnd {
+  left: auto;
+  right: 0;
+}
 .comboboxFooter {
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   padding-top: 6px;
@@ -1188,9 +1194,56 @@ html[data-platform='darwin'] .narrow header {
   justify-content: flex-start;
   color: var(--dsw-alias-label-secondary);
 }
-.chatModelPicker {
+.comboboxTrigger.compact.chatEnginePicker {
+  min-width: 0;
+  max-width: 420px;
+  gap: 7px;
+  color: var(--dsw-alias-label-primary);
+}
+.choiceDivider {
+  color: var(--dsw-alias-label-caption);
+}
+.chatEnginePicker .identity,
+.choicePath .identity {
+  white-space: nowrap;
+  gap: 6px;
+  overflow: hidden;
+}
+.chatEnginePicker bdi,
+.chatEngineMenu bdi,
+.chatEngineMenu .stack {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.chatEnginePicker .identity:first-child:not(:only-of-type),
+.choicePath .identity:first-of-type {
+  flex-shrink: 0;
+}
+.comboboxMenu.chatEngineMenu {
+  position: fixed;
+  right: auto;
+  width: min(332px, 100vw - 16px);
+  overflow-y: auto;
+}
+.chatEngineMenu .comboboxList {
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.chatEngineMenu .comboboxOption {
   flex: none;
-  max-width: 200px;
+  outline-offset: -2px;
+}
+.chatEngineMenu .comboboxOption[aria-current='true'] {
+  background: var(--dsw-specific-sidebar-nav-item-active);
+}
+.choicePath {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 /* Centered ework Hero empty state */
@@ -1407,6 +1460,8 @@ html[data-platform='darwin'] .narrow header {
   white-space: nowrap;
 }
 .ewComposerTrailing {
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   flex: none;
@@ -1517,29 +1572,87 @@ html[data-platform='darwin'] .narrow header {
   gap: 10px;
   margin-top: 2px;
 }
-.chatInlineImageBtn {
+.composerCoverToggle {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: var(--dsw-alias-label-secondary);
+}
+.composerCoverBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-state-business-tertiary);
+}
+.composerCoverClear {
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+.composerCoverClear svg {
+  width: 12px;
+  height: 12px;
+}
+.chatInlineImageCard {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 0;
-  padding: 0;
   max-width: 360px;
   border-radius: var(--dsw-radius-lg);
   border: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-1);
   overflow: hidden;
   box-shadow: var(--dsw-shadow-lv1);
-  cursor: pointer;
-  text-align: left;
   transition:
     border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out),
     box-shadow var(--ds-transition-duration-fast) var(--ds-ease-in-out);
 }
-.chatInlineImageBtn:hover,
-.chatInlineImageBtn.active {
+.chatInlineImageCard:hover,
+.chatInlineImageCard.active {
   border-color: var(--dsw-alias-border-selected);
   box-shadow: var(--dsw-shadow-lv2);
-  background: var(--dsw-alias-bg-layer-1);
+}
+.chatInlineImageBtn {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  min-height: 0;
+}
+.chatInlineImageBtn:hover {
+  background: transparent;
+}
+.chatInlineFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+.chatInlineMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.chatInlineMeta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chatInlineImage {
   display: block;
@@ -1943,18 +2056,69 @@ html[data-platform='darwin'] .narrow header {
   align-items: center;
   gap: 6px;
 }
+.coverPresetMenu .comboboxList {
+  max-height: 300px;
+}
+.coversControls .comboboxTrigger {
+  min-height: 32px;
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+.coverPresetOption {
+  height: auto;
+  min-height: 44px;
+  padding: 7px 10px;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+}
 .coverPresetOptionText {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
   text-align: left;
+}
+.coverPresetOptionTitle {
+  font-size: 13px;
+  line-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .coverPresetOptionText small {
   font-size: 11px;
+  line-height: 15px;
   color: var(--dsw-alias-label-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.coverPresetMeta {
+  gap: 8px;
+  flex: none;
+}
+.coverPresetSpec {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.coverPresetDims {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+.coverPresetRatio {
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
 }
 .queueCoverStrip {
