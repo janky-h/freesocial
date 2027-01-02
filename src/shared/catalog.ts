@@ -8,6 +8,7 @@ export type Mark = { color: string; paths?: string[]; monogram?: string }
 export const toolMarks: Record<string, Mark> = agents.logos
 export const modelMarks: Record<string, Mark> = {
   ...models.logos,
+  seedream: { color: '#7652bd', monogram: 'Sr' },
   seedance: { color: '#2465ce', monogram: 'Sd' }
 }
 export const download = 'https://work.dsphereai.com/download/index.html'

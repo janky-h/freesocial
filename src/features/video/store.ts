@@ -13,38 +13,43 @@ export function current(c: Context, a: Ref) {
   requireThat(row && row.revision === a.revision, 'stale')
   return cutSchema.parse(JSON.parse(String(row.cut)))
 }
-export function save(c: Context, a: Ref & { cut: Cut }) {
+// The caller owns the transaction so a generated image and its reference commit together.
+export function writeCut(c: Context, a: Ref & { cut: Cut }) {
   const { brand, id, revision, cut } = a
-  const result = transaction(c.db, () => {
-    const updated = Date.now()
-    if (!revision) {
-      requireThat(
-        c.db
-          .prepare('INSERT OR IGNORE INTO video_projects VALUES(?,?,1,?,?)')
-          .run(brand, id, JSON.stringify(cut), updated).changes,
-        'stale'
-      )
-    } else {
-      requireThat(
-        c.db
-          .prepare(
-            'UPDATE video_projects SET revision=revision+1,cut=?,updated=? WHERE brand=? AND id=? AND revision=?'
-          )
-          .run(JSON.stringify(cut), updated, brand, id, revision).changes,
-        'stale'
-      )
-      c.db.prepare('DELETE FROM video_sources WHERE brand=? AND project=?').run(brand, id)
-    }
-    const references = new Set(cut.shots.flatMap((s) => s.references ?? []))
-    for (const asset of new Set([...references, ...cut.shots.flatMap((s) => s.takes)])) {
-      const row = c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(brand, asset)
-      requireThat(row, 'forbidden')
-      if (references.has(asset)) requireThat(imageTypes.includes(String(row.mime)), 'video-image')
-      c.db.prepare('INSERT INTO video_sources VALUES(?,?,?)').run(brand, id, asset)
-    }
-    const ref = { brand, id, revision: revision + 1 }
-    return { ...ref, updated, cut: current(c, ref) }
-  })
+  const updated = Date.now()
+  if (!revision) {
+    requireThat(
+      c.db
+        .prepare('INSERT OR IGNORE INTO video_projects VALUES(?,?,1,?,?)')
+        .run(brand, id, JSON.stringify(cut), updated).changes,
+      'stale'
+    )
+  } else {
+    requireThat(
+      c.db
+        .prepare(
+          'UPDATE video_projects SET revision=revision+1,cut=?,updated=? WHERE brand=? AND id=? AND revision=?'
+        )
+        .run(JSON.stringify(cut), updated, brand, id, revision).changes,
+      'stale'
+    )
+    c.db.prepare('DELETE FROM video_sources WHERE brand=? AND project=?').run(brand, id)
+  }
+  const references = new Set([
+    ...(cut.characterReferences ?? []),
+    ...cut.shots.flatMap((s) => s.references ?? [])
+  ])
+  for (const asset of new Set([...references, ...cut.shots.flatMap((s) => s.takes)])) {
+    const row = c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(brand, asset)
+    requireThat(row, 'forbidden')
+    if (references.has(asset)) requireThat(imageTypes.includes(String(row.mime)), 'video-image')
+    c.db.prepare('INSERT INTO video_sources VALUES(?,?,?)').run(brand, id, asset)
+  }
+  const ref = { brand, id, revision: revision + 1 }
+  return { ...ref, updated, cut: current(c, ref) }
+}
+export function save(c: Context, a: Ref & { cut: Cut }) {
+  const result = transaction(c.db, () => writeCut(c, a))
   c.changed()
   return result
 }

@@ -51,6 +51,8 @@ export type ApprovalTarget = {
   }
 }
 export type Approval = {
+  batch?: { shot: number; description: string; image?: import('../../shared/video').ReferenceImage }[]
+  characters?: import('../../shared/video').ReferenceImage[]
   images?: import('../../shared/video').ReferenceImage[]
   commentAuthor?: string
   postSource?: 'published' | 'listing' | 'excerpt'
@@ -67,6 +69,8 @@ export type Approval = {
     | 'adapt'
     | 'storyboard'
     | 'video-take'
+    | 'video-image'
+    | 'video-batch'
   target: string
   destination: string
   description: string

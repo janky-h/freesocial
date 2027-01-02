@@ -1,3 +1,4 @@
+import type { Approval } from '../social/ports'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { operation, id, scope, briefKey, type Context } from '../../main/runtime/core/operation'
@@ -5,6 +6,7 @@ import { Issue, requireThat, transaction } from '../../main/runtime/core/storage
 import { reviewImages, imageInputs } from './references'
 import {
   seedanceRegions,
+  maxImageBytes,
   maxRequestBytes,
   type ReferenceImage,
   type VideoRegion
@@ -13,7 +15,7 @@ import { current, putVideo } from './store'
 
 const region = z.enum(['beijing', 'singapore'])
 type Connection = { region: VideoRegion; revision: number; slot: string | null }
-function connection(c: Context, brand: string): Connection {
+export function connection(c: Context, brand: string): Connection {
   return (
     (c.db.prepare('SELECT region,revision,slot FROM video_connections WHERE brand=?').get(brand) as
       Connection | undefined) ?? { region: 'beijing', revision: 0, slot: null }
@@ -115,7 +117,7 @@ async function bytes(response: Response, max: number) {
   }
   return Buffer.concat(chunks)
 }
-function client(c: Context, brand: string, config: Connection) {
+export function client(c: Context, brand: string, config: Connection) {
   const { slot, region, revision } = config
   requireThat(slot, 'video-access')
   const target = seedanceRegions[region]
@@ -129,17 +131,22 @@ function client(c: Context, brand: string, config: Connection) {
   return {
     check,
     target,
-    async request(remote: string, body?: string) {
+    async request(input: { image: string } | { take: string } | { remote: string }) {
+      const image = 'image' in input
+      const body = image ? input.image : 'take' in input ? input.take : undefined
+      const remote = 'remote' in input ? input.remote : undefined
+      const limit = image ? 4 * Math.ceil(maxImageBytes / 3) + 100_000 : 256 * 1024
       check()
       try {
         const response = await fetch(
           'https://' +
             target.host +
-            '/api/v3/contents/generations/tasks' +
-            (remote ? '/' + remoteId.parse(remote) : ''),
+            (image
+              ? '/api/v3/images/generations'
+              : '/api/v3/contents/generations/tasks' + (remote ? '/' + remoteId.parse(remote) : '')),
           {
             method: body ? 'POST' : 'GET',
-            signal: c.signal,
+            signal: AbortSignal.any([c.signal, AbortSignal.timeout(image ? 180000 : 90000)]),
             redirect: 'error',
             headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
             body
@@ -151,7 +158,7 @@ function client(c: Context, brand: string, config: Connection) {
             [400, 401, 403, 422, 429].includes(response.status) ? 'video-access' : 'video-response'
           )
         }
-        return JSON.parse((await bytes(response, 256 * 1024)).toString()) as unknown
+        return JSON.parse((await bytes(response, limit)).toString()) as unknown
       } catch (e) {
         if (e instanceof Issue) throw e
         c.signal.throwIfAborted()
@@ -197,6 +204,119 @@ async function download(raw: string, storage: string, signal: AbortSignal) {
     throw new Issue('video-response')
   }
 }
+export const generationInput = z.strictObject({
+  ...briefKey,
+  shot: z.int().min(0).max(19),
+  configRevision: z.int().positive()
+})
+export function prepareTake(c: Context, a: z.output<typeof generationInput>, reference?: string) {
+  const { brand } = a
+  const config = connection(c, brand)
+  requireThat(config.slot && config.revision === a.configRevision, 'stale')
+  const { host, model } = seedanceRegions[config.region]
+  function check() {
+    c.signal.throwIfAborted()
+    const cut = current(c, a)
+    requireThat(connection(c, brand).revision === config.revision, 'stale')
+    requireThat(
+      !c.db
+        .prepare(
+          "SELECT 1 FROM video_tasks WHERE brand=? AND project=? AND shot=? AND status IN ('unknown','queued','running')"
+        )
+        .get(brand, a.id, a.shot),
+      'duplicate'
+    )
+    return cut
+  }
+  const cut = check()
+  const shot = cut.shots[a.shot]
+  requireThat(
+    shot?.direction.trim() && shot.durationMs <= 15000 && !/(?:^|\s)--[a-z]/i.test(shot.direction)
+  )
+  const source = (value: typeof shot) =>
+    reference ? { ...value, references: [reference], referenceMode: 'reference' as const } : value
+  const reviewed = reviewImages(c.db, brand, source(shot))
+  const images = reviewed.map(({ digest, ...image }) => image)
+  const seconds = Math.max(4, Math.ceil(shot.durationMs / 1000))
+  const description =
+    shot.direction +
+    '\n\n' +
+    cut.shape +
+    ' · 720p · ' +
+    seconds +
+    ' s · ' +
+    (c.locale === 'zh-CN' ? '含声音和水印' : 'Audio and watermark on')
+
+  const approval: Approval = {
+    purpose: 'video-take',
+    images,
+    target: '',
+    engine: model,
+    model: { provider: 'seedance', model },
+    destination: host,
+    description
+  }
+  async function submit(checkpoint?: (key: string) => void) {
+    const approved = check().shots[a.shot]
+    const content = [
+      { type: 'text', text: shot.direction },
+      ...imageInputs(c.db, brand, source(approved), reviewed)
+    ]
+    const body = JSON.stringify({
+      model,
+      content,
+      ratio: cut.shape,
+      duration: seconds,
+      resolution: '720p',
+      generate_audio: true,
+      watermark: true
+    })
+    requireThat(Buffer.byteLength(body) <= maxRequestBytes, 'video-image-size')
+    const api = client(c, brand, config)
+    const key = randomUUID()
+    transaction(c.db, () => {
+      check()
+      c.db
+        .prepare(`INSERT INTO video_tasks VALUES(?,?,?,?,?,?,?,?,?,'unknown',NULL,NULL,?)`)
+        .run(
+          key,
+          brand,
+          a.id,
+          a.revision,
+          a.shot,
+          config.region,
+          shot.direction,
+          cut.shape,
+          seconds,
+          Date.now()
+        )
+      checkpoint?.(key)
+      if (images.length)
+        c.db
+          .prepare('INSERT INTO video_task_inputs(task,images) VALUES(?,?)')
+          .run(key, JSON.stringify(images))
+    })
+    // The intent is durable before the only POST. A lost response never triggers a replay.
+    try {
+      const reply = z.object({ id: remoteId }).parse(await api.request({ take: body }))
+      c.db
+        .prepare("UPDATE video_tasks SET remote=?,status='queued' WHERE brand=? AND id=?")
+        .run(reply.id, brand, key)
+    } catch (e) {
+      if (e instanceof Issue && e.code === 'video-access') {
+        c.db.prepare("UPDATE video_tasks SET status='failed' WHERE brand=? AND id=?").run(brand, key)
+        throw e
+      }
+      // Unconfirmed dispatch remains locked, including after a restart.
+    } finally {
+      c.changed()
+    }
+    requireThat(c.active === brand, 'forbidden')
+    return task(c, brand, key)
+  }
+  return { approval, submit }
+}
+
 export const seedance = {
   'video.settings': operation(z.strictObject(scope), (c, a) => settings(c, a.brand)),
   'video.key': operation(keyInput, configure),
@@ -207,109 +327,11 @@ export const seedance = {
       .map(readTask)
   ),
   'video.generate': operation(
-    z.strictObject({ ...briefKey, shot: z.int().min(0).max(19), configRevision: z.int().positive() }),
+    generationInput,
     async (c, a) => {
-      const { brand } = a
-      const config = connection(c, brand)
-      requireThat(config.slot && config.revision === a.configRevision, 'stale')
-      const { host, model } = seedanceRegions[config.region]
-      function check() {
-        c.signal.throwIfAborted()
-        const cut = current(c, a)
-        requireThat(connection(c, brand).revision === config.revision, 'stale')
-        requireThat(
-          !c.db
-            .prepare(
-              "SELECT 1 FROM video_tasks WHERE brand=? AND project=? AND shot=? AND status IN ('unknown','queued','running')"
-            )
-            .get(brand, a.id, a.shot),
-          'duplicate'
-        )
-        return cut
-      }
-      const cut = check()
-      const shot = cut.shots[a.shot]
-      requireThat(
-        shot?.direction.trim() && shot.durationMs <= 15000 && !/(?:^|\s)--[a-z]/i.test(shot.direction)
-      )
-      const reviewed = reviewImages(c.db, brand, shot)
-      const images = reviewed.map(({ digest, ...image }) => image)
-      const seconds = Math.max(4, Math.ceil(shot.durationMs / 1000))
-      const description =
-        shot.direction +
-        '\n\n' +
-        cut.shape +
-        ' · 720p · ' +
-        seconds +
-        ' s · ' +
-        (c.locale === 'zh-CN' ? '含声音和水印' : 'Audio and watermark on')
-      requireThat(
-        await c.ports.approve({
-          purpose: 'video-take',
-          images,
-          target: '',
-          engine: model,
-          model: { provider: 'seedance', model },
-          destination: host,
-          description
-        }),
-        'canceled'
-      )
-      const approved = check().shots[a.shot]
-      const content = [
-        { type: 'text', text: shot.direction },
-        ...imageInputs(c.db, brand, approved, reviewed)
-      ]
-      const body = JSON.stringify({
-        model,
-        content,
-        ratio: cut.shape,
-        duration: seconds,
-        resolution: '720p',
-        generate_audio: true,
-        watermark: true
-      })
-      requireThat(Buffer.byteLength(body) <= maxRequestBytes, 'video-image-size')
-      const api = client(c, brand, config)
-      const key = randomUUID()
-      transaction(c.db, () => {
-        check()
-        c.db
-          .prepare(`INSERT INTO video_tasks VALUES(?,?,?,?,?,?,?,?,?,'unknown',NULL,NULL,?)`)
-          .run(
-            key,
-            brand,
-            a.id,
-            a.revision,
-            a.shot,
-            config.region,
-            shot.direction,
-            cut.shape,
-            seconds,
-            Date.now()
-          )
-        if (images.length)
-          c.db
-            .prepare('INSERT INTO video_task_inputs(task,images) VALUES(?,?)')
-            .run(key, JSON.stringify(images))
-      })
-      // The intent is durable before the only POST. A lost response never triggers a replay.
-      try {
-        const reply = z.object({ id: remoteId }).parse(await api.request('', body))
-        c.db
-          .prepare("UPDATE video_tasks SET remote=?,status='queued' WHERE brand=? AND id=?")
-          .run(reply.id, brand, key)
-      } catch (e) {
-        if (e instanceof Issue && e.code === 'video-access') {
-          c.db.prepare("UPDATE video_tasks SET status='failed' WHERE brand=? AND id=?").run(brand, key)
-          throw e
-        }
-        // Unconfirmed dispatch remains locked, including after a restart.
-      } finally {
-        c.changed()
-      }
-      requireThat(c.active === brand, 'forbidden')
-      return task(c, brand, key)
+      const plan = prepareTake(c, a)
+      requireThat(await c.ports.approve(plan.approval), 'canceled')
+      return plan.submit()
     },
     { timeoutMs: 90000 }
   ),
@@ -321,7 +343,7 @@ export const seedance = {
       requireThat(config.region === job.region && config.slot, 'video-access')
       requireThat(job.remote && (job.status === 'queued' || job.status === 'running'), 'stale')
       const api = client(c, brand, config)
-      const result = statusReply.safeParse(await api.request(job.remote))
+      const result = statusReply.safeParse(await api.request({ remote: job.remote }))
       requireThat(
         result.success && result.data.id === job.remote && result.data.model === api.target.model,
         'video-response'

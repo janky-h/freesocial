@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { id, operation, scope } from '../../main/runtime/core/operation'
 import { Issue, requireThat } from '../../main/runtime/core/storage'
-import { cutLength, maxReferences } from '../../shared/video'
+import { cutLength, maxCharacterReferences, maxReferences } from '../../shared/video'
 import { engine, engineId } from '../social/engine'
 
 const text = (max: number) =>
@@ -11,6 +11,13 @@ const text = (max: number) =>
     .refine((s) => !s.includes('\0'))
 const script = text(20000)
 const shape = z.enum(['9:16', '16:9', '1:1'])
+const imageIds = (limit: number) =>
+  z
+    .array(id)
+    .min(1)
+    .max(limit)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional()
 const shot = z.strictObject({
   direction: text(600),
   caption: text(120),
@@ -26,16 +33,13 @@ export const cutSchema = z
       .refine((s) => !s.includes('\0')),
     script,
     shape,
+    characterReferences: imageIds(maxCharacterReferences),
     shots: z
       .array(
         shot
           .extend({
-            references: z
-              .array(id)
-              .min(1)
-              .max(maxReferences)
-              .refine((ids) => new Set(ids).size === ids.length)
-              .optional(),
+            imagePrompt: text(1200).optional(),
+            references: imageIds(maxReferences),
             referenceMode: z.enum(['reference', 'frames']).optional(),
             takes: z
               .array(id)

@@ -30,6 +30,7 @@ export type Ports = {
   ) => Promise<unknown>
   confirmWork: (value: string, platform: string) => Promise<boolean>
   selectFolder: () => Promise<string | undefined>
+  decodeImage?: (bytes: Buffer) => { width: number; height: number }
   selectMedia: () => Promise<string | undefined>
   selectChatFiles?: () => Promise<string[]>
   sessionsDir: string

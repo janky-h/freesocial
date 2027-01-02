@@ -245,6 +245,7 @@ app
           selectFolder: async () =>
             (await dialog.showOpenDialog(w, { properties: ['openDirectory', 'createDirectory'] }))
               .filePaths[0],
+          decodeImage: (bytes) => nativeImage.createFromBuffer(bytes).getSize(),
           selectMedia: async () =>
             (
               await dialog.showOpenDialog(w, {

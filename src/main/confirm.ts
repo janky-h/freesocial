@@ -137,6 +137,8 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         start: '确认提交这条公开内容？',
         agent: '发送文稿给本地智能体？',
         'reply-draft': '生成回复草稿？',
+        'video-batch': '批准批量生成？',
+        'video-image': '生成一张付费参考图？',
         'video-take': '生成一个付费视频片段？',
         storyboard: '生成视频分镜？',
         adapt: '用 AI 改写这条内容？',
@@ -150,6 +152,8 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         start: 'Submit this public post now?',
         agent: 'Send text to the local agent?',
         'reply-draft': 'Generate a reply draft?',
+        'video-batch': 'Approve batch generation?',
+        'video-image': 'Generate one paid reference image?',
         'video-take': 'Generate one paid video take?',
         storyboard: 'Plan a video storyboard?',
         adapt: 'Adapt this content with AI?',
@@ -213,7 +217,8 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     if (a.summary?.source) details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
   }
   const drafting = a.purpose === 'reply-draft'
-  const generating = a.purpose === 'video-take'
+  const generating =
+    a.purpose === 'video-take' || a.purpose === 'video-image' || a.purpose === 'video-batch'
   const planning = a.purpose === 'storyboard'
   const adapting = a.purpose === 'adapt' || planning || generating
   const reviewed = !!a.summary?.targets?.some((item) => item.review)
@@ -241,6 +246,83 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     })
   }
 
+  const characterUpload = a.characters?.length
+    ? zh
+      ? '每次生成图片都会上传下列角色原图（含文件元数据）、提示词及参数。请确认你有权分享这些图片。'
+      : 'Each image request uploads the character originals below, including file metadata, with the prompt and settings. Confirm you can share them.'
+    : undefined
+  a.characters?.forEach((image, index) =>
+    details.push({
+      label: (zh ? '角色参考图 ' : 'Character ref ') + (index + 1),
+      imageId: image.id,
+      value:
+        image.name +
+        ' · ' +
+        image.width +
+        ' × ' +
+        image.height +
+        ' · ' +
+        (image.size / 1e6).toFixed(2) +
+        ' MB'
+    })
+  )
+  if (a.purpose === 'video-batch' && a.batch?.length) {
+    const clips = !!a.batch[0].image
+    const count = a.batch.length
+    for (const { shot, image, description } of a.batch) {
+      details.push({
+        label: (zh ? '镜头 ' : 'Shot ') + (shot + 1),
+        imageId: image?.id,
+        value:
+          (image ? image.name + ' · ' + image.width + ' × ' + image.height + '\n' : '') + description
+      })
+    }
+    return {
+      title: clips
+        ? zh
+          ? `生成 ${count} 个付费片段？`
+          : `Generate ${count} paid ${count === 1 ? 'clip' : 'clips'}?`
+        : zh
+          ? `生成 ${count} 张付费参考图？`
+          : `Generate ${count} paid ${count === 1 ? 'image' : 'images'}?`,
+      message:
+        a.description +
+        ' · ' +
+        (clips
+          ? zh
+            ? '每个镜头只上传下方对应的原图（含元数据）及镜头描述和参数。'
+            : 'Each clip uses only its listed original image, including metadata, with the direction and settings shown.'
+          : (characterUpload ??
+              (zh
+                ? '仅发送以下图片提示词和参数。'
+                : 'Only these image prompts and settings will be sent.')) +
+            (zh ? '生成视频需要另行批准。' : ' Clips require separate approval.')),
+      details,
+      note: zh
+        ? '按次计费。停止后，已提交的请求仍可能产生费用。'
+        : 'Provider rates apply per request. Stopping does not cancel work already submitted.',
+      tone: 'primary',
+      confirmLabel: zh ? '同意计费并生成' : 'Accept charges and generate',
+      cancelLabel: zh ? '取消' : 'Cancel'
+    }
+  }
+  if (a.purpose === 'video-image')
+    return {
+      title: titles[a.purpose],
+      details,
+      message:
+        characterUpload ??
+        (zh
+          ? '仅发送下方提示词和生成参数。不会上传已有素材。'
+          : 'Only this prompt and the image settings will be sent. No assets will be uploaded.'),
+      preview: a.description,
+      note: zh
+        ? '按服务商价格计费。停止等待后仍可能产生费用。生成的图片将保存到素材库。'
+        : 'Provider rates apply even if you stop waiting. The image will be saved to Assets.',
+      tone: 'primary',
+      confirmLabel: zh ? '同意计费并生成' : 'Accept charges and generate',
+      cancelLabel: zh ? '取消' : 'Cancel'
+    }
   if (generating)
     a.images?.forEach((image, index) =>
       details.push({

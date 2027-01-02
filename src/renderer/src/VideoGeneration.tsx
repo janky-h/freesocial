@@ -5,14 +5,24 @@ import { brand, call, errorText, notify, refresh, run, state, t } from './state'
 import { Model } from './Identity'
 import { VideoConnection } from './VideoProvider'
 import type { Shot } from './VideoPreview'
+import { ReferenceGenerator } from './ReferenceGenerator'
 import { VideoReferences } from './VideoReferences'
-import { seedanceRegions, referenceLabel, maxImageBytes, maxRequestBytes } from '../../shared/video'
+import {
+  type FrameShape,
+  seedanceRegions,
+  referenceLabel,
+  maxImageBytes,
+  maxRequestBytes
+} from '../../shared/video'
 
 type Job = Output<'video.tasks'>[number]
 export function VideoGeneration({
   id,
   index,
   shot,
+  shape,
+  characterCount,
+  onImage,
   update,
   save,
   choose
@@ -20,6 +30,9 @@ export function VideoGeneration({
   id: string
   index: number
   shot: Shot
+  shape: FrameShape
+  characterCount: number
+  onImage: (result: Output<'video.generateImage'>) => Promise<void>
   update: (patch: Partial<Shot>) => void
   save: () => Promise<number>
   choose: (asset: string) => void
@@ -119,6 +132,17 @@ export function VideoGeneration({
         <VideoConnection onLoad={configure} />
       </div>
       <VideoReferences key={index} shot={shot} update={update} />
+      <ReferenceGenerator
+        id={id}
+        index={index}
+        shot={shot}
+        shape={shape}
+        characterCount={characterCount}
+        config={config}
+        update={update}
+        save={save}
+        onImage={onImage}
+      />
       {oversized && (
         <small role="alert">
           {t(
@@ -132,12 +156,13 @@ export function VideoGeneration({
           <Sparkles />
           {t('Save & generate take', '保存并生成片段')}
         </button>
+        <Model provider="seedance" model="Seedance 2.0" />
         <small>
           {seconds > 15
             ? t('Shorten the shot to 15 s or less.', '请将镜头缩短到 15 秒以内。')
             : refs.length
               ? t(
-                  `Direction + ${refs.length} image(s) · ${seconds} s · 720p · Charges apply`,
+                  `Direction + ${refs.length} ${refs.length === 1 ? 'image' : 'images'} · ${seconds} s · 720p · Charges apply`,
                   `镜头描述 + ${refs.length} 张图片 · ${seconds} 秒 · 720p · 需付费`
                 )
               : t(

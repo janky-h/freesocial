@@ -8,6 +8,8 @@ import { cutLength, subtitles } from '../../shared/video'
 import { encode, videoTools } from './encode'
 import { cutSchema, planVideo } from './storyboard'
 import { current, putVideo, save } from './store'
+import { batch } from './batch'
+import { seedream } from './seedream'
 import { seedance } from './seedance'
 
 type Run = { brand: string; runId: string; stop: AbortController; completed: number }
@@ -19,6 +21,8 @@ function runFor(c: Context, brand: string, runId: string) {
 const request = z.strictObject({ ...scope, runId: id })
 export const video = {
   ...seedance,
+  ...seedream,
+  ...batch,
   'video.plan': planVideo,
   'video.save': operation(
     z.strictObject({ ...scope, id, revision: z.int().nonnegative(), cut: cutSchema }),

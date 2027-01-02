@@ -13,6 +13,8 @@ import {
   Search,
   X
 } from 'lucide-react'
+import { AssetThumbnail } from './AssetThumbnail'
+import { maxImageBytes } from '../../shared/video'
 import { platforms, providers, tools } from '../../shared/catalog'
 import { agentFor } from '../../shared/agents'
 import { channelFor } from '../../shared/channels'
@@ -655,17 +657,38 @@ export function AccountMultiCombobox({
   )
 }
 
+// Only read image bytes for options visible in the scrollable library menu.
+function ImageOption({ id }: { id: string }) {
+  const element = useRef<HTMLSpanElement>(null)
+  const [visible, show] = useState(false)
+  useEffect(() => {
+    if (!window.IntersectionObserver) return
+    const observer = new IntersectionObserver(([entry]) => show(entry.isIntersecting))
+    observer.observe(element.current!)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <span className="imageOption" ref={element} aria-hidden>
+      {visible ? <AssetThumbnail id={id} /> : <ImageIcon />}
+    </span>
+  )
+}
+
 export function MediaMultiCombobox({
   assets,
   values,
   onChange,
   imagesOnly = false,
+  label,
+  upward = imagesOnly,
   max = 12
 }: {
   assets: Asset[]
   values: string[]
   onChange: (ids: string[]) => void
   imagesOnly?: boolean
+  label?: string
+  upward?: boolean
   max?: number
 }) {
   const [open, setOpen] = useState(false)
@@ -707,7 +730,9 @@ export function MediaMultiCombobox({
         type="button"
         className="comboboxTrigger comboboxMultiTrigger"
         role="combobox"
-        aria-label={imagesOnly ? t('Reference images', '参考图片') : t('Attached media', '已附加素材')}
+        aria-label={
+          label ?? (imagesOnly ? t('Reference images', '参考图片') : t('Attached media', '已附加素材'))
+        }
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
@@ -760,7 +785,7 @@ export function MediaMultiCombobox({
 
       {open && (
         <div
-          className={imagesOnly ? 'comboboxMenu upward' : 'comboboxMenu'}
+          className={upward ? 'comboboxMenu upward' : 'comboboxMenu'}
           role="listbox"
           aria-multiselectable="true"
           id={listboxId}
@@ -801,7 +826,7 @@ export function MediaMultiCombobox({
                     <span className={'comboboxBox' + (picked ? ' checked' : '')} aria-hidden>
                       {picked && <Check />}
                     </span>
-                    <Paperclip />
+                    {imagesOnly && m.size < maxImageBytes ? <ImageOption id={m.id} /> : <Paperclip />}
                     <span>{m.name}</span>
                   </span>
                   <span className="comboboxMeta">

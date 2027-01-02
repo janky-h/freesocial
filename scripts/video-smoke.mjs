@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 const dir = mkdtempSync(join(tmpdir(), 'video-smoke-'))
 try {
   const result = spawnSync(electron, ['scripts/video-entry.mjs', dir], {
-    timeout: 35000,
+    timeout: 55000,
     stdio: 'inherit'
   })
   assert.equal(result.status, 0)

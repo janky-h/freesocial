@@ -62,6 +62,10 @@ const messages: Record<Code, [string, string]> = {
     'Choose a valid PNG, JPEG or WebP. Each side must be 300–6,000 px with a width-to-height ratio of 0.4–2.5.',
     '请选择有效的 PNG、JPEG 或 WebP。宽高各为 300–6000 像素，宽高比为 0.4–2.5。'
   ],
+  'character-image': [
+    'Choose a PNG, JPEG or WebP over 14 px on each side, up to 36 megapixels, with an aspect ratio between 1:16 and 16:1.',
+    '请选择宽高均大于 14 像素、总像素不超过 3600 万、宽高比在 1:16 至 16:1 之间的 PNG、JPEG 或 WebP 图片。'
+  ],
   'video-image-size': [
     'Use images under 30 MB each. The whole encoded request must fit within 64 MB. Remove an image or use smaller files.',
     '每张图片须小于 30 MB，编码后的请求总量不能超过 64 MB。请移除图片或使用较小的文件。'
@@ -69,6 +73,10 @@ const messages: Record<Code, [string, string]> = {
   'video-access': [
     'Check the regional API key, model access and quota in Video models.',
     '请在视频模型设置中检查区域、密钥、模型权限和额度。'
+  ],
+  'image-uncertain': [
+    'No verified image was saved. Check the provider’s generation and billing records before trying again.',
+    '未能保存经验证的图片。请先在服务商控制台核对生成及计费记录。'
   ],
   'video-response': [
     'Could not verify the video task or media. Check the task again without submitting a new request.',

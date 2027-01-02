@@ -20,3 +20,21 @@ The operator can configure a workspace video key in Agents & models or within a 
 A creator can choose ordered image references from the active workspace library separately for each shot. Default to visual guidance with up to nine images. Offer an explicit frame mode for one opening image or an opening and closing pair. No images keeps text-only generation. Show searchable choices, order, previews, removal, limits, empty and invalid states, and a bilingual upload disclosure.
 
 Saving, reopening, moving a shot and selecting a generated take preserve that shot's references. Referenced assets cannot be deleted. Approval identifies the originals to send, their roles, the prompt, provider destination and possible charge. Never send a take or another shot's images implicitly. A denied approval, stale revision, invalid image or excessive request stops before submission. Verify both regional payloads using local fixtures, plus saved selection, legacy projects and the offline render path. No live task is authorized.
+
+## 1.3 · Generate a shot reference
+
+From any shot, edit a still-image prompt that defaults to its direction. Show the regional key setup, frame size and price warning. Review the exact prompt before authorizing one watermarked Seedream 4.5 image. Send no library images, script or captions. Save the verified original to the active workspace library and append it to the saved shot when space permits. A full shot keeps its existing images and the result goes to Assets only. Preview and reorder the result like any other reference. Video submission still requires its own approval.
+
+Accept when both languages cover missing access, editing, review, waiting, declined, saved, rejected and uncertain states. Verify legacy projects, per-shot isolation, restart, stale saves, cancellation, duplicate suppression, malformed responses and reuse for video with local fixtures. No live charges are authorized.
+
+## 1.4 · Batch generation
+
+In a Video Studio drawer, generate one Seedream image for every shot, then review the actual images together before generating one Seedance clip per shot. A separate approval covers the exact remaining requests for each stage. Show counts, prompts, size, durations, destination and potential charges. Use only the corresponding batch image as visual guidance. Keep existing selections and save outputs in Assets. Let the operator use the finished clips together.
+
+Cover empty, missing key, invalid shot, ready, waiting, partial, uncertain, stale and completed states in English and Simplified Chinese. Stop and resume without repeating saved work. Show each shot's status. Reopening is offline. Require a fresh approval for additional spending. Verify matching, interruption, restart, stale changes and complete playback with local fixtures. No live generation.
+
+## 1.5 · Character references
+
+Choose up to 14 images from the active workspace library once per video. Preview, order, remove and save them independently of shot references. Keep the selection when rebuilding the storyboard, moving shots and reopening the project. Use the same originals and an explicit appearance consistency instruction for each approved Seedream shot, including batch generation and resume. Show the full prompt, shared originals, upload frequency and potential charges before sending anything. Visual consistency remains model-dependent.
+
+Empty selections keep text-only behavior. Never silently add character originals to video requests or local takes. Verify bilingual controls, workspace isolation, source protection, size and format limits, cancellation, changed inputs, batch integrity and backward compatibility with older projects.

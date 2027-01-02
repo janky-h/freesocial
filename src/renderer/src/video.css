@@ -129,6 +129,14 @@
     max-width: 100%;
   }
 }
+.characterRefs {
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  padding-bottom: 12px;
+}
+.characterRefs .cutTop > .row {
+  max-width: 100%;
+}
+.characterRefs,
 .videoRefs {
   display: grid;
   gap: 8px;
@@ -160,6 +168,22 @@
   display: block;
   flex: none;
 }
+.videoRef .referencePreview {
+  height: auto;
+  cursor: zoom-in;
+}
+.videoRef.expanded {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+}
+.videoRef.expanded .referencePreview {
+  width: 100%;
+  cursor: zoom-out;
+}
+.videoRef.expanded .assetThumbnail {
+  width: 100%;
+  height: min(48vh, 480px);
+}
 .videoRef small {
   white-space: nowrap;
   overflow: hidden;
@@ -175,4 +199,38 @@
   width: 112px;
   height: 80px;
   margin-bottom: 4px;
+}
+.batchSteps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 16px;
+}
+.batchSteps > div {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  grid-template-rows: auto auto 1fr auto;
+}
+.batchRows .quietRowMain {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.comboboxOption:has(.imageOption) {
+  min-height: 56px;
+}
+.imageOption {
+  display: grid;
+  place-items: center;
+  flex: none;
+  overflow: hidden;
+}
+.imageOption,
+.imageOption .assetThumbnail {
+  width: 44px;
+  height: 44px;
+}
+.imageOption + span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

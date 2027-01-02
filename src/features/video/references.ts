@@ -11,32 +11,34 @@ import {
 } from '../../shared/video'
 import type { Cut } from './storyboard'
 
-type Shot = Cut['shots'][number]
+type Source = Pick<Cut['shots'][number], 'references' | 'referenceMode'>
+type Purpose = 'video' | 'character'
 type Reviewed = ReferenceImage & { digest: string }
 
-function dimensions(bytes: Buffer, mime: string) {
+function dimensions(bytes: Buffer, mime: string, purpose: Purpose) {
+  const issue = purpose === 'character' ? 'character-image' : 'video-image'
   try {
     const { width, height, type } = imageSize(bytes)
     const expected = type === 'jpg' ? 'image/jpeg' : 'image/' + type
-    requireThat(
-      expected === mime &&
-        imageTypes.includes(mime) &&
-        width >= 300 &&
-        height >= 300 &&
-        width <= 6000 &&
-        height <= 6000 &&
-        width / height >= 0.4 &&
-        width / height <= 2.5,
-      'video-image'
-    )
+    const ratio = width / height
+    const valid =
+      purpose === 'character'
+        ? width > 14 && height > 14 && width * height <= 36_000_000 && ratio >= 1 / 16 && ratio <= 16
+        : width >= 300 &&
+          height >= 300 &&
+          width <= 6000 &&
+          height <= 6000 &&
+          ratio >= 0.4 &&
+          ratio <= 2.5
+    requireThat(expected === mime && imageTypes.includes(mime) && valid, issue)
     return { width, height }
   } catch {
-    throw new Issue('video-image')
+    throw new Issue(issue)
   }
 }
 
-// Only a committed shot chooses images. Never use take IDs, local paths or client URLs.
-export function reviewImages(db: DatabaseSync, brand: string, shot: Shot) {
+// Only the saved cut chooses images. Never use take IDs, local paths or client URLs.
+export function reviewImages(db: DatabaseSync, brand: string, shot: Source, purpose: Purpose = 'video') {
   const images = shot.references ?? []
   if (!images.length) return []
   const info = db.prepare('SELECT name,mime,length(bytes) size FROM assets WHERE brand=? AND id=?')
@@ -54,7 +56,7 @@ export function reviewImages(db: DatabaseSync, brand: string, shot: Shot) {
       name: String(row.name),
       role: imageRole(shot.referenceMode, index),
       size,
-      ...dimensions(bytes, String(row.mime)),
+      ...dimensions(bytes, String(row.mime), purpose),
       digest: createHash('sha256').update(bytes).digest('hex')
     }
     return metadata
@@ -62,7 +64,13 @@ export function reviewImages(db: DatabaseSync, brand: string, shot: Shot) {
 }
 
 // Resolve again after the operator has approved. The exact bytes never enter a task record.
-export function imageInputs(db: DatabaseSync, brand: string, shot: Shot, reviewed: Reviewed[]) {
+export function imageInputs(
+  db: DatabaseSync,
+  brand: string,
+  shot: Source,
+  reviewed: Reviewed[],
+  purpose: Purpose = 'video'
+) {
   const ids = shot.references ?? []
   requireThat(ids.length === reviewed.length, 'stale')
   return reviewed.map(({ id, role, name, digest }, i) => {
@@ -72,7 +80,7 @@ export function imageInputs(db: DatabaseSync, brand: string, shot: Shot, reviewe
     const bytes = Buffer.from(row.bytes as Uint8Array)
     const mime = String(row.mime)
     requireThat(createHash('sha256').update(bytes).digest('hex') === digest, 'stale')
-    dimensions(bytes, mime)
+    dimensions(bytes, mime, purpose)
     return {
       type: 'image_url',
       role,

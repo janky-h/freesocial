@@ -44,7 +44,14 @@ export function VideoConnection({ onLoad }: { onLoad?: (config: Config) => void 
   if (!config) return <small>{t('Loading…', '加载中…')}</small>
   return (
     <>
-      <Model provider="seedance" model="Seedance 2.0" />
+      {onLoad ? (
+        <strong>{t('Generation key', '生成密钥')}</strong>
+      ) : (
+        <>
+          <Model provider="seedance" model="Seedance 2.0" />
+          <Model provider="seedream" model="Seedream 4.5" />
+        </>
+      )}
       <small>
         {config.configured ? t('Key saved', '密钥已保存') : t('No key', '未保存密钥')} ·{' '}
         {config.region === 'beijing' ? t('Beijing', '北京') : t('Singapore', '新加坡')}
@@ -102,7 +109,7 @@ function KeySheet({
   }
   return (
     <Drawer
-      title={t('Video generation key', '视频生成密钥')}
+      title={t('Image and video generation key', '图片与视频生成密钥')}
       close={close}
       actions={
         removing ? (
@@ -120,6 +127,7 @@ function KeySheet({
       }
     >
       <Model provider="seedance" model="Seedance 2.0" />
+      <Model provider="seedream" model="Seedream 4.5" />
       {removing ? (
         <p>
           {t(
@@ -144,6 +152,7 @@ function KeySheet({
           </label>
           <small>{target.host}</small>
           <Model provider="seedance" model={target.model} />
+          <Model provider="seedream" model={target.imageModel} />
           <div className="urlRow">
             <span>{target.portal}</span>
             <button
@@ -172,8 +181,8 @@ function KeySheet({
           </label>
           <small>
             {t(
-              'Encrypted on this device for this workspace and region. Saving makes no request. Each 720p take requires approval and may incur charges.',
-              '密钥仅为此工作区和区域在本机加密保存。保存时不发起请求。每个 720p 片段需单独批准，可能产生费用。'
+              'Encrypted on this device for this workspace and region. Saving makes no request. Both models use this key. Enable access to each model you need. Each image or take requires approval and may incur charges.',
+              '密钥仅为此工作区和区域在本机加密保存。保存时不发起请求。两个模型共用此密钥，需分别开通所需模型的权限。每张图片或片段需单独批准，可能产生费用。'
             )}
           </small>
           {config.configured && region !== config.region && (

@@ -18,6 +18,8 @@ import { brand, call, errorText, notify, openCampaignFromIdea, refresh, run, sta
 import { EngineCombobox, MediaMultiCombobox } from './Combobox'
 import { useEngineCheck, when } from './campaignParts'
 import { Drawer } from './Drawer'
+import { CharacterReferences } from './VideoReferences'
+import { VideoBatch } from './VideoBatch'
 import { VideoGeneration } from './VideoGeneration'
 import { captionLayers, Monitor, type Shot, type VideoCut } from './VideoPreview'
 import './video.css'
@@ -125,7 +127,7 @@ export function VideoStudio() {
     </>
   )
 }
-type Tab = 'script' | 'shots' | 'review'
+type Tab = 'script' | 'shots' | 'batch' | 'review'
 function Editor({
   initial,
   ready,
@@ -253,6 +255,7 @@ function Editor({
   const tabs = {
     script: t('Script', '脚本'),
     shots: t('Storyboard', '分镜'),
+    batch: t('Batch generation', '批量生成'),
     review: t('Review & export', '成片与导出')
   }
   return (
@@ -339,6 +342,12 @@ function Editor({
               ? t('Give your video a title on the Script tab.', '请在脚本页填写标题。')
               : t('Check shot timing and the 120 s total limit.', '请检查镜头时长及 120 秒总时长限制。')}
           </small>
+        )}
+        {tab !== 'review' && (
+          <CharacterReferences
+            ids={cut.characterReferences}
+            change={(ids) => patch({ characterReferences: ids.length ? ids : undefined })}
+          />
         )}
         {tab === 'script' && (
           <div className="form">
@@ -430,35 +439,64 @@ function Editor({
         )}
         {tab !== 'script' && (
           <>
-            <div className="cutTimeline" aria-label={t('Shot timeline', '镜头时间线')}>
-              {shots.map((s, i) => (
+            {tab === 'batch' && shots.length > 0 && (
+              <VideoBatch
+                id={id}
+                cut={cut}
+                revision={dirty ? 0 : saved.revision}
+                valid={valid}
+                save={save}
+                sync={async () => {
+                  if (brand() !== workspace) return
+                  const fresh = (await reload())?.projects.find((p) => p.id === id)
+                  if (fresh) {
+                    remember(fresh)
+                    change(fresh.cut)
+                    ask(false)
+                  }
+                  await refresh()
+                }}
+                edit={(i) => {
+                  focus(i)
+                  select('shots')
+                }}
+                apply={(shots) => {
+                  patch({ shots })
+                  select('review')
+                }}
+              />
+            )}
+            {(tab !== 'batch' || !shots.length) && (
+              <div className="cutTimeline" aria-label={t('Shot timeline', '镜头时间线')}>
+                {shots.map((s, i) => (
+                  <button
+                    className="cutBlock"
+                    key={i}
+                    aria-pressed={i === index && tab === 'shots'}
+                    onClick={() => {
+                      focus(i)
+                      select('shots')
+                    }}
+                  >
+                    <small>
+                      #{i + 1} · {s.durationMs / 1000} s
+                    </small>
+                    <span>{s.caption || s.direction || t('Untitled', '未命名')}</span>
+                  </button>
+                ))}
                 <button
-                  className="cutBlock"
-                  key={i}
-                  aria-pressed={i === index && tab === 'shots'}
+                  disabled={shots.length >= 20}
                   onClick={() => {
-                    focus(i)
+                    patch({ shots: [...shots, blankShot()] })
+                    focus(shots.length)
                     select('shots')
                   }}
                 >
-                  <small>
-                    #{i + 1} · {s.durationMs / 1000} s
-                  </small>
-                  <span>{s.caption || s.direction || t('Untitled', '未命名')}</span>
+                  <Plus />
+                  {t('Add shot', '添加镜头')}
                 </button>
-              ))}
-              <button
-                disabled={shots.length >= 20}
-                onClick={() => {
-                  patch({ shots: [...shots, blankShot()] })
-                  focus(shots.length)
-                  select('shots')
-                }}
-              >
-                <Plus />
-                {t('Add shot', '添加镜头')}
-              </button>
-            </div>
+              </div>
+            )}
             {tab === 'shots' && shot && (
               <>
                 <ShotEditor
@@ -479,6 +517,27 @@ function Editor({
                   shot={shot}
                   update={update}
                   save={save}
+                  shape={shape}
+                  characterCount={cut.characterReferences?.length ?? 0}
+                  onImage={async ({ saved: next, name }) => {
+                    if (brand() !== workspace) return
+                    if (next) {
+                      remember({ ...next, renders: saved.renders })
+                      change(next.cut)
+                      ask(false)
+                    }
+                    await refresh()
+                    await reload()
+                    if (brand() === workspace)
+                      notify(
+                        next
+                          ? t(
+                              `Image saved to Assets and added to shot ${index + 1}.`,
+                              `图片已保存到素材库并添加到镜头 ${index + 1}。`
+                            )
+                          : t('Saved to Assets only · ', '仅保存到素材库 · ') + name
+                      )
+                  }}
                   choose={(asset) =>
                     update({ takes: [asset, ...shot.takes.filter((a) => a !== asset)], startMs: 0 })
                   }

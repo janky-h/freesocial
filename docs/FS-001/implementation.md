@@ -239,3 +239,15 @@ The Electron desktop now includes [Video Studio](../FS-004/product.md) under Con
 #### FS-004 · Image-to-video 1.2
 
 Video Studio now saves ordered library images on each shot for Seedance 2.0. Choose visual references or first and last frames. The existing per-take approval shows the original images before upload. The [integrated verification](../FS-004/verification.md#image-to-video-verification--12) covers regional request fixtures, native review and cancellation, asset isolation and offline rendering. No live generation was run.
+
+### FS-004 · Generate reference images
+
+In the desktop storyboard, **Generate reference** uses Seedream 4.5 with the existing regional video key and separate image approval. The prompt is editable per shot. Verified images are saved to the workspace asset library and attached when the shot still has room and the saved revision matches. The [operator guide and verification](../FS-004/verification.md#shot-image-verification--13) cover reuse with Seedance, recovery after an uncertain request, native macOS checks and simulated providers. The offline study is unchanged.
+
+### FS-004 · Batch generation 1.4
+
+The desktop **Batch generation** tab saves a reference image per shot, then requests separate approval to generate matching clips. Interrupted batches retain verified progress. The operator can check outstanding jobs and apply all saved clips to the cut. See the [operator steps](../FS-004/verification.md#generate-a-storyboard-in-two-stages) and [local verification](../FS-004/verification.md#batch-verification--14). The offline study is unchanged. Provider and vault fixtures were local.
+
+### FS-004 · Character references 1.5
+
+The desktop editor now saves a shared character selection from Assets. Both single-shot and batch image generation review the same ordered originals and appearance guidance. Video references remain separate. See the [workflow](../FS-004/verification.md#keep-characters-consistent-across-shots) and [verification](../FS-004/verification.md#character-verification--15). The offline study is unchanged. Local fixtures verify the requests and resulting workflow. Visual consistency still needs evaluation with live model outputs.

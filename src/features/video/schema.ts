@@ -24,6 +24,18 @@ CREATE TABLE IF NOT EXISTS video_connections(
  brand TEXT PRIMARY KEY REFERENCES brands(id) ON DELETE CASCADE,
  revision INTEGER NOT NULL, region TEXT NOT NULL CHECK(region IN ('beijing','singapore')), slot TEXT
 ) STRICT;
+CREATE TABLE IF NOT EXISTS video_batches(
+ brand TEXT NOT NULL, project TEXT NOT NULL, token TEXT NOT NULL,
+ revision INTEGER NOT NULL, items TEXT NOT NULL CHECK(json_valid(items)),
+ PRIMARY KEY(brand,project),
+ FOREIGN KEY(brand,project) REFERENCES video_projects(brand,id) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS video_image_requests(
+ id TEXT PRIMARY KEY, brand TEXT NOT NULL, project TEXT NOT NULL, revision INTEGER NOT NULL,
+ shot INTEGER NOT NULL, region TEXT NOT NULL, created INTEGER NOT NULL,
+ UNIQUE(brand,project),
+ FOREIGN KEY(brand,project) REFERENCES video_projects(brand,id) ON DELETE CASCADE
+) STRICT;
 CREATE TABLE IF NOT EXISTS video_tasks(
  id TEXT PRIMARY KEY, brand TEXT NOT NULL, project TEXT NOT NULL, revision INTEGER NOT NULL,
  shot INTEGER NOT NULL, region TEXT NOT NULL, prompt TEXT NOT NULL, shape TEXT NOT NULL,
