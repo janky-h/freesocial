@@ -101,3 +101,11 @@ CREATE INDEX latest_completed_capture ON capture_run
 For this excerpt, a page row is the durable checkpoint. Each account reference identifies one brand-scoped platform binding. Use a transaction to insert the page and its samples. Roll back the entire transaction on validation failure. For the full implementation, pair the page commit with comment and trend rows and a contiguous progress marker. Require a new run when account binding, destination contract or scope changes.
 
 **Release check**   A real fixture must prove browser acquisition, SQLite persistence, offline readback, coverage and isolation on Windows and macOS. The [verification record](verification.md) distinguishes local schema checks from that future acceptance run.
+
+## Daily history · 0.9
+
+The social runtime owns per-observation calendar records for account profiles, account discovery, posts and trends. Each scrape keeps its original timestamp and payload. Assign the local calendar day and UTC offset on this computer at collection time. Repeated observations on the same day must remain independently available. Keep each monitor run's captured comments separate from its platform-reported comment count and the mutable inbox. Preserve displayed units and missing metrics. Screenshots are transient and excluded.
+
+For chart queries use one observation per local day in ascending order. Use the last accepted profile for the current account, browser binding and page. For the selected watch prefer the latest complete sample, otherwise return the latest partial sample marked as such. Use the insertion order to break ties. Never combine different reads or fill missing days. Record only actual scrapes using existing schedules and manual actions. This change neither starts a new collection schedule nor creates a chart.
+
+Additive SQLite tables reference the original observations. Backfill existing dates using this computer's local time rules at upgrade. Historical watch samples predate per-run Work IDs and comment lists, so do not invent either. Exclude unverifiable bindings from account-specific charts. Rollback can leave the additive records in place. Verify intraday selection, day boundaries, scope, restart, review and missing values.

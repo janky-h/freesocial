@@ -8,12 +8,19 @@ import { doc as draftFixture, fixture } from './support'
 import { checkDashboardIdentity } from './dashboard-identity'
 import { saveInventory } from '../src/features/setup/inventory'
 import type { Output, Reply } from '../src/shared/api'
+import type { Event as DesktopEvent } from '../src/shared/types'
 async function desktop(
   t: TestContext,
   prepare?: (f: ReturnType<typeof fixture>) => Promise<void>,
   scan: () => Promise<Reply<Output<'agent.scan'>>> = async () => ({ ok: true, result: [] })
 ) {
-  const f = fixture(t)
+  const listeners = new Set<(event: DesktopEvent) => void>()
+  const f = fixture(t, (jobs) => {
+    for (const notify of listeners) notify({ type: 'jobs', jobs })
+  })
+  f.ports.accountSyncPreview = (event) => {
+    for (const notify of listeners) notify(event)
+  }
   await prepare?.(f)
   const dom = new JSDOM('<html><body><div id="root"></div></body></html>', {
     runScripts: 'outside-only',
@@ -25,8 +32,11 @@ async function desktop(
     social: {
       dirty: () => {},
       close: () => {},
-      cancel: () => {},
-      on: () => () => {},
+      cancel: (id?: string) => f.app.cancel(id),
+      on: (notify: (event: DesktopEvent) => void) => {
+        listeners.add(notify)
+        return () => listeners.delete(notify)
+      },
       call: (op: string, data: unknown) =>
         op === 'agent.scan' ? scan() : f.app.dispatch({ op, v: 1, data })
     }
@@ -66,6 +76,76 @@ async function desktop(
   await ready()
   return { doc, q, enter, click, ready, f }
 }
+test('both Account Center sync buttons show live steps and review in one drawer', async (t) => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { q, ready, click, doc } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Coast' })).active
+    const { id } = await f.call('account.add', { brand, platform: 'douyin', label: 'Field notes' })
+    await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
+    f.ports.detect = async () => ({ status: 'online', instances: [{ id: 'desk', name: 'Desk' }] })
+    f.ports.session = async (_, __, run) =>
+      run(async (method, args) => {
+        const page = {
+          pageContextId: 'self',
+          revision: 'r1',
+          url: 'https://www.douyin.com/user/self?from_tab_name=main'
+        }
+        if (method === 'page.open') return { ...page, url: args.url }
+        if (method === 'page.observe' && args.observationMode === 'compact') return page
+        if (method === 'page.wait') return { pageContextId: 'self', until: 'settled', outcome: 'met' }
+        if (method === 'page.visual.observe') return '/9j/2Q=='
+        if (method === 'page.observe') {
+          await gate
+          return {
+            ...page,
+            dom: {
+              content:
+                '<main><h1>Coast</h1><div>关注 0 粉丝 48</div><p>抖音号： coast_id</p><span>作品 6</span></main>'
+            }
+          }
+        }
+        return {}
+      })
+  })
+  await click('Accounts')
+  q('.accountRow').click()
+  await ready()
+  await click('Sync')
+  const drawer = q('dialog[open]')
+  assert.match(q('.syncPanel [aria-current="step"]').textContent!, /Read the profile/)
+  assert.match(drawer.textContent!, /Stop sync/)
+  assert.match(q('.syncPanel .openingPreview').textContent!, /Live/)
+  assert.equal(q('.syncPanel .openingScreen img').getAttribute('src'), 'data:image/jpeg;base64,/9j/2Q==')
+  release()
+  await ready()
+  assert.equal(q('dialog[open]'), drawer)
+  assert.match(drawer.textContent!, /Review profile/)
+  assert.doesNotMatch(q('.syncPanel .openingPreview').textContent!, /Live/)
+  assert(q('.syncPanel .openingScreen img'))
+  assert.doesNotMatch(q('.viewInner .profileTotals').textContent!, /48/)
+  await click('Discard')
+  assert.equal(doc.querySelector('dialog[open]'), null)
+  await click('Sync profile')
+  await click('Save profile')
+  assert.match(q('.syncPanel').textContent!, /Profile saved locally/)
+  await click('Done')
+  assert.match(q('.viewInner .profileTotals').textContent!, /48/)
+  await click('Set schedule')
+  assert.equal((q('dialog .syncInterval select') as HTMLSelectElement).value, '30')
+  await click('Save schedule')
+  assert.match(q('.viewInner').textContent!, /Every 30 minutes/)
+  await click('Edit schedule')
+  const select = q('dialog .syncInterval select') as HTMLSelectElement
+  select.value = '0'
+  select.dispatchEvent(new doc.defaultView!.Event('change', { bubbles: true }))
+  await ready()
+  await click('Turn off auto-sync')
+  assert.match(q('.viewInner').textContent!, /Set schedule/)
+})
+
 test('discovery restores the list without blocking navigation or opening an agent', async (t) => {
   let count = 0
   let finish!: (reply: Reply<Output<'agent.scan'>>) => void
@@ -220,6 +300,15 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   await ready()
   assert.equal(q('.viewInner h1').textContent, 'Account Center')
   assert.match(q('.centerAddress').textContent!, /creator\.xiaohongshu\.com/)
+  assert.match(q('.viewInner').textContent!, /Profile overview/)
+  assert(
+    Array.from(doc.querySelectorAll('.viewInner button')).some((b) => b.textContent?.trim() === 'Sync')
+  )
+  assert(
+    Array.from(doc.querySelectorAll('.viewInner button')).some(
+      (b) => b.textContent?.trim() === 'Sync profile'
+    )
+  )
   assert.deepEqual(actions, ['page.open', 'agent.work.finish', 'browser.sessions.list'])
   q('.viewInner button').click()
   await ready()

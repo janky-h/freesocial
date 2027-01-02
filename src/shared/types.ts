@@ -49,7 +49,7 @@ export type JobStep = {
 export type ActiveJob = {
   id: string
   brand: string
-  kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply' | 'open'
+  kind: 'publish' | 'draft' | 'verify' | 'watch' | 'discover' | 'reply' | 'open' | 'sync'
   account: string
   instance: string
   stage: 'queued' | 'running' | 'waiting-auth'
@@ -99,21 +99,14 @@ export type Code =
   | 'timeout'
   | 'canceled'
   | 'unexpected'
+export type PreviewProgress =
+  { stage: 'preview' | 'preview-unavailable' } | { stage: 'frame'; jpeg: string; at: number }
 export type OpenProgress =
   | {
-      stage:
-        | 'queued'
-        | 'detect'
-        | 'launch'
-        | 'access'
-        | 'open'
-        | 'confirm'
-        | 'preview'
-        | 'preview-unavailable'
-        | 'verify'
+      stage: 'queued' | 'detect' | 'launch' | 'access' | 'open' | 'confirm' | 'verify'
     }
   | { stage: 'verified'; status: SessionStatus }
-  | { stage: 'frame'; jpeg: string; at: number }
+  | PreviewProgress
 export type AccountOpenEvent = {
   type: 'account-open'
   brand: string
@@ -122,8 +115,13 @@ export type AccountOpenEvent = {
   jobId: string
   progress: OpenProgress
 }
+export type AccountSyncPreviewEvent = Omit<AccountOpenEvent, 'type' | 'progress'> & {
+  type: 'account-sync-preview'
+  progress: PreviewProgress
+}
 export type Event =
   | AccountOpenEvent
+  | AccountSyncPreviewEvent
   | { type: 'changed'; brand: string }
   | { type: 'jobs'; jobs: ActiveJob[] }
   | { type: 'menu'; command: 'new' | 'save' | 'export' | 'close' | 'review' | 'locale' }

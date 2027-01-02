@@ -1,3 +1,4 @@
+import { sessionLabel } from './sessionLabel'
 import { useAccountOpening } from './AccountOpening'
 import { Drawer } from './Drawer'
 import type { Account, SessionStatus } from '../../shared/types'
@@ -38,23 +39,6 @@ function capabilitiesFor(a: Account) {
   )
     return t('Publish · Monitor', '发布 · 监测')
   return t('Manual export', '仅手动导出')
-}
-
-function sessionLabel(status: SessionStatus | undefined) {
-  switch (status) {
-    case 'signed-in':
-      return t('Signed in', '已登录')
-    case 'browser-signed-in':
-      return t('Browser signed in', '浏览器已登录')
-    case 'mismatch':
-      return t('Different account', '其他账号已登录')
-    case 'signed-out':
-      return t('Sign-in needed', '需登录')
-    case 'offline':
-      return t('Browser offline', '浏览器离线')
-    default:
-      return t('Unchecked', '未核验')
-  }
 }
 
 export function SessionBadge({ status }: { status: SessionStatus | undefined }) {

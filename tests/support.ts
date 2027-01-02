@@ -8,7 +8,8 @@ import { Runtime } from '../src/main/runtime/core/dispatch'
 import type { Ports } from '../src/main/runtime/core/operation'
 import type { Input, Key, Output } from '../src/shared/api'
 import { randomUUID } from 'node:crypto'
-export function fixture(t: TestContext) {
+import type { ActiveJob } from '../src/shared/types'
+export function fixture(t: TestContext, onJobs?: (jobs: ActiveJob[]) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'FreeSocial 测试 '))
   const keys = new Map<string, string>()
   const ports: Ports = {
@@ -38,7 +39,7 @@ export function fixture(t: TestContext) {
   }
   let runtime: Runtime
   function open() {
-    runtime = new Runtime(openDb(join(dir, 'app.sqlite')), ports, () => {})
+    runtime = new Runtime(openDb(join(dir, 'app.sqlite')), ports, () => {}, 'en', onJobs)
   }
   open()
   function close() {

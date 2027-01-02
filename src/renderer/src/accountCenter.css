@@ -161,3 +161,59 @@ button.dashSavedProfile:hover {
     grid-column: 1/-1;
   }
 }
+
+.syncPanel .syncWaiting {
+  color: var(--dsw-alias-label-tertiary);
+}
+.syncPanel .syncWarning {
+  color: var(--dsw-alias-state-warn-label);
+}
+.syncPanel [aria-current='step'] {
+  font-weight: 600;
+}
+.drawer .syncPanel .profileSummary {
+  margin: 0;
+}
+.syncPanel .profileTotals {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.syncPanel .profileTotals div {
+  padding-inline: 10px;
+}
+.syncPanel .profileTotals dd {
+  font-size: 18px;
+}
+.syncPanel .openingActions {
+  position: sticky;
+  bottom: -20px;
+  padding-bottom: 20px;
+  margin-bottom: -20px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.syncInterval {
+  display: grid;
+  gap: 8px;
+}
+.syncInterval select {
+  width: 100%;
+}
+.centerHeader small .spin {
+  width: 13px;
+  height: 13px;
+  vertical-align: middle;
+}
+.syncSummary summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+.syncSummary[open] summary {
+  margin-bottom: 12px;
+}
+.syncPanel:has(.syncSummary) {
+  gap: 12px;
+}
+.syncPanel:has(.syncSummary) .openingScreen {
+  max-height: 160px;
+  width: 100%;
+}

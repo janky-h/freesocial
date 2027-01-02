@@ -4,6 +4,7 @@ import {
   upgrade,
   applyUpgradeV5,
   ensureDeliveryProgress,
+  ensureDailyHistory,
   accountSessionSchema
 } from '../../../features/social/schema'
 import { contentSchema, ensureContentSessionModel } from '../../../features/content/schema'
@@ -60,6 +61,7 @@ export function openDb(file: string) {
   if (v !== 5) transaction(db, () => applyUpgradeV5(db))
   ensureDeliveryProgress(db)
   db.exec(accountSessionSchema)
+  transaction(db, () => ensureDailyHistory(db))
   db.exec(agentInventorySchema)
   db.exec(contentSchema)
   ensureContentSessionModel(db)

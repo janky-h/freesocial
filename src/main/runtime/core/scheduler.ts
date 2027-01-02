@@ -39,9 +39,11 @@ export class Scheduler {
       .prepare(
         `SELECT DISTINCT brand FROM deliveries WHERE state='scheduled' AND due<=?
          UNION
-         SELECT DISTINCT brand FROM watches WHERE due<=? AND interval>0`
+         SELECT DISTINCT brand FROM watches WHERE due<=? AND interval>0
+         UNION
+         SELECT DISTINCT brand FROM account_sync_schedules WHERE due<=?`
       )
-      .all(now, now) as Array<{ brand: string }>
+      .all(now, now, now) as Array<{ brand: string }>
     return rows.map((r) => String(r.brand))
   }
 

@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import type { SessionStatus } from '../../shared/types'
 import type { Context } from '../../main/runtime/core/operation'
 import { requireThat, transaction } from '../../main/runtime/core/storage'
-import { centerPreset, validCenterUrl } from '../../shared/accountCenter'
+import { centerPreset, validCenterUrl, type SyncStep } from '../../shared/accountCenter'
 import { platforms } from '../../shared/catalog'
 import { listAccounts } from '../workspaces'
 import type { Link } from './index'
+import { startSyncPreview, type ReportPreview } from './openPreview'
 import { checkWorkAccess } from './openAccount'
 import { attr, elements, text, tryDocument, view, type View } from './page'
 
@@ -26,7 +28,7 @@ const counter = z
   .max(24)
   .regex(/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?[万亿KMB]?\+?$/i)
   .nullable()
-const profile = z.object({
+export const profileDetails = z.object({
   name: z.string().min(1).max(100).nullable(),
   publicId: z.string().min(1).max(80),
   followers: counter,
@@ -34,7 +36,7 @@ const profile = z.object({
   likes: counter,
   posts: counter
 })
-function douyinProfile(v: View) {
+function stripHidden(v: View) {
   const tree = tryDocument(v)
   // Restrict the parser to rendered text, never script data or hidden templates.
   for (const parent of tree) {
@@ -50,9 +52,16 @@ function douyinProfile(v: View) {
   }
   const body = tree.find((n) => n.tagName === 'body')
   const nodes = body ? elements(body) : []
+  const content = (body ? text(body) : v.semanticText)?.replace(/\s+/g, ' ').slice(0, 6000)
+  return { nodes, content }
+}
+
+const NUMBER_TOKEN = '(\\d[\\d,]*(?:\\.\\d+)?(?:万|亿|[KMB])?\\+?)'
+
+function douyinProfile(v: View) {
+  const { nodes, content } = stripHidden(v)
   const title =
     nodes.find((n) => attr(n, 'data-e2e') === 'user-title') ?? nodes.find((n) => n.tagName === 'h1')
-  const content = (body ? text(body) : v.semanticText)?.replace(/\s+/g, ' ').slice(0, 5000)
   requireThat(content, 'unsupported')
   const identity = /抖音号\s*[:：]\s*([\w.-]{1,80})(?=\s|$)/u.exec(content)
   requireThat(identity, 'unsupported')
@@ -60,7 +69,7 @@ function douyinProfile(v: View) {
   const section = content.slice(identity.index, identity.index + 650)
   function count(area: string, label: string) {
     const matches = area.matchAll(
-      new RegExp(label + '\\s*[:：]?\\s*(\\d[\\d,]*(?:\\.\\d+)?(?:万|亿|[KMB])?\\+?)(?![\\w.,])', 'gi')
+      new RegExp(label + '\\s*[:：]?\\s*' + NUMBER_TOKEN + '(?![\\w.,])', 'gi')
     )
     return Array.from(matches).at(-1)?.[1] ?? null
   }
@@ -68,7 +77,7 @@ function douyinProfile(v: View) {
     following = count(header, '关注'),
     likes = count(header, '获赞')
   requireThat(followers || following || likes, 'unsupported')
-  const parsed = profile.safeParse({
+  const parsed = profileDetails.safeParse({
     name: title ? text(title).trim() || null : null,
     publicId: identity[1],
     followers,
@@ -80,14 +89,113 @@ function douyinProfile(v: View) {
   return parsed.data
 }
 
-function checkPage(raw: unknown, l: Link, initial: boolean) {
+function matchCounter(nodes: ReturnType<typeof elements>, content: string, labels: string[]) {
+  const shortTexts = nodes
+    .map((n) => text(n).replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length > 0 && s.length <= 64)
+  for (const label of labels) {
+    const exactBefore = new RegExp('^' + label + '\\s*[:：]?\\s*' + NUMBER_TOKEN + '$', 'iu')
+    const exactAfter = new RegExp('^' + NUMBER_TOKEN + '\\s*' + label + '$', 'iu')
+    for (const s of shortTexts) {
+      const m = exactBefore.exec(s) ?? exactAfter.exec(s)
+      if (m?.[1]) return m[1]
+    }
+  }
+  for (const label of labels) {
+    const colonBefore = new RegExp(
+      '(?<![\\p{L}\\d])' + label + '(?![\\p{L}])\\s*[:：]\\s*' + NUMBER_TOKEN + '(?![\\w.,])',
+      'iu'
+    ).exec(content)
+    if (colonBefore?.[1]) return colonBefore[1]
+    const before = new RegExp(
+      '(?<![\\p{L}\\d])' + label + '(?![\\p{L}])\\s+' + NUMBER_TOKEN + '(?![\\w.,])',
+      'iu'
+    ).exec(content)
+    if (before?.[1]) return before[1]
+  }
+  return null
+}
+
+function genericPlatformProfile(v: View, l: Link) {
+  const { nodes, content } = stripHidden(v)
+  requireThat(content, 'unsupported')
+  const titleNode =
+    nodes.find((n) => n.tagName === 'h1') ??
+    nodes.find((n) => /nickname|account[_-]?name|user[_-]?name/i.test(attr(n, 'class')))
+  const name = titleNode ? text(titleNode).replace(/\s+/g, ' ').trim().slice(0, 100) || null : null
+
+  const idMatch =
+    /(?:微信号|原始\s*ID|小红书号|快手号|UID|ID)\s*[:：]\s*([\w.-]{1,80})(?=\s|$)/iu.exec(content) ??
+    /(?:^|\s)@([a-zA-Z0-9_.-]{2,40})(?=\s|$)/.exec(content)
+  const fallbackId = (l.handle || l.label || l.platform).trim().slice(0, 80)
+  const publicId = idMatch?.[1] || fallbackId
+
+  const followers = matchCounter(nodes, content, [
+    '总用户数',
+    '粉丝数',
+    '粉丝',
+    '关注者',
+    '订阅数',
+    '订阅者',
+    'Followers',
+    'Subscribers'
+  ])
+  const following = matchCounter(nodes, content, ['关注数', '正在关注', '关注', 'Following'])
+  const likes = matchCounter(nodes, content, [
+    '获赞与收藏',
+    '获赞',
+    '点赞数',
+    '点赞',
+    '赞同',
+    '昨日阅读',
+    '总阅读',
+    '阅读数',
+    'Likes'
+  ])
+  const posts = matchCounter(nodes, content, [
+    '已群发',
+    '作品数',
+    '作品',
+    '笔记数',
+    '笔记',
+    '稿件',
+    '投稿',
+    '文章',
+    '回答',
+    'Posts',
+    'Videos',
+    'Articles'
+  ])
+
+  requireThat(followers || following || likes || posts, 'unsupported')
+  const parsed = profileDetails.safeParse({
+    name,
+    publicId,
+    followers,
+    following,
+    likes,
+    posts
+  })
+  requireThat(parsed.success, 'unsupported')
+  return { details: parsed.data, observedIdentity: !!idMatch?.[1] }
+}
+
+function profileLocation(value: string, l: Link, address: string) {
+  if (!URL.canParse(value)) return false
+  const url = new URL(value)
+  const expectedOrigin = new URL(address).origin
+  const loginPath =
+    /(?:^|\/)(?:login|loginpage|signin|sign-in|oauth|authorize|passport)(?:\/|$|\.)/i.test(url.pathname)
+  const validPath = l.platform === 'douyin' ? url.pathname === '/user/self' : !loginPath
+  return url.origin === expectedOrigin && validPath
+}
+
+function checkPage(raw: unknown, l: Link, initial: boolean, address: string) {
   const parsed = view.safeParse(raw)
   requireThat(parsed.success && URL.canParse(parsed.data.url), 'unsupported')
   const v = parsed.data
-  const url = new URL(v.url)
   requireThat(
-    url.origin === 'https://www.douyin.com' &&
-      url.pathname === '/user/self' &&
+    profileLocation(v.url, l, address) &&
       v.rendered !== false &&
       (!v.authentication || v.authentication.status === 'no-wall'),
     'denied'
@@ -119,7 +227,7 @@ function profiles(c: Context, brand: string, accepted: boolean, id?: string) {
         profile: {
           sample: String(row.sample),
           observedAt: Number(row.observed_at),
-          details: profile.parse(JSON.parse(String(row.details)))
+          details: profileDetails.parse(JSON.parse(String(row.details)))
         }
       }
     ]
@@ -142,36 +250,87 @@ export async function captureProfile(
   id: string,
   l: Link,
   recheck: () => void,
-  address: string
+  address: string,
+  sync?: {
+    report: (step: SyncStep) => void
+    preview?: ReportPreview
+    verify: () => Promise<SessionStatus>
+    authorizeScheduled?: (
+      details: z.infer<typeof profileDetails>,
+      observedIdentity: boolean,
+      session: SessionStatus
+    ) => void
+  }
 ) {
-  requireThat(l.platform === 'douyin' && address === centerPreset('douyin'), 'unsupported')
+  const { report, preview } = sync ?? {}
+  const preset = centerPreset(l.platform)
+  requireThat(!!preset && address === preset, 'unsupported')
+  if (l.accountId) report?.('access')
   await checkWorkAccess(c, l)
   recheck()
+  const platformName = platforms.find((p) => p.id === l.platform)?.name.en ?? l.platform
+  report?.('open')
   const observation = await c.ports.session(c.signal, l.instance, async (run) => {
     recheck()
     const raw = await run('page.open', {
       url: address,
       ...(l.accountId ? { accountId: l.accountId } : { sessionGroup: 'default' }),
-      waitUntil: 'settled',
+      ...(preview ? {} : { waitUntil: 'settled' }),
       taskSpeed: 'fast',
-      taskDescription:
-        'Read the visible Douyin self-profile and account totals without changing anything.'
+      taskDescription: `Read the visible ${platformName} account center profile and account totals without changing anything.`
     })
     const { pageContextId } = z.object({ pageContextId: z.string().min(1) }).parse(raw)
     let success = false
+    let finishPreview: ReturnType<typeof startSyncPreview> | undefined
     try {
-      checkPage(raw, l, true)
       recheck()
+      if (preview) {
+        // Request the tab before settlement so slow loads are visible. Only the verified
+        // DOM observation below can supply profile data.
+        const receipt = z
+          .object({
+            accountId: z.string().optional(),
+            accountSite: z.string().optional(),
+            url: z.string().optional(),
+            authentication: z.object({ status: z.string() }).optional()
+          })
+          .parse(raw)
+        requireThat(
+          l.accountId
+            ? receipt.accountId === l.accountId && receipt.accountSite === 'own'
+            : !receipt.accountId && receipt.accountSite !== 'other',
+          'denied'
+        )
+        requireThat(!receipt.authentication || receipt.authentication.status === 'no-wall', 'denied')
+        const allowed = (url: string) => profileLocation(url, l, address)
+        requireThat(!receipt.url || receipt.url === 'about:blank' || allowed(receipt.url), 'denied')
+        finishPreview = startSyncPreview(c, l, recheck, preview, pageContextId, run, allowed)
+        const settled = await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 15000 })
+        const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
+        if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
+        recheck()
+      } else checkPage(raw, l, true, address)
+      report?.('read')
       const observed = checkPage(
         await run('page.observe', { pageContextId, observationMode: 'dom' }),
         l,
-        false
+        false,
+        address
       )
+      recheck()
+      report?.('validate')
       requireThat(observed.pageContextId === pageContextId, 'stale')
-      const details = douyinProfile(observed)
+      const { details, observedIdentity } =
+        l.platform === 'douyin'
+          ? { details: douyinProfile(observed), observedIdentity: true }
+          : genericPlatformProfile(observed, l)
+      const time = Date.now()
+      const session = (await sync?.verify()) ?? 'unchecked'
+      recheck()
       success = true
-      return { details, revision: observed.revision, time: Date.now() }
+      return { details, observedIdentity, revision: observed.revision, time, session }
     } finally {
+      await finishPreview?.(success)
       await run('agent.work.finish', {
         pageContextId,
         status: success ? 'succeeded' : 'failed',
@@ -181,13 +340,17 @@ export async function captureProfile(
     }
   })
   recheck()
+  report?.('stage')
   const sample = randomUUID()
+  const automatic = !!sync?.authorizeScheduled
   transaction(c.db, () => {
-    c.db.prepare('DELETE FROM account_profiles WHERE brand=? AND id=? AND accepted=0').run(brand, id)
+    sync?.authorizeScheduled?.(observation.details, observation.observedIdentity, observation.session)
+    if (!automatic)
+      c.db.prepare('DELETE FROM account_profiles WHERE brand=? AND id=? AND accepted=0').run(brand, id)
     c.db
       .prepare(
-        `INSERT INTO account_profiles(brand,id,sample,instance,work_id,source,url,revision,observed_at,details)
-      VALUES(?,?,?,?,?,'dsphere-agent',?,?,?,?)`
+        `INSERT INTO account_profiles(brand,id,sample,instance,work_id,source,url,revision,observed_at,details,accepted)
+      VALUES(?,?,?,?,?,'dsphere-agent',?,?,?,?,?)`
       )
       .run(
         brand,
@@ -198,12 +361,13 @@ export async function captureProfile(
         address,
         observation.revision,
         observation.time,
-        JSON.stringify(observation.details)
+        JSON.stringify(observation.details),
+        Number(automatic)
       )
   })
-  const result = latest(c, brand, id, false)
+  const result = latest(c, brand, id, automatic)
   requireThat(result?.sample === sample, 'stale')
-  return result
+  return { sample: result, session: observation.session }
 }
 
 export function reviewProfile(c: Context, brand: string, id: string, sample: string, accept: boolean) {

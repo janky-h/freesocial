@@ -208,6 +208,7 @@ app
           work: workRequest,
           session: browserSession,
           accountOpenProgress: send,
+          accountSyncPreview: send,
           agentPaths,
           planAgent: (...args) => traceSpan('agent.run', () => runAgent(...args)),
           approve: async (a) => {

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, ImageOff, LoaderCircle, Monitor, Clock3 } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ImageOff, LoaderCircle, Clock3 } from 'lucide-react'
 import type { Account, OpenProgress, SessionStatus } from '../../shared/types'
 import type { Output } from '../../shared/api'
+import { AccountPreview } from './AccountPreview'
 import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
-import { brand, call, errorText, refresh, state, t } from './state'
+import { brand, call, errorText, refresh, t } from './state'
 
 type Outcome = Output<'account.open'>
 type Step = Exclude<OpenProgress['stage'], 'frame' | 'preview-unavailable' | 'verified'>
@@ -126,7 +127,6 @@ function OpenPanel({
   sessionLabel: (s: SessionStatus) => string
 }) {
   const { account, steps, frame, unavailable, done, result, session, error } = value
-  const locale = state((s) => s.data!.locale)
   const current = steps.at(-1)!
   const failed = !!error || result === 'offline' || result === 'limit' || result === 'unconfirmed'
   const opened = result === 'managed' || result === 'local'
@@ -147,42 +147,11 @@ function OpenPanel({
             {account.workId ? t('Work Portal', '工作门户') : t('Default session', '默认会话')}
           </small>
         </div>
-        <div className="openingPreview">
-          <div className="row">
-            <Monitor aria-hidden />
-            <span className="push">{t('DSphere Browser', 'DSphere 浏览器')}</span>
-            {live && frame && (
-              <span className="pill ok">
-                <span className="dot online" />
-                {t('Live', '实时')}
-              </span>
-            )}
-            {frame && <small>{new Date(frame.at).toLocaleTimeString(locale)}</small>}
-          </div>
-          <div className="openingScreen">
-            {frame ? (
-              <img
-                draggable={false}
-                src={'data:image/jpeg;base64,' + frame.jpeg}
-                alt={t('Selected DSphere tab', '所选 DSphere 标签页')}
-              />
-            ) : done || unavailable || current === 'verify' ? (
-              <>
-                <ImageOff />
-                <small>{t('No preview available for this tab.', '此标签页暂无预览。')}</small>
-              </>
-            ) : (
-              <>
-                <LoaderCircle className="spin" />
-                <small>
-                  {live
-                    ? t('Waiting for a verified screenshot…', '正在等待已核验的画面…')
-                    : t('Preview begins when the tab opens.', '标签页打开后将显示预览。')}
-                </small>
-              </>
-            )}
-          </div>
-        </div>
+        <AccountPreview
+          frame={frame}
+          live={live}
+          unavailable={done || unavailable || current === 'verify'}
+        />
         {done && (
           <div
             className={'openingResult ' + (failed ? 'failed' : attention ? 'attention' : 'success')}

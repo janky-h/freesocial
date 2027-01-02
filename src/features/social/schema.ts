@@ -72,6 +72,14 @@ CREATE TABLE IF NOT EXISTS account_profiles (
   accepted INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(brand,id) REFERENCES accounts(brand,id) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS account_profile_lookup ON account_profiles(brand,id,accepted,observed_at DESC);
+CREATE TABLE IF NOT EXISTS account_sync_schedules (
+  brand TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, minutes INTEGER NOT NULL CHECK(minutes>0),
+  instance TEXT NOT NULL, work_id TEXT NOT NULL, url TEXT NOT NULL, reference TEXT,
+  due INTEGER, last_attempt INTEGER, error TEXT, PRIMARY KEY(brand,id),
+  FOREIGN KEY(brand,id) REFERENCES accounts(brand,id) ON DELETE CASCADE,
+  FOREIGN KEY(reference) REFERENCES account_profiles(sample) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS account_sync_due ON account_sync_schedules(due,brand);
 CREATE TABLE IF NOT EXISTS account_sessions (
   brand TEXT NOT NULL, id TEXT NOT NULL, instance TEXT NOT NULL, work_id TEXT NOT NULL,
   status TEXT NOT NULL, verified_at INTEGER NOT NULL, PRIMARY KEY(brand,id),
@@ -82,3 +90,46 @@ BEGIN DELETE FROM account_sessions WHERE brand=NEW.brand AND id=NEW.id; END;
 CREATE TRIGGER IF NOT EXISTS invalidate_unlinked_session AFTER DELETE ON work_links
 BEGIN DELETE FROM account_sessions WHERE brand=OLD.brand AND id=OLD.id; END;
 `
+
+// Keep the calendar beside the immutable source rows. Older clients can still write
+// the original tables, and the triggers stamp the day in the same transaction.
+export function ensureDailyHistory(db: import('node:sqlite').DatabaseSync) {
+  const ready = db
+    .prepare(
+      `SELECT count(*) AS n FROM sqlite_master
+    WHERE type='trigger' AND name IN ('stamp_profile_days','stamp_watch_days')`
+    )
+    .get()
+  if (ready?.n === 2) return
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS profile_days (
+      sample TEXT PRIMARY KEY REFERENCES account_profiles(sample) ON DELETE CASCADE,
+      day TEXT NOT NULL, offset_minutes INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS watch_days (
+      sample TEXT PRIMARY KEY REFERENCES samples(id) ON DELETE CASCADE,
+      day TEXT NOT NULL, offset_minutes INTEGER NOT NULL,
+      work_id TEXT, captured_comments TEXT
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS profile_days_by_date ON profile_days(day);
+    CREATE INDEX IF NOT EXISTS watch_days_by_date ON watch_days(day);
+  `)
+  for (const [parent, key, time, calendar] of [
+    ['account_profiles', 'sample', 'observed_at', 'profile_days'],
+    ['samples', 'id', 'at', 'watch_days']
+  ]) {
+    const stamp = (prefix: string) => {
+      const seconds = `(${prefix}${time}/1000)`
+      return `${prefix}${key}, date(${seconds},'unixepoch','localtime'),
+        (unixepoch(${seconds},'unixepoch','localtime') - ${seconds})/60`
+    }
+    db.exec(`
+      CREATE TRIGGER IF NOT EXISTS stamp_${calendar} AFTER INSERT ON ${parent}
+      BEGIN
+        INSERT INTO ${calendar}(sample, day, offset_minutes) VALUES(${stamp('NEW.')});
+      END;
+      INSERT OR IGNORE INTO ${calendar}(sample, day, offset_minutes)
+      SELECT ${stamp('')} FROM ${parent};
+    `)
+  }
+}

@@ -1,4 +1,5 @@
 import { channelFor, channelProblem } from '../../shared/channels'
+import { centerPreset, syncJobId, syncSteps, type SyncStep } from '../../shared/accountCenter'
 import { readRoutes } from '../../shared/sources'
 import { randomUUID, createHash } from 'node:crypto'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -31,8 +32,18 @@ import {
   reviewProfile,
   savedProfiles
 } from './accountCenter'
+import {
+  scheduleInput,
+  scheduleFor,
+  setSchedule,
+  assertCurrent,
+  verifyScheduledProfile,
+  runScheduledSync,
+  type Schedule
+} from './accountSchedule'
+import { dayRange, profileDays, watchDays } from './dailyHistory'
 import { refreshSessions } from './accountSession'
-import type { AutomationBinding, JobStep } from '../../shared/types'
+import type { AutomationBinding, JobStep, SessionStatus } from '../../shared/types'
 export type Link = {
   platform: string
   handle: string
@@ -244,7 +255,7 @@ async function track(c: Context, w: Watch) {
       monitor({ run, site: dest, decide: planner(e) }, w.kind)
     )
     validate(c, w)
-    persist(c, w, data, l.instance)
+    persist(c, w, data, l)
   } catch (err) {
     c.db
       .prepare('UPDATE watches SET error=?,interval=0,due=NULL WHERE id=?')
@@ -258,23 +269,30 @@ function commentKey(row: { author: string; body: string; posted: string; remoteI
   if (row.remoteId) return 'id:' + row.remoteId
   return sum([row.author.trim().toLowerCase(), row.body.trim().replace(/\s+/g, ' ')])
 }
-function persist(c: Context, w: Watch, data: Observation, instance: string) {
+function persist(c: Context, w: Watch, data: Observation, binding: Link) {
   const now = Date.now()
   transaction(c.db, () => {
+    const sample = randomUUID()
     c.db
       .prepare("INSERT INTO samples VALUES(?,?,?,'dsphere-agent',?,?,?,?,?,?,?)")
       .run(
-        randomUUID(),
+        sample,
         w.id,
         now,
         w.url,
         data.revision,
-        instance,
+        binding.instance,
         w.engine,
         JSON.stringify({ ...data.metrics, _display: data.display }),
         JSON.stringify(data.items),
         Number(data.partial)
       )
+    requireThat(
+      c.db
+        .prepare('UPDATE watch_days SET work_id=?,captured_comments=? WHERE sample=?')
+        .run(binding.accountId, JSON.stringify(data.comments), sample).changes,
+      'storage'
+    )
     for (const row of data.comments)
       c.db
         .prepare(
@@ -675,7 +693,7 @@ const boundAccount = z.strictObject({
 function withAccount<T>(
   c: Context,
   a: z.infer<typeof boundAccount>,
-  kind: 'open' | 'discover',
+  kind: 'open' | 'discover' | 'sync',
   center: boolean,
   action: (ctx: Context, l: Link, recheck: () => void, address: string | undefined) => Promise<T>,
   jobId: string = randomUUID()
@@ -696,6 +714,70 @@ function withAccount<T>(
       recheck()
       return action(ctx, selected, recheck, address)
     }
+  )
+}
+const syncInput = boundAccount.extend({ requestId: id, profile: z.boolean() })
+function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedule) {
+  const jobId = schedule ? 'account-auto:' + schedule.revision : syncJobId(a.requestId)
+  requireThat(!c.queue.list().some((job) => job.id === jobId), 'stale')
+  return withAccount(
+    c,
+    a,
+    'sync',
+    a.profile || !!schedule,
+    async (ctx, l, checkBinding, address) => {
+      function recheck() {
+        checkBinding()
+        if (schedule) {
+          assertCurrent(ctx, schedule)
+          requireThat(address === schedule.url, 'stale')
+        }
+      }
+      recheck()
+      const steps: JobStep[] = []
+      function report(key: SyncStep) {
+        const label = syncSteps[key][ctx.locale]
+        const previous = steps.at(-1)
+        if (previous) previous.status = 'done'
+        steps.push({ key, label, at: Date.now(), status: 'running' })
+        ctx.queue.update(jobId, { step: label, steps })
+      }
+      if (a.profile) requireThat(address && address === centerPreset(l.platform), 'stale')
+      async function verify(): Promise<SessionStatus> {
+        recheck()
+        report('session')
+        const checks = await refreshSessions(ctx, a.brand, { id: a.id }).catch((e) => {
+          if (!a.profile) throw e
+          return null
+        })
+        recheck()
+        return checks?.get(a.id)?.status ?? 'unchecked'
+      }
+      if (!a.profile || !address) return { sample: null, session: await verify() }
+      const send = schedule ? undefined : ctx.ports.accountSyncPreview
+      return captureProfile(ctx, a.brand, a.id, l, recheck, address, {
+        report,
+        verify,
+        authorizeScheduled: schedule
+          ? (details, observed, status) =>
+              verifyScheduledProfile(ctx, schedule, details, observed, status)
+          : undefined,
+        preview: send
+          ? (progress) => {
+              if (ctx.active === a.brand && !ctx.signal.aborted)
+                send({
+                  type: 'account-sync-preview',
+                  brand: a.brand,
+                  account: a.id,
+                  jobId,
+                  requestId: a.requestId,
+                  progress
+                })
+            }
+          : undefined
+      })
+    },
+    jobId
   )
 }
 export const social = {
@@ -786,11 +868,18 @@ export const social = {
       return opened
     }
   ),
+  'account.profileDays': operation(dayRange, (c, a) => profileDays(c, a, link(c, a.brand, a.id))),
+  'watch.days': operation(dayRange, (c, a) => watchDays(c, a, validate(c, watch(c, a.brand, a.id)))),
   'account.center': operation(z.strictObject(key), (c, a) => readProfile(c, a.brand, a.id)),
+  'account.syncSchedule': operation(z.strictObject(key), (c, a) => scheduleFor(c, a.brand, a.id)),
+  'account.setSyncSchedule': operation(scheduleInput, (c, a) =>
+    setSchedule(c, a, a.minutes ? link(c, a.brand, a.id) : undefined)
+  ),
+  'account.sync': operation(syncInput, (c, a) => syncAccount(c, a)),
   'account.profileRefresh': operation(boundAccount, (c, a) =>
     withAccount(c, a, 'discover', true, async (ctx, l, recheck, address) => {
       requireThat(address, 'unsupported')
-      return captureProfile(ctx, a.brand, a.id, l, recheck, address)
+      return (await captureProfile(ctx, a.brand, a.id, l, recheck, address)).sample
     })
   ),
   'account.profileReview': operation(
@@ -1400,6 +1489,26 @@ export const social = {
     const w = c.db
       .prepare('SELECT * FROM watches WHERE brand=? AND due<=? AND interval>0 ORDER BY due LIMIT 1')
       .get(a.brand, now) as Watch | undefined
+    const schedule = c.db
+      .prepare('SELECT * FROM account_sync_schedules WHERE brand=? AND due<=? ORDER BY due LIMIT 1')
+      .get(a.brand, now) as Schedule | undefined
+    if (schedule && (!w || schedule.due! <= w.due!)) {
+      return runScheduledSync(c, schedule, async () => {
+        const result = await syncAccount(
+          c,
+          {
+            brand: a.brand,
+            id: schedule.id,
+            instance: schedule.instance,
+            workId: schedule.work_id || null,
+            profile: !!schedule.reference,
+            requestId: randomUUID()
+          },
+          schedule
+        )
+        return result.session
+      })
+    }
     if (!w) return false
     const l = link(c, a.brand, w.account)
     await enqueue(

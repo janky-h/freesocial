@@ -4,11 +4,18 @@ import type { Output } from '../../shared/api'
 import type { Account } from '../../shared/types'
 import { centerPreset } from '../../shared/accountCenter'
 import { platforms } from '../../shared/catalog'
-import { Drawer } from './Drawer'
+import { AccountSchedule } from './AccountSchedule'
+import { useAccountSync } from './AccountSync'
 import { AccountName } from './Identity'
 import { call, notify, run, state, t } from './state'
 
 type Sample = Output<'account.profileRefresh'>
+function publicIdLabel(platform: string) {
+  if (platform === 'douyin') return t('Douyin ID', '抖音号')
+  if (platform === 'weixin-official') return t('Weixin ID', '公众号 ID')
+  if (platform === 'xiaohongshu') return t('RedNote ID', '小红书号')
+  return t('Public ID', '公开 ID')
+}
 export function profileMetrics(details?: Sample['details']) {
   return [
     [t('Followers', '粉丝'), details?.followers],
@@ -42,7 +49,7 @@ function Profile({ account, sample }: { account: Account; sample: Sample | null 
             </div>
           )}
           <div>
-            <dt>{t('Douyin ID', '抖音号')}</dt>
+            <dt>{publicIdLabel(account.platform)}</dt>
             <dd>
               <AccountName account={{ ...account, label: sample.details.publicId }} />
             </dd>
@@ -75,15 +82,15 @@ export function AccountCenter({
   const entry = platforms.find((p) => p.id === platform)!
   const preset = centerPreset(platform)
   const address = account.centerUrl || preset || entry.home
-  const readable = platform === 'douyin' && address === preset
+  const readable = !!preset && address === preset
   const [saved, setSaved] = useState<Sample | null>(null)
-  const [pending, setPending] = useState<Sample | null>(null)
+  const { start: syncAccount, panel } = useAccountSync(account, readable, setSaved, (sample) => (
+    <Profile account={account} sample={sample} />
+  ))
+  const tick = state((s) => s.socialTick)
   const [loading, setLoading] = useState(true)
   useEffect(() => {
     let live = true
-    setLoading(true)
-    setSaved(null)
-    setPending(null)
     call('account.center', { brand, id })
       .then((value) => {
         if (live) setSaved(value)
@@ -97,35 +104,7 @@ export function AccountCenter({
     return () => {
       live = false
     }
-  }, [brand, id, instance, workId, address])
-  function capture() {
-    if (!instance) return
-    void run(async () => {
-      try {
-        setPending(await call('account.profileRefresh', { brand, id, instance, workId: workId ?? null }))
-      } catch (e) {
-        if (e instanceof Error && ['unsupported', 'denied'].includes(e.message)) {
-          notify(
-            t(
-              'Could not read this profile. Open the account in DSphere and check the signed-in profile.',
-              '无法读取此主页。请在 DSphere 中打开账号并核对登录身份。'
-            ),
-            true
-          )
-          return
-        }
-        throw e
-      }
-    })
-  }
-  function review(accept: boolean) {
-    if (!pending) return
-    void run(async () => {
-      setSaved(await call('account.profileReview', { brand, id, sample: pending.sample, accept }))
-      setPending(null)
-      if (accept) notify(t('Profile saved locally', '账号资料已保存到本地'))
-    })
-  }
+  }, [brand, id, instance, workId, address, tick])
   return (
     <>
       <div className="row">
@@ -152,6 +131,12 @@ export function AccountCenter({
             </small>
           </div>
           {session}
+          {instance && (
+            <button className="sm" disabled={loading || !!account.pending} onClick={syncAccount}>
+              <RefreshCw />
+              {t('Sync', '同步')}
+            </button>
+          )}
           <button className="sm" onClick={edit} disabled={!!account.pending}>
             <Pencil />
             {t('Edit', '编辑')}
@@ -188,10 +173,10 @@ export function AccountCenter({
             <button
               className="sm primary"
               disabled={loading || !instance || !!account.pending}
-              onClick={capture}
+              onClick={syncAccount}
             >
               <RefreshCw />
-              {saved ? t('Refresh profile', '更新资料') : t('Read profile', '读取资料')}
+              {t('Sync profile', '同步资料')}
             </button>
           </div>
           <Profile account={account} sample={saved} />
@@ -220,33 +205,13 @@ export function AccountCenter({
           )}
         </small>
       )}
-      {pending && (
-        <Drawer
-          title={t('Review profile', '核对账号资料')}
-          close={() => review(false)}
-          actions={
-            <>
-              <button onClick={() => review(false)}>{t('Discard', '放弃')}</button>
-              <button className="primary" onClick={() => review(true)}>
-                {t('Save profile', '保存资料')}
-              </button>
-            </>
-          }
-        >
-          <p>
-            {t('Check that this DSphere profile belongs to', '请确认此 DSphere 主页属于')}{' '}
-            <AccountName account={account} />
-            {t('.', '。')}
-          </p>
-          <Profile account={account} sample={pending} />
-          <small>
-            {t(
-              'Saving these figures does not change the browser binding or publishing permissions.',
-              '保存这些数据不会更改浏览器绑定或发布权限。'
-            )}
-          </small>
-        </Drawer>
-      )}
+      <AccountSchedule
+        account={account}
+        profile={readable}
+        syncNow={syncAccount}
+        reference={readable ? (saved?.sample ?? null) : null}
+      />
+      {panel}
     </>
   )
 }

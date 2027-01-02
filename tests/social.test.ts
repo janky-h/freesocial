@@ -200,6 +200,13 @@ test('read-only monitoring persists zeros, missing values, comments, thresholds,
   assert.equal(post.interval, 0)
   assert.equal(post.error, 'connection')
   assert.equal(post.comments.length, 1)
+  const today = String(f.app.state.db.prepare("SELECT date('now','localtime') AS day").get()?.day)
+  const range = { brand, from: today, to: today }
+  const daily = await f.call('watch.days', { ...range, id })
+  assert.equal(daily.length, 1)
+  assert.equal(daily[0].metrics.likes, 0)
+  assert.equal(daily[0].collectedComments, 1)
+  assert.equal((await f.call('watch.days', { ...range, id: trend }))[0].items[0].topic, 'Birds')
   assert(post.comments[0].seen)
   assert.equal(state.watches[0].history[0].items[0].topic, 'Birds')
   assert(!log.actions.includes('page.action'))
