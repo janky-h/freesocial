@@ -1,5 +1,6 @@
 import { useBrowserStatus, browserLabel } from './browser'
 import type { Profile } from '../../shared/types'
+import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
 import { useState, useEffect } from 'react'
 import type { Output } from '../../shared/api'
@@ -101,6 +102,7 @@ function AgentAccess({ id }: { id: string }) {
   const [access, show] = useState<Output<'agent.access'>>()
   const [key, editKey] = useState('')
   const [failed, fail] = useState(false)
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState(false)
   const workspace = brand()
   useEffect(() => {
     let active = true
@@ -179,16 +181,28 @@ function AgentAccess({ id }: { id: string }) {
           {access.saved ? t('Replace key', '更换密钥') : t('Save key', '保存密钥')}
         </button>
         {access.saved && (
-          <button
-            type="button"
-            onClick={() => {
-              if (confirm(t('Remove this agent key?', '删除此智能体密钥？'))) void change(null)
-            }}
-          >
+          <button type="button" onClick={() => setConfirmRemoveKey(true)}>
             {t('Remove key', '删除密钥')}
           </button>
         )}
       </div>
+      {confirmRemoveKey && (
+        <ConfirmDialog
+          tone="danger"
+          tool={id}
+          title={t('Remove this agent key?', '删除此智能体密钥？')}
+          message={t(
+            'This removes the locally encrypted key for this agent in the active workspace. Scheduled jobs using this agent will require fresh approval.',
+            '此操作将删除当前工作区中为该智能体本地加密保存的密钥，已计划任务需重新确认。'
+          )}
+          confirmLabel={t('Remove key', '删除密钥')}
+          close={() => setConfirmRemoveKey(false)}
+          onConfirm={async () => {
+            await change(null)
+            setConfirmRemoveKey(false)
+          }}
+        />
+      )}
     </>
   )
 }
@@ -196,6 +210,7 @@ function AgentService({ id }: { id: string }) {
   const saved = state((s) => s.data!.agentServices[id])
   const [port, changePort] = useState(saved?.port.toString() ?? '')
   const [model, changeModel] = useState(saved?.model ?? '')
+  const [confirmRemoveService, setConfirmRemoveService] = useState(false)
   function save(remove = false) {
     return run(async () => {
       await call('agent.service', {
@@ -253,16 +268,39 @@ function AgentService({ id }: { id: string }) {
           {t('Save connection', '保存连接')}
         </button>
         {saved && (
-          <button
-            type="button"
-            onClick={() => {
-              if (confirm(t('Remove the connection?', '移除此连接？'))) void save(true)
-            }}
-          >
+          <button type="button" onClick={() => setConfirmRemoveService(true)}>
             {t('Remove connection', '移除连接')}
           </button>
         )}
       </div>
+      {confirmRemoveService && saved && (
+        <ConfirmDialog
+          tone="danger"
+          tool={id}
+          title={t('Remove local service connection?', '移除本机服务连接？')}
+          message={t(
+            'FreeSocial will stop sending requests to this local Chat Completions endpoint.',
+            '移除后，FreeSocial 将不再向此本机 Chat Completions 端点发送请求。'
+          )}
+          details={[
+            {
+              label: t('Endpoint', '服务地址'),
+              value: `http://127.0.0.1:${saved.port}/v1/chat/completions`,
+              mono: true
+            },
+            {
+              label: t('Agent ID', '智能体标识'),
+              value: saved.model
+            }
+          ]}
+          confirmLabel={t('Remove connection', '移除连接')}
+          close={() => setConfirmRemoveService(false)}
+          onConfirm={async () => {
+            await save(true)
+            setConfirmRemoveService(false)
+          }}
+        />
+      )}
     </form>
   )
 }
@@ -844,6 +882,7 @@ function Providers() {
     [workspace, change] = useState(''),
     [protocol, api] = useState<'messages' | 'responses' | 'chat-completions'>('chat-completions'),
     [testing, setTesting] = useState(false),
+    [deletingProfile, setDeletingProfile] = useState<Profile | null>(null),
     [testResult, setTestResult] = useState<
       { ok: true; host: string; latencyMs: number } | { ok: false; message: string } | null
     >(null)
@@ -1036,20 +1075,47 @@ function Providers() {
                 <button
                   className="sm ghost"
                   aria-label={t('Remove', '删除')}
-                  onClick={() => {
-                    if (confirm(t('Remove this saved profile and its key?', '删除此配置及其密钥？')))
-                      run(async () => {
-                        await call('profile.delete', { brand: brand(), id: a.id })
-                        if (profile === a.id) set({ profile: '' })
-                        await refresh()
-                      })
-                  }}
+                  onClick={() => setDeletingProfile(a)}
                 >
                   <Trash2 />
                 </button>
               </div>
             ))}
           </div>
+        )}
+        {deletingProfile && (
+          <ConfirmDialog
+            tone="danger"
+            title={t('Remove saved profile and key?', '删除此模型配置及密钥？')}
+            message={t(
+              'This permanently deletes the saved model profile and its locally encrypted API key from this workspace.',
+              '此操作将从当前工作区永久删除该模型配置及本地加密存储的 API 密钥，且无法撤销。'
+            )}
+            details={[
+              {
+                label: t('Model', '模型'),
+                value: deletingProfile.model,
+                model: deletingProfile.model,
+                provider: deletingProfile.provider
+              },
+              {
+                label: t('Endpoint', '服务地址'),
+                value: new URL(deletingProfile.baseUrl).hostname,
+                mono: true
+              }
+            ]}
+            confirmLabel={t('Remove profile', '删除配置')}
+            close={() => setDeletingProfile(null)}
+            onConfirm={() =>
+              run(async () => {
+                const targetId = deletingProfile.id
+                await call('profile.delete', { brand: brand(), id: targetId })
+                if (profile === targetId) set({ profile: '' })
+                setDeletingProfile(null)
+                await refresh()
+              })
+            }
+          />
         )}
         <div className="card">
           <label className="search">

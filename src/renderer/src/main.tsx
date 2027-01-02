@@ -1,6 +1,8 @@
 import { checkBrowser, browserLabel } from './browser'
+import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
 import { Monitors, Inbox, ScheduleView } from './Social'
+import { AppSettings, useAppearance } from './AppSettings'
 import { Dashboard } from './Dashboard'
 import { ContentLibrary } from './Content'
 import { PublishQueue, PrepareModal } from './Queue'
@@ -15,11 +17,10 @@ import {
   Home,
   Layers,
   MessageSquare,
-  Moon,
   PanelLeft,
   Plus,
   Send,
-  Sun,
+  Settings,
   TrendingUp,
   Users,
   X
@@ -35,6 +36,8 @@ import {
   refresh,
   locale,
   changeBrand,
+  pushConfirm,
+  resolveConfirm,
   set,
   get,
   type Page
@@ -45,9 +48,14 @@ import { DS } from './Identity'
 import appLogo from './freesocial-logo.png'
 import './style.css'
 import './drawer.css'
+import './confirmDialog.css'
 import type { Event } from '../../shared/types'
 
 function handleEvent(e: Event) {
+  if (e.type === 'confirm') {
+    pushConfirm(e.id, e.prompt)
+    return
+  }
   if (e.type === 'jobs') {
     set({ activeJobs: e.jobs })
     return
@@ -57,7 +65,7 @@ function handleEvent(e: Event) {
     return
   }
   if (e.type !== 'menu' || !get().data) return
-  const sheet = document.querySelector('dialog.drawer[open]')
+  const sheet = document.querySelector('dialog[open]')
   if (sheet && e.command !== 'close') return
   switch (e.command) {
     case 'new':
@@ -66,6 +74,8 @@ function handleEvent(e: Event) {
       return go('queue')
     case 'export':
       return exportDraft()
+    case 'settings':
+      return go('settings')
     case 'locale':
       return locale()
     case 'close':
@@ -148,32 +158,14 @@ function BrandMenu() {
 }
 
 function App() {
-  const { data, page, busy, error, notice, browser, activeJobs, queueDraft } = state()
+  const { data, page, busy, error, notice, browser, activeJobs, confirmQueue, queueDraft } = state()
+  const activeConfirm = confirmQueue[0]
   const [hidden, hide] = useState(false)
-  const [dark, setDark] = useState(() => {
-    try {
-      const saved = window.localStorage.getItem('freesocial:theme')
-      if (saved === 'dark') return true
-      if (saved === 'light') return false
-      return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-    } catch {
-      return false
-    }
-  })
+  const appearance = useAppearance()
 
   useEffect(() => {
     document.documentElement.lang = data?.locale || 'en'
   }, [data?.locale])
-
-  useEffect(() => {
-    if (dark) document.body.setAttribute('data-ds-dark-theme', '')
-    else document.body.removeAttribute('data-ds-dark-theme')
-    try {
-      window.localStorage.setItem('freesocial:theme', dark ? 'dark' : 'light')
-    } catch {
-      /* ignore */
-    }
-  }, [dark])
 
   if (!data?.active)
     return (
@@ -193,7 +185,8 @@ function App() {
     inbox: [t('Comments Inbox', '评论收件箱'), MessageSquare],
     accounts: [t('Accounts', '账号管理'), Users],
     engines: [t('Agents & models', '智能体与模型'), Layers],
-    browser: [t('DSphere Browser', 'DSphere 浏览器'), DS]
+    browser: [t('DSphere Browser', 'DSphere 浏览器'), DS],
+    settings: [t('Settings', '设置'), Settings]
   }
   const tab = (key: Page) => {
     const [name, Icon] = pages[key]
@@ -237,25 +230,10 @@ function App() {
           </nav>
           <nav>
             <small>{t('Configuration', '配置')}</small>
-            {(['accounts', 'engines', 'browser'] as Page[]).map(tab)}
+            {(['accounts', 'engines', 'browser', 'settings'] as Page[]).map(tab)}
           </nav>
           <div className="sidebarFoot">
             <BrandMenu />
-            <div className="sidebarMetaRow">
-              <button
-                aria-label={
-                  dark
-                    ? t('Switch to light theme', '切换浅色主题')
-                    : t('Switch to dark theme', '切换深色主题')
-                }
-                onClick={() => setDark(!dark)}
-              >
-                {dark ? <Sun /> : <Moon />}
-                <span>{dark ? t('Light', '浅色') : t('Dark', '深色')}</span>
-              </button>
-              <span className="push" />
-              <button onClick={locale}>{data.locale === 'en' ? '简体中文' : 'English'}</button>
-            </div>
           </div>
         </aside>
       )}
@@ -292,7 +270,7 @@ function App() {
         ) : page === 'queue' ? (
           <PublishQueue key={data.active} />
         ) : page === 'schedule' ? (
-          <ScheduleView key={data.active} />
+          <ScheduleView />
         ) : page === 'monitors' || page === 'trends' ? (
           <Monitors key={page + data.active} trend={page === 'trends'} />
         ) : page === 'inbox' ? (
@@ -301,6 +279,8 @@ function App() {
           <Accounts />
         ) : page === 'engines' ? (
           <EngineSettings key={data.active} />
+        ) : page === 'settings' ? (
+          <AppSettings {...appearance} />
         ) : (
           <Browser />
         )}
@@ -316,6 +296,15 @@ function App() {
       )}
       {queueDraft.open && (
         <PrepareModal key={queueDraft.sessionId + '|' + queueDraft.accounts.join(',')} />
+      )}
+      {activeConfirm && (
+        <ConfirmDialog
+          key={activeConfirm.id}
+          {...activeConfirm.prompt}
+          allowWhileBusy
+          close={() => resolveConfirm(activeConfirm.id, false)}
+          onConfirm={() => resolveConfirm(activeConfirm.id, true)}
+        />
       )}
       {busy && (
         <div className="working">

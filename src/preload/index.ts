@@ -10,6 +10,7 @@ const bridge: Bridge = {
       ipcRenderer.off('social:event', receive)
     }
   },
+  respondConfirm: (id, accepted) => ipcRenderer.send('social:confirm-reply', id, accepted),
   cancel: (jobId?: string) => ipcRenderer.send('social:cancel', jobId),
   dirty: (flag) => ipcRenderer.send('social:dirty', flag),
   close: () => ipcRenderer.send('social:close')

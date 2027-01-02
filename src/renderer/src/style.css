@@ -471,30 +471,6 @@ nav .mark {
   flex-direction: column;
   gap: 6px;
 }
-.sidebarMetaRow {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 2px;
-}
-.sidebarMetaRow button {
-  min-height: 28px;
-  padding: 3px 8px;
-  border-radius: var(--dsw-radius-sm);
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 12px;
-  font-weight: 450;
-}
-@media (hover: hover) {
-  .sidebarMetaRow button:hover {
-    background: var(--dsw-alias-interactive-bg-hover);
-    color: var(--dsw-alias-label-primary);
-  }
-}
-
 /* Main panel & minimal top bar */
 main {
   display: flex;
@@ -696,7 +672,7 @@ html[data-platform='darwin'] .narrow header {
   font-size: 12.5px;
   font-weight: 500;
 }
-.switchControl[aria-pressed='true'] {
+.switchControl[aria-checked='true'] {
   background: transparent;
   box-shadow: none;
   color: var(--dsw-alias-label-primary);

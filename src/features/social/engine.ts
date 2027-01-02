@@ -92,6 +92,7 @@ export const agentOps = {
           purpose: 'agent',
           target: '',
           engine: e.destination,
+          engineKey: e.key,
           destination: '',
           description: a.prompt
         }),

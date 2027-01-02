@@ -21,7 +21,7 @@ pnpm build
 pnpm start
 ```
 
-Use the bottom of the sidebar to switch workspaces, change the theme or select 简体中文. Before upgrading an existing installation, quit older copies and back up the application data folder, including the vault. This version upgrades the local database to schema 5.
+Switch workspaces at the bottom of the sidebar. Open **Settings** (⌘+, on macOS or Ctrl+, on Windows) to change the language, appearance or background tray mode for all workspaces. Before upgrading an existing installation, quit older copies and back up the application data folder, including the vault. This version upgrades the local database to schema 5.
 
 Unpackaged builds write [development trace logs](docs/FS-001/development-tracing.md) locally. Set `FREESOCIAL_TRACE=0` before launch to disable them.
 
@@ -44,7 +44,7 @@ Choose **Queue post** in the sidebar. Import your media, enter the title and cap
 Choose public publishing or a supported platform draft, select the engine, and review each destination before confirming permission. A scheduled approval authorizes submission at the chosen time. Model calls may incur charges.
 
 - [Publish Queue](docs/FS-001/desktop/0.6/queue.png) shows scheduled jobs, drafts and verified links. If an outcome is uncertain, use **Verify published URL…** before attempting another submission.
-- [Schedule](docs/FS-001/desktop/0.6/schedule.png) lists upcoming deliveries and recurring monitors across workspaces. Keep FreeSocial running, or enable tray mode before closing the window.
+- [Schedule](docs/FS-001/desktop/0.6/schedule.png) lists upcoming deliveries and recurring monitors across workspaces. Keep FreeSocial running, or enable **Background System Tray Mode** in **Settings** before closing the window.
 
 ## Follow posts and trends
 

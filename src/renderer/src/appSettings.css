@@ -1,0 +1,36 @@
+.appSettings .viewInner {
+  max-width: 920px;
+}
+.appSettings .card {
+  gap: 0;
+  padding-bottom: 0;
+}
+.appSettings .preferenceRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+}
+.appSettings .preferenceRow + .preferenceRow {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.appSettings .preferenceRow > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+.appSettings .preferenceRow small {
+  display: block;
+  max-width: 64ch;
+  margin-top: 4px;
+}
+@media (max-width: 860px) {
+  .appSettings .preferenceRow {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .appSettings .preferenceRow > :last-child {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

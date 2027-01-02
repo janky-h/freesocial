@@ -238,9 +238,24 @@ function message(
     purpose,
     platform: l.platform,
     engine: e.destination,
+    engineKey: e.key,
     target: [l.label, l.handle, l.instance].filter(Boolean).join(' · '),
     destination: site.url,
-    description
+    description,
+    summary: {
+      targets: [
+        {
+          label: l.label || l.handle,
+          platform: l.platform,
+          ...(purpose === 'draft'
+            ? { mode: 'draft' as const }
+            : purpose === 'publish' || purpose === 'start'
+              ? { mode: 'publish' as const }
+              : {})
+        }
+      ],
+      preview: description
+    }
   }
 }
 async function track(c: Context, w: Watch) {
@@ -789,12 +804,13 @@ export const social = {
   'social.scheduleAll': operation(z.strictObject({}), (c) => {
     const deliveries = c.db
       .prepare(
-        `SELECT d.id,d.brand,b.name brandName,d.account,a.platform,a.label accountLabel,a.handle,d.engine,d.due,d.state,d.mode,d.batch_id
+        `SELECT d.id,d.brand,b.name brandName,d.account,a.platform,a.label accountLabel,a.handle,d.engine,d.due,d.state,d.mode,d.batch_id,r.title
          FROM deliveries d
          JOIN brands b ON b.id=d.brand
          JOIN accounts a ON a.brand=d.brand AND a.id=d.account
+         JOIN revisions r ON r.brand=d.brand AND r.id=d.doc AND r.revision=d.revision
          WHERE d.state IN ('scheduled','needs_user','preparing','uncertain')
-         ORDER BY d.due ASC LIMIT 100`
+         ORDER BY d.due,d.id`
       )
       .all() as Array<{
       id: string
@@ -809,6 +825,7 @@ export const social = {
       state: string
       mode: string
       batch_id: string | null
+      title: string
     }>
     const watches = c.db
       .prepare(
@@ -817,7 +834,7 @@ export const social = {
          JOIN brands b ON b.id=w.brand
          JOIN accounts a ON a.brand=w.brand AND a.id=w.account
          WHERE w.interval > 0
-         ORDER BY w.due ASC LIMIT 100`
+         ORDER BY w.due,w.id`
       )
       .all() as Array<{
       id: string
@@ -834,7 +851,27 @@ export const social = {
       due: number | null
       error: string | null
     }>
-    return { deliveries, watches, activeJobs: c.queue.list() }
+    const syncs = c.db
+      .prepare(
+        `SELECT s.id,s.brand,b.name brandName,s.id account,a.platform,
+        a.label accountLabel,a.handle,s.minutes,s.due
+      FROM account_sync_schedules s
+      JOIN brands b ON b.id=s.brand
+      JOIN accounts a ON a.brand=s.brand AND a.id=s.id
+      WHERE s.due IS NOT NULL ORDER BY s.due,s.id`
+      )
+      .all() as Array<{
+      id: string
+      brand: string
+      brandName: string
+      account: string
+      platform: string
+      accountLabel: string
+      handle: string
+      minutes: number
+      due: number
+    }>
+    return { deliveries, watches, syncs, activeJobs: c.queue.list() }
   }),
   'account.open': operation(
     boundAccount.extend({ center: z.boolean().optional(), requestId: id.optional() }),
@@ -1087,19 +1124,35 @@ export const social = {
         ({ t, l, e }) =>
           `${l.label} (${l.platform}) · ${t.mode === 'draft' ? 'Draft' : 'Public'} · ${e.destination} · ${t.due ? new Date(t.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '现在'}`
       )
-      const sourceLabel = chatSession
+      const sourceSummary = chatSession
         ? selection && a.artifactIds?.length
-          ? `${chatSession.session.title} (${selection.labels.length} artifacts: ${selection.labels.slice(0, 4).join(', ')})\n`
-          : `${chatSession.session.title} (${chatSession.messages.length} msgs · ${chatSession.files.length} files)\n`
+          ? `${chatSession.session.title} · ${selection.labels.length} ${c.locale === 'en' ? 'artifacts' : '个产物'}: ${selection.labels.slice(0, 4).join(', ')}`
+          : `${chatSession.session.title} · ${chatSession.messages.length} ${c.locale === 'en' ? 'msgs' : '条消息'} · ${chatSession.files.length} ${c.locale === 'en' ? 'files' : '个文件'}`
         : ''
+      const sourceLabel = sourceSummary ? `${sourceSummary}\n` : ''
       requireThat(
         await c.ports.approve({
           purpose: prepared.every((p) => p.t.mode === 'draft') ? 'draft' : 'publish',
           platform: prepared[0].l.platform,
           engine: prepared.map((p) => p.e.destination).join(', '),
+          engineKey: prepared.map((p) => p.e.key).join(', '),
           target: `${prepared.length} accounts`,
           destination: prepared.map((p) => p.site.url).join('\n'),
-          description: sourceLabel + summaryLines.join('\n') + '\n\n' + baseBody.slice(0, 400)
+          description: sourceLabel + summaryLines.join('\n') + '\n\n' + baseBody.slice(0, 400),
+          summary: {
+            source: sourceSummary || undefined,
+            targets: prepared.map(({ t, l }) => ({
+              label: l.label || l.handle,
+              platform: l.platform,
+              mode: t.mode,
+              schedule: t.due
+                ? new Date(t.due).toLocaleString(c.locale)
+                : c.locale === 'en'
+                  ? 'Now'
+                  : '立即'
+            })),
+            preview: baseBody.slice(0, 600)
+          }
         }),
         'canceled'
       )
@@ -1252,19 +1305,32 @@ export const social = {
     )
     return true
   }),
-  'delivery.cancel': operation(z.strictObject(key), (c, a) => {
-    c.queue.cancel(a.id)
-    requireThat(
-      c.db
-        .prepare(
-          "UPDATE deliveries SET state='cancelled' WHERE brand=? AND id=? AND state IN ('scheduled','preparing','needs_user')"
-        )
-        .run(a.brand, a.id).changes,
-      'stale'
-    )
-    c.changed()
-    return true
-  }),
+  'delivery.cancel': operation(
+    z.strictObject({
+      ...key,
+      scheduled: z.strictObject({ account: id, due: z.number().int() }).optional()
+    }),
+    (c, a) => {
+      // A Schedule confirmation must lose a race with the scheduler's claim.
+      const update = a.scheduled
+        ? c.db
+            .prepare(
+              `UPDATE deliveries SET state='cancelled'
+            WHERE brand=? AND id=? AND state='scheduled' AND account=? AND due=?`
+            )
+            .run(a.brand, a.id, a.scheduled.account, a.scheduled.due)
+        : c.db
+            .prepare(
+              `UPDATE deliveries SET state='cancelled'
+            WHERE brand=? AND id=? AND state IN ('scheduled','preparing','needs_user')`
+            )
+            .run(a.brand, a.id)
+      requireThat(update.changes, 'stale')
+      c.queue.cancel(a.id)
+      c.changed()
+      return true
+    }
+  ),
   'delivery.delete': operation(z.strictObject(key), (c, a) => {
     const j = job(c, a.brand, a.id)
     requireThat(j.state === 'blocked' || j.state === 'cancelled', 'denied')

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Draft, Snapshot, Code, BrowserStatus, ActiveJob } from '../../shared/types'
+import type { Draft, Snapshot, Code, BrowserStatus, ActiveJob, ConfirmPrompt } from '../../shared/types'
 import type { Key, Input, Output } from '../../shared/api'
 export type Page =
   | 'dashboard'
@@ -12,6 +12,7 @@ export type Page =
   | 'accounts'
   | 'engines'
   | 'browser'
+  | 'settings'
 export type QueueDraft = {
   open: boolean
   sessionId: string
@@ -73,6 +74,7 @@ export const state = create<{
   browser: BrowserStatus | null
   profile: string
   activeJobs: ActiveJob[]
+  confirmQueue: Array<{ id: string; prompt: ConfirmPrompt }>
   queueDraft: QueueDraft
   socialTick: number
   agentScan: 'idle' | 'scanning' | 'ready' | 'failed'
@@ -90,6 +92,7 @@ export const state = create<{
   browser: null,
   profile: '',
   activeJobs: [],
+  confirmQueue: [],
   queueDraft: emptyQueueDraft(),
   socialTick: 0,
   agentScan: 'idle',
@@ -201,12 +204,29 @@ export function openQueueComposer(prefill?: Partial<Omit<QueueDraft, 'open'>>) {
 export function closeQueueComposer() {
   set({ queueDraft: emptyQueueDraft() })
 }
-export function changeBrand(id: string, name?: string) {
+export function pushConfirm(id: string, prompt: ConfirmPrompt) {
+  set((s) =>
+    s.confirmQueue.some((item) => item.id === id)
+      ? s
+      : { confirmQueue: [...s.confirmQueue, { id, prompt }] }
+  )
+}
+export function resolveConfirm(id: string, accepted: boolean) {
+  const exists = get().confirmQueue.some((item) => item.id === id)
+  if (!exists) return
+  set((s) => ({ confirmQueue: s.confirmQueue.filter((item) => item.id !== id) }))
+  window.social.respondConfirm?.(id, accepted)
+}
+export function changeBrand(
+  id: string,
+  name?: string,
+  destination: 'dashboard' | 'schedule' = 'dashboard'
+) {
   return run(async () => {
     const data = name ? await call('workspace.create', { name }) : await call('workspace.select', { id })
     set({
       data,
-      page: 'dashboard',
+      page: destination,
       accountCenterId: '',
       profile: data.automationBinding?.engine || '',
       queueDraft: emptyQueueDraft(),
@@ -227,10 +247,12 @@ export function exportDraft(docId?: string) {
     if (exported) notify(t('Exported · ', '已导出 · ') + exported.name)
   })
 }
-export function locale() {
+export function locale(next?: Snapshot['locale']) {
   return run(async () => {
-    const data = get().data!
-    const locale = await call('workspace.language', { locale: data.locale === 'en' ? 'zh-CN' : 'en' })
-    set({ data: { ...data, locale } })
+    const current = get().data!.locale
+    const target = next ?? (current === 'en' ? 'zh-CN' : 'en')
+    if (target === current) return
+    const locale = await call('workspace.language', { locale: target })
+    set({ data: { ...get().data!, locale } })
   })
 }

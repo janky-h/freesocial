@@ -119,9 +119,39 @@ export type AccountSyncPreviewEvent = Omit<AccountOpenEvent, 'type' | 'progress'
   type: 'account-sync-preview'
   progress: PreviewProgress
 }
+export type ConfirmTone = 'primary' | 'danger' | 'warn'
+export type ConfirmDetail = {
+  label: string
+  value: string
+  mono?: boolean
+  platform?: string
+  tool?: string
+  model?: string
+  provider?: string
+}
+export type ConfirmTarget = {
+  label: string
+  platform: string
+  badge?: string
+  meta?: string
+}
+export type ConfirmPrompt = {
+  title: string
+  message?: string
+  details?: ConfirmDetail[]
+  targets?: ConfirmTarget[]
+  preview?: string
+  note?: string
+  platform?: string
+  tool?: string
+  tone?: ConfirmTone
+  confirmLabel: string
+  cancelLabel?: string
+}
 export type Event =
   | AccountOpenEvent
   | AccountSyncPreviewEvent
+  | { type: 'confirm'; id: string; prompt: ConfirmPrompt }
   | { type: 'changed'; brand: string }
   | { type: 'jobs'; jobs: ActiveJob[] }
-  | { type: 'menu'; command: 'new' | 'save' | 'export' | 'close' | 'review' | 'locale' }
+  | { type: 'menu'; command: 'new' | 'save' | 'export' | 'close' | 'review' | 'locale' | 'settings' }

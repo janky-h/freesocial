@@ -589,12 +589,11 @@ export function Dashboard() {
             <button
               type="button"
               className={'dashSysPill ' + (data?.trayMode ? 'ok' : 'muted')}
-              onClick={() => go('schedule')}
+              onClick={() => go('settings')}
+              title={t('Open Settings', '打开设置')}
             >
               <span className={'dot ' + (data?.trayMode ? 'online' : '')} />
-              {data?.trayMode
-                ? t('Scheduler active', '后台调度 运行中')
-                : t('Tray paused', '后台托盘 未开启')}
+              {data?.trayMode ? t('Tray on', '托盘模式已开启') : t('Tray off', '托盘模式已关闭')}
             </button>
 
             <button

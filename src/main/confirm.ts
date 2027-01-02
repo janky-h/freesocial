@@ -1,0 +1,305 @@
+import { basename } from 'node:path'
+import { platforms, providers, tools } from '../shared/catalog'
+import { agentFor } from '../shared/agents'
+import type { Approval } from '../features/social/ports'
+import type { ConfirmDetail, ConfirmPrompt, ConfirmTarget, Locale } from '../shared/types'
+
+const binaryToTool: Record<string, string> = {
+  codex: 'codex',
+  claude: 'claude',
+  gemini: 'gemini',
+  agy: 'antigravity',
+  antigravity: 'antigravity',
+  'cursor-agent': 'cursor',
+  cursor: 'cursor',
+  codebuddy: 'codebuddy',
+  qwen: 'qwen-code',
+  'qwen-code': 'qwen-code',
+  pi: 'pi',
+  dsh: 'dsh',
+  opencode: 'opencode',
+  openclaw: 'openclaw'
+}
+
+export function stripMarkdown(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/```[\s\S]*?```/g, (block) => block.replace(/^```[^\n]*\n?|\n?```$/g, ''))
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(^|[\s(])(\*|_)(?=\S)(.+?)(?<=\S)\2(?=[\s).,!?:;]|$)/g, '$1$3')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function toolFromRaw(raw: string) {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const direct = agentFor(trimmed)
+  if (direct) return direct
+  const base = basename(trimmed)
+    .replace(/\.(exe|cmd|bat|mjs|cjs|js)$/i, '')
+    .toLowerCase()
+  const mappedId = binaryToTool[base]
+  if (mappedId) return tools.find((item) => item.id === mappedId)
+  return tools.find(
+    (item) => item.id.toLowerCase() === base || item.name.toLowerCase() === trimmed.toLowerCase()
+  )
+}
+
+function resolveEngineDetail(
+  rawEngine: string,
+  engineKey: string | undefined,
+  zh: boolean
+): ConfirmDetail | null {
+  const parts = Array.from(
+    new Set(
+      rawEngine
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  )
+  const keyParts = engineKey
+    ? Array.from(
+        new Set(
+          engineKey
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      )
+    : []
+
+  if (keyParts.length === 1) {
+    const tool = agentFor(keyParts[0])
+    if (tool) {
+      return {
+        label: zh ? '执行引擎' : 'Engine',
+        value: tool.name,
+        tool: tool.id
+      }
+    }
+  }
+
+  const resolvedTools = parts
+    .map((part) => toolFromRaw(part))
+    .filter((x): x is NonNullable<typeof x> => !!x)
+  const uniqueTools = Array.from(new Map(resolvedTools.map((t) => [t.id, t])).values())
+  if (uniqueTools.length === 1 && resolvedTools.length === parts.length) {
+    return {
+      label: zh ? '执行引擎' : 'Engine',
+      value: uniqueTools[0].name,
+      tool: uniqueTools[0].id
+    }
+  }
+  if (uniqueTools.length > 1 && resolvedTools.length === parts.length) {
+    return {
+      label: zh ? '执行引擎' : 'Engine',
+      value: uniqueTools.map((t) => t.name).join(' · ')
+    }
+  }
+
+  if (!parts.length) return null
+  const label = parts.join(' · ')
+  return {
+    label: zh ? '执行引擎' : 'Engine',
+    value: label,
+    mono: label.includes('/') || label.includes('\\') || label.includes('.')
+  }
+}
+
+export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt {
+  const zh = locale === 'zh-CN'
+  const titles: Record<Approval['purpose'], string> = zh
+    ? {
+        publish: '批准公开发布？',
+        draft: '批准在平台保存草稿？',
+        watch: '批准只读监测？',
+        start: '确认提交这条公开内容？',
+        agent: '发送文稿给本地智能体？',
+        reply: '批准通过 DSphere 发送评论回复？'
+      }
+    : {
+        publish: 'Approve public delivery?',
+        draft: 'Approve saving a platform draft?',
+        watch: 'Approve read-only monitoring?',
+        start: 'Submit this public post now?',
+        agent: 'Send text to the local agent?',
+        reply: 'Approve sending this reply via DSphere?'
+      }
+
+  const details: ConfirmDetail[] = []
+  let targets: ConfirmTarget[] | undefined
+
+  if (a.summary?.targets?.length) {
+    targets = a.summary.targets.map((item) => ({
+      label: item.label,
+      platform: item.platform,
+      badge:
+        item.mode === 'draft'
+          ? zh
+            ? '草稿'
+            : 'Draft'
+          : item.mode === 'publish'
+            ? zh
+              ? '公开'
+              : 'Public'
+            : undefined,
+      meta: item.schedule
+    }))
+  } else if (a.target) {
+    details.push({
+      label: zh ? '目标账号' : 'Target',
+      value: a.target,
+      ...(a.platform ? { platform: a.platform } : {})
+    })
+  }
+
+  const engineDetail = resolveEngineDetail(a.engine, a.engineKey, zh)
+  if (engineDetail) details.push(engineDetail)
+
+  const destinations = Array.from(
+    new Set(
+      a.destination
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  )
+  if (destinations.length) {
+    details.push({
+      label: zh ? '目标页面' : 'Destination',
+      value: destinations.join('\n'),
+      mono: true
+    })
+  }
+
+  const rawPreview = a.summary?.preview ?? a.description
+  const preview = rawPreview ? stripMarkdown(rawPreview).slice(0, 600) : undefined
+  const uniquePlatforms = targets
+    ? Array.from(new Set(targets.map((item) => item.platform)))
+    : a.platform
+      ? [a.platform]
+      : []
+
+  return {
+    title: titles[a.purpose],
+    message: a.summary?.source || undefined,
+    ...(targets?.length ? { targets } : {}),
+    ...(details.length ? { details } : {}),
+    ...(preview ? { preview } : {}),
+    note: zh
+      ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
+      : 'The selected engine receives necessary page controls and target details. Charges may apply.',
+    ...(uniquePlatforms.length === 1 ? { platform: uniquePlatforms[0] } : {}),
+    ...(uniquePlatforms.length === 0 && engineDetail?.tool ? { tool: engineDetail.tool } : {}),
+    tone: 'primary',
+    confirmLabel: zh ? '批准' : 'Approve',
+    cancelLabel: zh ? '取消' : 'Cancel'
+  }
+}
+
+export function formatWorkConfirmPrompt(value: string, platform: string, locale: Locale): ConfirmPrompt {
+  const zh = locale === 'zh-CN'
+  const lines = value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const plat = platforms.find((p) => p.id === platform)
+  const details: ConfirmDetail[] = []
+  if (lines[0]) {
+    details.push({
+      label: zh ? '账号' : 'Account',
+      value: lines[0],
+      platform: plat ? platform : undefined
+    })
+  }
+  if (lines.length > 1) {
+    details.push({
+      label: zh ? '变更内容' : 'Changes',
+      value: lines.slice(1).join('\n')
+    })
+  }
+  return {
+    title: zh ? '将已审核的账号更改提交到工作门户？' : 'Apply reviewed changes to DSphere Work Portal?',
+    message: zh
+      ? '确认后将通过 DSphere 工作门户同步更新该账号记录，不包含登录凭据。'
+      : 'This updates the linked account record in DSphere Work Portal. Credentials are never synced.',
+    ...(details.length ? { details } : {}),
+    ...(plat ? { platform } : {}),
+    tone: 'primary',
+    confirmLabel: zh ? '继续' : 'Continue',
+    cancelLabel: zh ? '取消' : 'Cancel'
+  }
+}
+
+function providerForHostOrModel(host: string, model: string) {
+  const cleanHost = host.trim().toLowerCase()
+  const byHost = providers.find((p) =>
+    p.profiles.some((r) => {
+      try {
+        return new URL(r.baseUrl).host.toLowerCase() === cleanHost
+      } catch {
+        return false
+      }
+    })
+  )
+  if (byHost) return byHost.id
+  const byModel = providers.find((p) => p.profiles.some((r) => r.models.some((m) => m.id === model)))
+  return byModel?.id || ''
+}
+
+export function formatProviderConfirmPrompt(
+  action: 'generate' | 'test',
+  host: string,
+  model: string,
+  locale: Locale
+): ConfirmPrompt {
+  const zh = locale === 'zh-CN'
+  const provider = providerForHostOrModel(host, model)
+  const details: ConfirmDetail[] = [
+    ...(model
+      ? [
+          {
+            label: zh ? '模型' : 'Model',
+            value: model,
+            model,
+            provider
+          }
+        ]
+      : []),
+    {
+      label: zh ? '服务地址' : 'Endpoint',
+      value: host,
+      mono: true
+    }
+  ]
+  return {
+    title:
+      action === 'test'
+        ? zh
+          ? '发送测试请求？'
+          : 'Send a test request?'
+        : zh
+          ? '发送提示词和当前文稿？'
+          : 'Send prompt and current draft?',
+    message:
+      action === 'test'
+        ? zh
+          ? '将向该模型服务发送一条简短的连通性校验请求。'
+          : 'Sends a short connectivity check request to verify credentials and model access.'
+        : zh
+          ? '将使用当前所选模型服务生成内容。'
+          : 'Sends your prompt and current draft to the selected model provider.',
+    details,
+    note: zh ? '提供商可能按量计费。' : 'Provider charges may apply.',
+    tone: 'primary',
+    confirmLabel: zh ? '发送' : 'Send',
+    cancelLabel: zh ? '取消' : 'Cancel'
+  }
+}

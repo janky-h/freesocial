@@ -28,11 +28,18 @@ async function desktop(
   })
   const w = dom.window
   t.after(() => w.close())
+  const confirmResponses = new Map<string, (accepted: boolean) => void>()
   Object.assign(w, {
     social: {
       dirty: () => {},
       close: () => {},
       cancel: (id?: string) => f.app.cancel(id),
+      respondConfirm: (id: string, accepted: boolean) => {
+        const resolve = confirmResponses.get(id)
+        if (!resolve) return
+        confirmResponses.delete(id)
+        resolve(accepted)
+      },
       on: (notify: (event: DesktopEvent) => void) => {
         listeners.add(notify)
         return () => listeners.delete(notify)
@@ -74,7 +81,11 @@ async function desktop(
     await ready()
   }
   await ready()
-  return { doc, q, enter, click, ready, f }
+  function menu(command: Extract<DesktopEvent, { type: 'menu' }>['command']) {
+    for (const notify of listeners) notify({ type: 'menu', command })
+    return ready()
+  }
+  return { doc, q, enter, click, ready, f, menu }
 }
 test('both Account Center sync buttons show live steps and review in one drawer', async (t) => {
   let release!: () => void
@@ -211,6 +222,7 @@ test('queue drawer selects markdown from content library, opens native picker, a
   await enter(selector, '')
   assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
   await click('Cancel')
+  await click('Settings')
   await click('简体中文')
   await click('新建发布任务')
   assert(q('dialog[open] button[role="combobox"][aria-label="待发内容"]'))
@@ -325,8 +337,11 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   await click('Cancel')
 
   await click('Schedule')
-  await click('Tray mode: OFF')
-  assert(doc.body.textContent?.includes('Tray mode: ON'))
+  assert(!doc.body.textContent?.includes('Background System Tray Mode'))
+  await click('Settings')
+  assert.equal(q('.appSettings [role="switch"]').getAttribute('aria-checked'), 'false')
+  await click('Off')
+  assert.equal(q('.appSettings [role="switch"]').getAttribute('aria-checked'), 'true')
 
   await click('Accounts')
   const remote = {
@@ -348,6 +363,7 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   assert(doc.body.textContent?.includes('Linked'))
   q('dialog .drawerTitle button').click()
   await ready()
+  await click('Settings')
   await click('简体中文')
   assert(doc.body.textContent?.includes('账号管理'))
   f.restart()
@@ -582,6 +598,54 @@ test('Work Portal supports multi-selecting and batch importing social accounts',
     'dialog[open] button[role="combobox"][aria-label="Target accounts"]'
   ).textContent!
   assert(triggerText.includes('BrandXHS') && triggerText.includes('BrandDY'))
+})
+
+test('Schedule opens at the next post, changes months and confirms cancellation from the list', async (t) => {
+  const due = new Date(new Date().getFullYear() + 1, 0, 31, 11, 45).getTime()
+  const { doc, q, click, ready, f } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'North shore' })).active
+    const account = (await f.call('account.add', { brand, platform: 'douyin', label: 'Coast' })).id
+    const post = await f.call('brief.save', {
+      ...draftFixture(brand),
+      title: 'Field report',
+      body: 'Sea fog'
+    })
+    f.app.state.db
+      .prepare(
+        `INSERT INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,mode)
+      VALUES(?,?,?,?,?,'b','codex','i','desk',?,'scheduled',?,'publish')`
+      )
+      .run(
+        '00000000-0000-4000-8000-000000000033',
+        brand,
+        post.id,
+        post.revision,
+        account,
+        due,
+        Date.now()
+      )
+  })
+  await click('Schedule')
+  assert(q('.scheduleDay[aria-pressed=true] .dayEvent .mark'))
+  assert.match(q('.scheduleEntry').textContent!, /Field report/)
+  q('button[aria-label="Next month"]').click()
+  await ready()
+  assert.match(q('.calendarToolbar h2').textContent!, /February/)
+  assert.equal(doc.querySelector('.scheduleCancel'), null)
+  q('button[aria-label="Previous month"]').click()
+  await ready()
+  q('.scheduleDay:has(.dayEvent)').click()
+  await ready()
+  await click('Cancel schedule')
+  assert.match(q('dialog[open]').textContent!, /Coast/)
+  await click('Keep scheduled')
+  assert.equal((await f.call('social.scheduleAll', {})).deliveries.length, 1)
+  await click('List')
+  await click('Cancel schedule')
+  await click('Cancel schedule')
+  assert.equal((await f.call('social.scheduleAll', {})).deliveries.length, 0)
+  await click('Calendar')
+  assert.equal(doc.querySelector('.dayEvent'), null)
 })
 
 test('Publish Queue deletes blocked jobs directly from the job card and protects non-blocked deliveries', async (t) => {
@@ -929,7 +993,31 @@ test('Dashboard shows reviewed profile metrics inside each account card with a t
   assert.match(q('.centerPanel').textContent!, /Harbor/)
   assert.match(q('.profileTotals').textContent!, /3.2万/)
   await click('Dashboard')
+  await click('Settings')
   await click('简体中文')
+  await click('控制台')
   assert.match(q('.dashAccountCard').textContent!, /粉丝/)
   checkDashboardIdentity(q('.dashAccountCard'), 'zh-CN')
+})
+
+test('Settings shares appearance and language across desktop pages', async (t) => {
+  const { doc, q, click, menu } = await desktop(t)
+  const storage = doc.defaultView!.localStorage
+  await menu('settings')
+  assert.equal(q('.appSettings h1').textContent, 'Settings')
+  await click('Dark')
+  assert(doc.body.hasAttribute('data-ds-dark-theme'))
+  await click('Dashboard')
+  assert.equal(storage.getItem('freesocial:theme'), 'dark')
+  await click('Tray off')
+  assert.equal(q('[aria-labelledby="appearanceTitle"] [aria-pressed=true]').textContent, 'Dark')
+  await click('简体中文')
+  assert.equal(doc.documentElement.lang, 'zh-CN')
+  assert.equal(q('.appSettings h1').textContent, '设置')
+  await click('浅色')
+  assert(!doc.body.hasAttribute('data-ds-dark-theme'))
+  await click('跟随系统')
+  assert.equal(storage.getItem('freesocial:theme'), 'system')
+  await click('English')
+  assert.equal(doc.documentElement.lang, 'en')
 })

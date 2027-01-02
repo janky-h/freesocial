@@ -13,7 +13,8 @@ import {
   Square,
   Trash2
 } from 'lucide-react'
-import { ConfirmDialog, Drawer } from './Drawer'
+import { ConfirmDialog } from './ConfirmDialog'
+import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
 import { AccountMultiCombobox, ArtifactMultiCombobox, ContentCombobox, CoverCombobox } from './Combobox'
 import { buildSessionArtifacts, defaultPublishArtifactIds } from './artifacts'

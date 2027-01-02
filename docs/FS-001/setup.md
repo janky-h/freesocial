@@ -56,3 +56,11 @@ Detection never installs software, opens a social page, changes an account or gr
 ## Boundary for all three views
 
 Bundled metadata and local installation observations are configuration. All social observations still originate in authorized DSphere pages and persist in local SQLite. The desktop app displays or copies reviewed HTTPS URLs. Any automated opening uses DSphere through dsphere-agent MCP. If no browser is available, copy the official URL for manual installation. No installer or credential collection runs in the offline study.
+
+## Desktop Settings · 1.0
+
+The desktop shell owns one app-wide Settings page for all workspaces on this computer. Open it from Configuration or the native Settings command (Command + comma on macOS, Ctrl + comma on Windows). An open modal keeps focus. This is a desktop change only.
+
+- Language selects English or Simplified Chinese and updates the interface and native menus immediately. Appearance selects System, Light or Dark. System follows OS changes while the app is open.
+- Background System Tray Mode controls whether closing the window keeps FreeSocial available in the tray. Schedule retains the calendar, deliveries and monitors. The dashboard tray indicator opens Settings.
+- Accept when the selected options are visible and keyboard accessible, existing preferences survive navigation and restart, and a failed change reports an error. Reuse the workspace language and tray operations with their global SQLite preferences and the existing local theme key. No new data collection, job dispatch or storage migration.

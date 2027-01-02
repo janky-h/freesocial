@@ -33,7 +33,8 @@ import {
   type ChatDetail,
   type SessionFileItem
 } from './artifacts'
-import { ConfirmDialog, Drawer } from './Drawer'
+import { ConfirmDialog } from './ConfirmDialog'
+import { Drawer } from './Drawer'
 import { MarkdownView } from './MarkdownView'
 import { CoverPresetCombobox } from './Combobox'
 import { ChatEngineMenu } from './ChatEngineMenu'

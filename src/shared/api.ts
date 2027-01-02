@@ -8,6 +8,7 @@ export type Reply<T> = { ok: true; result: T } | { ok: false; error: Code }
 export interface Bridge {
   call: <K extends Key>(op: K, data: Input<K>) => Promise<Reply<Output<K>>>
   on: (fn: (event: Event) => void) => () => void
+  respondConfirm: (id: string, accepted: boolean) => void
   cancel: (jobId?: string) => void
   dirty: (flag: boolean) => void
   close: () => void

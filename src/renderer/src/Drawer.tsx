@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertTriangle, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { get, state, set, t } from './state'
+export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog'
 
 type Props = {
   title: string
@@ -94,89 +95,6 @@ export function Drawer({ title, close, children, actions, size = 'normal', focus
           {actions}
         </div>
       )}
-    </dialog>,
-    document.body
-  )
-}
-
-export function ConfirmDialog({
-  title,
-  message,
-  confirmLabel,
-  close,
-  onConfirm
-}: {
-  title: string
-  message: string
-  confirmLabel: string
-  close: () => void
-  onConfirm: () => Promise<void> | void
-}) {
-  const titleId = useId()
-  const descId = useId()
-  const ref = useRef<HTMLDialogElement>(null)
-  const { busy } = state()
-
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    const caller = document.activeElement
-    if (dialog.showModal) dialog.showModal()
-    else dialog.setAttribute('open', '')
-    dialog.querySelector<HTMLElement>('button[data-cancel]')?.focus({ preventScroll: true })
-    return () => {
-      dialog.close?.()
-      if (caller instanceof HTMLElement && caller.isConnected) caller.focus({ preventScroll: true })
-    }
-  }, [])
-
-  function dismiss() {
-    if (get().busy) return
-    close()
-  }
-
-  return createPortal(
-    <dialog
-      ref={ref}
-      className="confirmDialog"
-      role="alertdialog"
-      aria-labelledby={titleId}
-      aria-describedby={descId}
-      aria-modal="true"
-      onCancel={(e) => {
-        e.preventDefault()
-        dismiss()
-      }}
-      onClick={(e) => {
-        e.stopPropagation()
-        if (e.target === ref.current) {
-          const rect = ref.current.getBoundingClientRect()
-          if (
-            e.clientX < rect.left ||
-            e.clientX > rect.right ||
-            e.clientY < rect.top ||
-            e.clientY > rect.bottom
-          )
-            dismiss()
-        }
-      }}
-    >
-      <div className="confirmDialogHead">
-        <span className="confirmWarnIcon" aria-hidden>
-          <AlertTriangle />
-        </span>
-        <div>
-          <h2 id={titleId}>{title}</h2>
-          <p id={descId}>{message}</p>
-        </div>
-      </div>
-      <div className="confirmDialogActions">
-        <button type="button" data-cancel="" disabled={busy} onClick={dismiss}>
-          {t('Cancel', '取消')}
-        </button>
-        <button type="button" className="danger" disabled={busy} onClick={() => void onConfirm()}>
-          {confirmLabel}
-        </button>
-      </div>
     </dialog>,
     document.body
   )

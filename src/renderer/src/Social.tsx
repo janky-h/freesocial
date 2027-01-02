@@ -1,8 +1,10 @@
 import { agentFor, canUseAgent } from '../../shared/agents'
-import { ConfirmDialog, Drawer } from './Drawer'
+import { ConfirmDialog } from './ConfirmDialog'
+import { Drawer } from './Drawer'
 import { channelFor, postExamples } from '../../shared/channels'
 import { readRoutes } from '../../shared/sources'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ScheduleCalendar } from './ScheduleCalendar'
 import {
   Clock,
   Plus,
@@ -29,8 +31,7 @@ import {
   go,
   notify,
   scanAgents,
-  openQueueComposer,
-  refresh
+  openQueueComposer
 } from './state'
 import { AccountName, DS, ProfileName, Tool } from './Identity'
 import { AccountCombobox, EngineCombobox } from './Combobox'
@@ -1166,15 +1167,24 @@ export function ScheduleView() {
   const { data, socialTick } = state()
   const [sched, setSched] = useState<Output<'social.scheduleAll'>>()
 
+  const sequence = useRef(0)
+  const [failed, setFailed] = useState(false)
   async function reload() {
-    setSched(await call('social.scheduleAll', {}))
+    const token = ++sequence.current
+    try {
+      const next = await call('social.scheduleAll', {})
+      if (sequence.current === token) {
+        setSched(next)
+        setFailed(false)
+      }
+    } catch {
+      if (sequence.current === token) setFailed(true)
+    }
   }
 
   useEffect(() => {
-    void reload().catch(() => {})
+    void reload()
   }, [data?.active, socialTick])
-
-  const trayOn = !!data?.trayMode
 
   return (
     <section className="view social">
@@ -1183,7 +1193,7 @@ export function ScheduleView() {
           <div>
             <h1>{t('Schedule', '调度计划')}</h1>
             <small>
-              {t('All-brand main-process scheduler · ', '跨品牌主进程后台调度 · ') +
+              {t('All workspaces · Local time · ', '全部工作区 · 本地时间 · ') +
                 Intl.DateTimeFormat().resolvedOptions().timeZone}
             </small>
           </div>
@@ -1197,107 +1207,18 @@ export function ScheduleView() {
           </button>
         </div>
 
-        <div className="card">
-          <div className="row">
-            <div className="push">
-              <h3>{t('Background System Tray Mode', '系统托盘后台运行模式')}</h3>
-              <small>
-                {t(
-                  'When enabled, closing the window minimizes FreeSocial to the system tray so scheduled DSphere posts and hourly monitors keep running automatically.',
-                  '开启后，关闭窗口会将 FreeSocial 最小化到系统托盘，定时发布和自动监测会在后台持续运行。'
-                )}
-              </small>
-            </div>
-            <button
-              className="switchControl"
-              aria-pressed={trayOn}
-              onClick={() =>
-                run(async () => {
-                  await call('workspace.tray', { enabled: !trayOn })
-                  await refresh()
-                  notify(
-                    !trayOn
-                      ? t('System tray background mode enabled', '已开启系统托盘后台运行模式')
-                      : t('System tray mode disabled', '已关闭系统托盘模式')
-                  )
-                })
-              }
-            >
-              <span>
-                {trayOn
-                  ? t('Tray mode: ON', '托盘模式：已开启')
-                  : t('Tray mode: OFF', '托盘模式：已关闭')}
-              </span>
-              <span aria-hidden className={'switchTrack' + (trayOn ? ' on' : '')}>
-                <span className="switchThumb" />
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="sectionHeader">
-          <h3>
-            {t('Scheduled & pending deliveries (all workspaces)', '待执行发布任务（全部工作区）')} (
-            {sched?.deliveries.length ?? 0})
-          </h3>
-        </div>
-        {sched?.deliveries.length ? (
-          <div className="listCard">
-            {sched.deliveries.map((d) => (
-              <div key={d.id} className="listItem">
-                <AccountName
-                  account={{
-                    id: d.account,
-                    platform: d.platform,
-                    label: d.accountLabel,
-                    handle: d.handle
-                  }}
-                />
-                <span className="pill muted">{d.brandName}</span>
-                <span className="pill muted">
-                  {d.mode === 'draft' ? t('Draft', '草稿') : t('Public', '公开')}
-                </span>
-                <small>{date(d.due)}</small>
-                <span className="pill muted">{d.state}</span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="empty">
-            <p>{t('No scheduled deliveries.', '暂无定时发布任务。')}</p>
-          </div>
+        {failed && (
+          <p role="alert">
+            {t(
+              'Could not refresh the schedule. The displayed information may be out of date.',
+              '无法刷新计划，当前显示的信息可能已过期。'
+            )}
+          </p>
         )}
-
-        <div className="sectionHeader">
-          <h3>
-            {t('Recurring monitors (all workspaces)', '定时监测任务（全部工作区）')} (
-            {sched?.watches.length ?? 0})
-          </h3>
-        </div>
-        {sched?.watches.length ? (
-          <div className="listCard">
-            {sched.watches.map((w) => (
-              <div key={w.id} className="listItem">
-                <AccountName
-                  account={{
-                    id: w.account,
-                    platform: w.platform,
-                    label: w.accountLabel,
-                    handle: w.handle
-                  }}
-                />
-                <span className="pill muted">{w.brandName}</span>
-                <small>
-                  {w.kind} · {t(`Every ${w.interval}h`, `每 ${w.interval} 小时`)}
-                  {w.due ? ' · ' + date(w.due) : ''}
-                </small>
-              </div>
-            ))}
-          </div>
+        {sched ? (
+          <ScheduleCalendar schedule={sched} reload={reload} />
         ) : (
-          <div className="empty">
-            <p>{t('No recurring monitors enabled.', '暂无开启定时的监测项。')}</p>
-          </div>
+          !failed && <small role="status">{t('Loading schedule…', '正在加载计划…')}</small>
         )}
       </div>
     </section>

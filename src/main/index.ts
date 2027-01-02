@@ -1,9 +1,9 @@
 import { startDiagnostics } from './diagnostics'
 import { traceEvent, traceError, traceSpan } from './runtime/core/trace'
 import { agentPaths } from '../features/setup'
-import icons from './platform-icons.json'
 import { siteFor } from '../features/social'
 import { runAgent } from '../features/setup/launch'
+import { formatApprovalPrompt, formatProviderConfirmPrompt, formatWorkConfirmPrompt } from './confirm'
 import {
   nativeImage,
   app,
@@ -16,6 +16,7 @@ import {
   session,
   shell
 } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -29,7 +30,7 @@ import {
   browserSession,
   closeConnector
 } from '../features/setup/connector'
-import type { Event } from '../shared/types'
+import type { ConfirmPrompt, Event } from '../shared/types'
 const here = fileURLToPath(new URL('.', import.meta.url))
 const appIconPath = join(here, '../../build/icon.png')
 const dev = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
@@ -40,6 +41,21 @@ let runtime: Runtime
 let scheduler: Scheduler
 let dirty = false
 let quitting = false
+const pendingConfirms = new Map<string, (accepted: boolean) => void>()
+function cancelPendingConfirms() {
+  for (const resolve of pendingConfirms.values()) resolve(false)
+  pendingConfirms.clear()
+}
+function requestConfirm(prompt: ConfirmPrompt): Promise<boolean> {
+  if (!win || win.isDestroyed()) return Promise.resolve(false)
+  if (win.isMinimized()) win.restore()
+  if (!win.isVisible()) win.show()
+  const id = randomUUID()
+  return new Promise<boolean>((resolve) => {
+    pendingConfirms.set(id, resolve)
+    send({ type: 'confirm', id, prompt })
+  })
+}
 function send(event: Event) {
   if (win && !win.isDestroyed()) win.webContents.send('social:event', event)
 }
@@ -135,6 +151,11 @@ function menu() {
             click: command('export')
           },
           { type: 'separator' },
+          {
+            label: zh() ? '设置…' : 'Settings…',
+            accelerator: 'CmdOrCtrl+,',
+            click: command('settings')
+          },
           { role: 'close' }
         ]
       },
@@ -211,59 +232,9 @@ app
           accountSyncPreview: send,
           agentPaths,
           planAgent: (...args) => traceSpan('agent.run', () => runAgent(...args)),
-          approve: async (a) => {
-            const text = zh()
-              ? {
-                  publish: '批准公开发布？',
-                  draft: '批准在平台保存草稿？',
-                  watch: '批准只读监测？',
-                  start: '确认提交这条公开内容？',
-                  agent: '发送文稿给本地智能体？',
-                  reply: '批准通过 DSphere 发送评论回复？'
-                }
-              : {
-                  publish: 'Approve public delivery?',
-                  draft: 'Approve saving a platform draft?',
-                  watch: 'Approve read-only monitoring?',
-                  start: 'Submit this public post now?',
-                  agent: 'Send text to the local agent?',
-                  reply: 'Approve sending this reply via DSphere?'
-                }
-            const info = zh()
-              ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
-              : 'The selected engine receives necessary page controls and target details. Charges may apply.'
-            return (
-              (
-                await dialog.showMessageBox(w, {
-                  type: 'question',
-                  icon: a.platform
-                    ? nativeImage.createFromDataURL(icons[a.platform as keyof typeof icons])
-                    : undefined,
-                  message: text[a.purpose],
-                  detail: [a.destination, a.target, a.engine, a.description, info]
-                    .filter(Boolean)
-                    .join('\n'),
-                  buttons: zh() ? ['取消', '批准'] : ['Cancel', 'Approve'],
-                  defaultId: 0,
-                  cancelId: 0
-                })
-              ).response === 1
-            )
-          },
-          confirmWork: async (value, platform) =>
-            (
-              await dialog.showMessageBox(w, {
-                type: 'question',
-                icon: nativeImage.createFromDataURL(icons[platform as keyof typeof icons]),
-                message: zh()
-                  ? '将已审核的账号更改提交到工作门户？'
-                  : 'Apply the reviewed account changes in DSphere Work Portal?',
-                detail: value || '—',
-                buttons: zh() ? ['取消', '继续'] : ['Cancel', 'Continue'],
-                defaultId: 0,
-                cancelId: 0
-              })
-            ).response === 1,
+          approve: (a) => requestConfirm(formatApprovalPrompt(a, runtime.state.locale)),
+          confirmWork: (value, platform) =>
+            requestConfirm(formatWorkConfirmPrompt(value, platform, runtime.state.locale)),
           selectFolder: async () =>
             (await dialog.showOpenDialog(w, { properties: ['openDirectory', 'createDirectory'] }))
               .filePaths[0],
@@ -303,24 +274,8 @@ app
           deleteSecret: (id) => rmSync(keyFile(id), { force: true }),
           detect,
           launchBrowser,
-          confirm: async (action, host) =>
-            (
-              await dialog.showMessageBox(w, {
-                type: 'question',
-                message:
-                  action === 'test'
-                    ? zh()
-                      ? '发送测试请求？'
-                      : 'Send a test request?'
-                    : zh()
-                      ? '发送提示词和当前文稿？'
-                      : 'Send the prompt and current draft?',
-                detail: host + '\n' + (zh() ? '提供商可能收费。' : 'Provider charges may apply.'),
-                buttons: zh() ? ['取消', '发送'] : ['Cancel', 'Send'],
-                defaultId: 0,
-                cancelId: 0
-              })
-            ).response === 1
+          confirm: (action, host, model) =>
+            requestConfirm(formatProviderConfirmPrompt(action, host, model, runtime.state.locale))
         },
         (brand) => send({ type: 'changed', brand }),
         app.getLocale().startsWith('zh') ? 'zh-CN' : 'en',
@@ -360,6 +315,7 @@ app
         }
       })
       w.once('closed', () => {
+        cancelPendingConfirms()
         scheduler.stop()
         runtime.dispose()
         win = null
@@ -368,9 +324,10 @@ app
         if (mainFrame) traceEvent('renderer.load-failed', code)
       })
       w.webContents.on('preload-error', () => traceEvent('renderer.preload-failed'))
-      w.webContents.on('render-process-gone', (_, details) =>
+      w.webContents.on('render-process-gone', (_, details) => {
+        cancelPendingConfirms()
         traceEvent('renderer.gone', details.exitCode)
-      )
+      })
       w.webContents.on('console-message', (details) => {
         if (details.level === 'error') traceEvent('renderer.error')
       })
@@ -397,6 +354,13 @@ app
       if (old !== runtime.state.locale || oldTray !== trayEnabled()) syncTray()
       return reply
     })
+    ipcMain.on('social:confirm-reply', (e, id, accepted) => {
+      if (!trusted(e) || typeof id !== 'string') return
+      const resolve = pendingConfirms.get(id)
+      if (!resolve) return
+      pendingConfirms.delete(id)
+      resolve(accepted === true)
+    })
     ipcMain.on('social:cancel', (e, jobId) => {
       if (trusted(e)) runtime.cancel(typeof jobId === 'string' ? jobId : undefined)
     })
@@ -408,6 +372,7 @@ app
     })
     app.on('before-quit', () => {
       quitting = true
+      cancelPendingConfirms()
       scheduler?.stop()
       runtime?.dispose()
     })

@@ -1,0 +1,7 @@
+# Schedule calendar · 0.1
+
+The Schedule page defaults to a local-time month grid and keeps an all-workspace list. Navigate months, return to today and select a day by mouse or keyboard. Show scheduled and pending deliveries and the next saved run of each recurring monitor and automatic account sync. Never extrapolate future runs. Keep platform marks and localized status text in both views. Refresh from SQLite after scheduler changes. Show an explicit empty day. Manage background tray mode in [Settings](setup.md#desktop-settings--10).
+
+The social runtime owns cancellation. Allow the operator to cancel one scheduled delivery after confirming its title, account, workspace and time. Preserve drafts, other batch items and history. Offer a workspace switch for another brand. The existing delivery operation must verify the active workspace, account, due time and queued state in the same SQLite update. Only signal a live queue entry after that update succeeds. If the scheduler has already claimed the item, refresh and report the change. Keep existing Publish Queue controls compatible. No schema or scheduling interval change is needed.
+
+Verify local month and year boundaries, repeated jobs on a day, pending and uncertain states, workspace isolation, cancellation before dispatch and stale confirmation. Rollback can restore the old list and leave the optional cancellation checks in the runtime.

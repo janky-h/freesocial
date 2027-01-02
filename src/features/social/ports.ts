@@ -33,6 +33,12 @@ export type Session = <T>(
   instance: string,
   run: (invoke: Invoke) => Promise<T>
 ) => Promise<T>
+export type ApprovalTarget = {
+  label: string
+  platform: string
+  mode?: 'publish' | 'draft'
+  schedule?: string
+}
 export type Approval = {
   purpose: 'publish' | 'draft' | 'watch' | 'start' | 'agent' | 'reply'
   target: string
@@ -40,4 +46,10 @@ export type Approval = {
   description: string
   engine: string
   platform?: string
+  engineKey?: string
+  summary?: {
+    source?: string
+    targets?: ApprovalTarget[]
+    preview?: string
+  }
 }
