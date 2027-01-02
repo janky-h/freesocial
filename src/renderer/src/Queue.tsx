@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,7 +15,8 @@ import {
 } from 'lucide-react'
 import { ConfirmDialog, Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
-import { AccountMultiCombobox, ContentCombobox } from './Combobox'
+import { AccountMultiCombobox, ArtifactMultiCombobox, ContentCombobox } from './Combobox'
+import { buildSessionArtifacts, defaultPublishArtifactIds } from './artifacts'
 import { Engines, Identity, JobCard, accountAutomated, useEngineReady } from './Social'
 import { useBrowserStatus, browserLabel } from './browser'
 import { channelFor, channelProblem } from '../../shared/channels'
@@ -67,6 +68,7 @@ export function PrepareModal() {
   const [sessionId, setSessionId] = useState(queueDraft.sessionId)
   const [chatList, setChatList] = useState<ChatList>([])
   const [selectedChat, setSelectedChat] = useState<ChatDetail | null>(null)
+  const [selectedArtifacts, setSelectedArtifacts] = useState<string[]>(queueDraft.artifactIds ?? [])
   const [docError, setDocError] = useState(false)
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(queueDraft.accounts)
   const [mode, setMode] = useState<'publish' | 'draft'>('publish')
@@ -102,11 +104,20 @@ export function PrepareModal() {
     setDocError(false)
     void call('content.chatRead', { brand: data.active, id: sessionId })
       .then((chat) => {
-        if (active) setSelectedChat(chat)
+        if (!active) return
+        setSelectedChat(chat)
+        const items = buildSessionArtifacts(chat, data.locale || 'en', t)
+        const validIds = new Set(items.map((a) => a.id))
+        const prefilled =
+          sessionId === queueDraft.sessionId && queueDraft.artifactIds?.length
+            ? queueDraft.artifactIds.filter((id) => validIds.has(id))
+            : []
+        setSelectedArtifacts(prefilled.length ? prefilled : defaultPublishArtifactIds(items))
       })
       .catch(() => {
         if (active) {
           setSelectedChat(null)
+          setSelectedArtifacts([])
           setDocError(true)
         }
       })
@@ -117,12 +128,20 @@ export function PrepareModal() {
 
   useEffect(() => {
     setPermitted(false)
-  }, [selectedAccounts.join(','), engine, due, mode, sessionId])
+  }, [selectedAccounts.join(','), selectedArtifacts.join(','), engine, due, mode, sessionId])
+
+  const sessionArtifacts = useMemo(
+    () => buildSessionArtifacts(selectedChat, data?.locale || 'en', t),
+    [selectedChat, data?.locale]
+  )
 
   if (!queueDraft.open || !data) return null
   const readyEngine = useEngineReady(engine)
-  const sessionMediaMimes = (selectedChat?.files || [])
-    .filter((f) => PUBLISHABLE_MEDIA_MIMES.has(f.mime))
+  const selectedArtifactSet = new Set(selectedArtifacts)
+  const chosenArtifacts = sessionArtifacts.filter((a) => selectedArtifactSet.has(a.id))
+  const sessionMediaMimes = chosenArtifacts
+    .map((a) => a.file)
+    .filter((f): f is NonNullable<typeof f> => !!f && PUBLISHABLE_MEDIA_MIMES.has(f.mime))
     .map((f) => f.mime)
 
   const chosenAccounts = data.accounts.filter((a) => selectedAccounts.includes(a.id))
@@ -159,7 +178,8 @@ export function PrepareModal() {
     !docError &&
     !!sessionId &&
     !!selectedChat &&
-    (selectedChat.messages.length > 0 || selectedChat.files.length > 0)
+    (selectedChat.messages.length > 0 || selectedChat.files.length > 0) &&
+    (sessionArtifacts.length === 0 || selectedArtifacts.length > 0)
 
   const canSubmitAutomated =
     automatedTargets.length > 0 &&
@@ -180,6 +200,7 @@ export function PrepareModal() {
     }))
     const snapshotDraft = {
       sessionId,
+      artifactIds: selectedArtifacts,
       accounts: selectedAccounts
     }
     closeQueueComposer()
@@ -188,6 +209,7 @@ export function PrepareModal() {
         const result = await call('delivery.approveBatch', {
           brand: brand(),
           sessionId,
+          ...(selectedArtifacts.length ? { artifactIds: selectedArtifacts } : {}),
           attachments: [],
           audience: 'public',
           permitted: true,
@@ -242,8 +264,23 @@ export function PrepareModal() {
     >
       <div className="form queueComposer">
         <section className="formSection">
-          <h3>{t('1 · Content session', '1 · 选择对话内容')}</h3>
+          <h3>{t('1 · Content session & artifacts', '1 · 选择对话内容与产物')}</h3>
           <ContentCombobox sessions={chatList} value={sessionId} onChange={setSessionId} />
+          {selectedChat && sessionArtifacts.length > 0 && (
+            <ArtifactMultiCombobox
+              artifacts={sessionArtifacts}
+              values={selectedArtifacts}
+              onChange={setSelectedArtifacts}
+            />
+          )}
+          {selectedChat && sessionArtifacts.length > 0 && selectedArtifacts.length === 0 && (
+            <strong className="alert" role="alert">
+              {t(
+                'Select at least one conversation artifact to publish.',
+                '请至少选择一个会话产物用于发布。'
+              )}
+            </strong>
+          )}
           {docError && (
             <strong className="alert" role="alert">
               {t(
@@ -258,18 +295,18 @@ export function PrepareModal() {
                 <b>{selectedChat.session.title}</b>
                 <span className="push" />
                 <small>
+                  {chosenArtifacts.length}/{sessionArtifacts.length} {t('artifacts', '个产物')} ·{' '}
                   {selectedChat.messages.length} {t('msgs', '条消息')}
                   {selectedChat.files.length > 0
                     ? ` · ${selectedChat.files.length} ${t('files', '个文件')}`
-                    : ''}{' '}
-                  · {selectedChat.session.wordCount} {t('words', '字')}
+                    : ''}
                 </small>
               </div>
               {selectedChat.session.excerpt && <p>{selectedChat.session.excerpt}</p>}
               <small>
                 {t(
-                  'The entire chat session history and attached files will be sent to your linked publishing agent to adapt for each selected platform.',
-                  '整段对话记录与附加文件将完整传给发布智能体，按所选平台规则自动适配并发布。'
+                  'Selected conversation artifacts and media will be sent to your linked publishing agent to adapt for each selected platform.',
+                  '所选会话产物与媒体文件将传给发布智能体，按各平台规则自动适配并发布。'
                 )}
               </small>
             </div>

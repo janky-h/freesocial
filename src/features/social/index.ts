@@ -11,6 +11,7 @@ import { current } from '../studio'
 import {
   buildSessionPublishTranscript,
   readContentSession,
+  resolveSessionArtifactSelection,
   stageSessionMedia,
   type ContentSessionDetail
 } from '../content'
@@ -860,6 +861,7 @@ export const social = {
     z.strictObject({
       ...scope,
       sessionId: id.optional(),
+      artifactIds: z.array(z.string().min(1).max(120)).max(24).optional(),
       title: z.string().max(240).optional().default(''),
       body: z.string().max(250000).optional().default(''),
       attachments: z.array(id).max(12).optional().default([]),
@@ -888,11 +890,13 @@ export const social = {
           c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(a.brand, asset),
           'forbidden'
         )
-      const chatSession = a.sessionId
+      const rawSession = a.sessionId
         ? await readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, false)
         : null
-      if (chatSession) requireThat(chatSession.messages.length > 0 || chatSession.files.length > 0)
-      const stagedMedia = chatSession ? await stageSessionMedia(c, a.brand, chatSession.files) : []
+      if (rawSession) requireThat(rawSession.messages.length > 0 || rawSession.files.length > 0)
+      const selection = rawSession ? resolveSessionArtifactSelection(rawSession, a.artifactIds) : null
+      const chatSession = selection?.detail ?? null
+      const stagedMedia = selection ? await stageSessionMedia(c, a.brand, selection.files) : []
       const attachments = [...new Set([...stagedMedia, ...a.attachments])].slice(0, 12)
       const baseTitle = chatSession ? chatSession.session.title : a.title
       const baseBody = chatSession ? chatSession.latestMarkdown.trim() || chatSession.transcript : a.body
@@ -931,7 +935,9 @@ export const social = {
           `${l.label} (${l.platform}) · ${t.mode === 'draft' ? 'Draft' : 'Public'} · ${e.destination} · ${t.due ? new Date(t.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '现在'}`
       )
       const sourceLabel = chatSession
-        ? `${chatSession.session.title} (${chatSession.messages.length} msgs · ${chatSession.files.length} files)\n`
+        ? selection && a.artifactIds?.length
+          ? `${chatSession.session.title} (${selection.labels.length} artifacts: ${selection.labels.slice(0, 4).join(', ')})\n`
+          : `${chatSession.session.title} (${chatSession.messages.length} msgs · ${chatSession.files.length} files)\n`
         : ''
       requireThat(
         await c.ports.approve({

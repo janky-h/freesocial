@@ -1,11 +1,29 @@
 import { spawn } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { mkdtemp, mkdir, rm, writeFile, stat } from 'node:fs/promises'
-import { join, delimiter } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import {
+  lstat,
+  mkdtemp,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  writeFile
+} from 'node:fs/promises'
+import { basename, delimiter, extname, join, sep } from 'node:path'
 import { Issue, requireThat } from '../../main/runtime/core/storage'
-import { SAFE_MODEL_RE } from '../../shared/agents'
+import { SAFE_EFFORT_RE, SAFE_MODEL_RE } from '../../shared/agents'
 
-export type LocalLaunch = { id: string; exe: string; node?: string; model?: string }
+export type AgentArtifact = { name: string; mime: string; bytes: Uint8Array }
+export type LocalLaunch = {
+  id: string
+  exe: string
+  node?: string
+  model?: string
+  effort?: string
+  onArtifact?: (artifact: AgentArtifact) => void
+}
 export async function localLaunch(id: string, exe: string): Promise<LocalLaunch> {
   if (!/\.[cm]?js$/i.test(exe)) return { id, exe }
   // Use a full Node runtime for the Harness CLI. Its package requires modern Node.
@@ -43,11 +61,14 @@ const disabledRows = [
   'skill-filesystem',
   'agent-instructions'
 ]
-export function invocation(id: string, model?: string) {
+export function invocation(id: string, model?: string, effort?: string) {
   const cleanModel = model?.trim() || undefined
   if (cleanModel) requireThat(SAFE_MODEL_RE.test(cleanModel), 'invalid')
+  const cleanEffort = effort?.trim().toLowerCase() || undefined
+  if (cleanEffort) requireThat(SAFE_EFFORT_RE.test(cleanEffort), 'invalid')
   const modelFlag = cleanModel ? ['--model', cleanModel] : []
   const shortModelFlag = cleanModel ? ['-m', cleanModel] : []
+  const effortFlag = cleanEffort ? ['--effort', cleanEffort] : []
   const text = [
     '--print',
     '--no-session-persistence',
@@ -66,6 +87,7 @@ export function invocation(id: string, model?: string) {
       return {
         args: [
           ...modelFlag,
+          ...effortFlag,
           '--safe-mode',
           '--restricted',
           '--disable-slash-commands',
@@ -129,6 +151,8 @@ export function invocation(id: string, model?: string) {
         args: [
           'exec',
           ...shortModelFlag,
+          ...effortFlag,
+          '--json',
           '--ignore-user-config',
           '--ignore-rules',
           '--skip-git-repo-check',
@@ -216,8 +240,115 @@ export function invocation(id: string, model?: string) {
   }
 }
 
+const ARTIFACT_MIMES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+  '.html': 'text/html',
+  '.md': 'text/markdown',
+  '.txt': 'text/plain',
+  '.json': 'application/json',
+  '.csv': 'text/csv',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime'
+}
+const MAX_COLLECTED_ARTIFACTS = 12
+const MAX_COLLECTED_ARTIFACT_BYTES = 48 * 1024 * 1024
+const SAFE_THREAD_ID_RE = /^[A-Za-z0-9_-]{8,128}$/
+const INTERNAL_CWD_NAMES = new Set(['text-only.toml', 'text-only.yml', 'harness', '.cursor'])
+
+export function parseCodexJsonl(raw: string): { threadId: string | null; text: string } | null {
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (!lines.length) return null
+  let sawEvent = false
+  let threadId: string | null = null
+  let finalText = ''
+  let lastAgentText = ''
+  for (const line of lines) {
+    if (!line.startsWith('{')) continue
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(line) as Record<string, unknown>
+    } catch {
+      continue
+    }
+    const type = typeof parsed.type === 'string' ? parsed.type : ''
+    if (!type) continue
+    if (type === 'thread.started' && typeof parsed.thread_id === 'string') {
+      sawEvent = true
+      threadId = parsed.thread_id
+    } else if (type === 'turn.started' || type === 'turn.completed') {
+      sawEvent = true
+    } else if (type === 'item.completed' && parsed.item && typeof parsed.item === 'object') {
+      sawEvent = true
+      const item = parsed.item as Record<string, unknown>
+      if (item.type === 'agent_message' && typeof item.text === 'string') {
+        const cleaned = item.text.trim()
+        if (cleaned) {
+          lastAgentText = cleaned
+          if (item.phase === 'final_answer') finalText = cleaned
+        }
+      }
+    }
+  }
+  if (!sawEvent) return null
+  return { threadId, text: finalText || lastAgentText }
+}
+
+async function collectDirArtifacts(
+  dir: string,
+  emit: (artifact: AgentArtifact) => void,
+  state: { count: number },
+  skipNames: Set<string>,
+  depth = 0
+) {
+  if (depth > 2 || state.count >= MAX_COLLECTED_ARTIFACTS) return
+  let rootReal: string
+  try {
+    rootReal = await realpath(dir)
+  } catch {
+    return
+  }
+  const entries = await readdir(rootReal, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    if (state.count >= MAX_COLLECTED_ARTIFACTS) break
+    if (entry.name.startsWith('.') || skipNames.has(entry.name)) continue
+    const full = join(rootReal, entry.name)
+    const linkInfo = await lstat(full).catch(() => null)
+    if (!linkInfo || linkInfo.isSymbolicLink()) continue
+    if (linkInfo.isDirectory()) {
+      await collectDirArtifacts(full, emit, state, new Set(), depth + 1)
+      continue
+    }
+    if (!linkInfo.isFile() || linkInfo.size <= 0 || linkInfo.size > MAX_COLLECTED_ARTIFACT_BYTES) {
+      continue
+    }
+    const real = await realpath(full).catch(() => null)
+    if (!real || !real.startsWith(rootReal + sep)) continue
+    const ext = extname(entry.name).toLowerCase()
+    const mime = ARTIFACT_MIMES[ext]
+    if (!mime) continue
+    const bytes = await readFile(real).catch(() => null)
+    if (!bytes || !bytes.byteLength) continue
+    emit({ name: basename(entry.name), mime, bytes: new Uint8Array(bytes) })
+    state.count++
+  }
+}
+
 export function agentOutput(id: string, raw: string) {
   let result = raw.trim()
+  if (id === 'codex') {
+    const parsed = parseCodexJsonl(result)
+    if (parsed) result = parsed.text.trim()
+  }
   if (id === 'gemini') {
     try {
       const message = JSON.parse(result)
@@ -245,12 +376,12 @@ export function agentOutput(id: string, raw: string) {
 
 export async function runAgent(
   signal: AbortSignal,
-  { id, exe, node, model }: LocalLaunch,
+  { id, exe, node, model, effort, onArtifact }: LocalLaunch,
   text: string,
   key?: string,
   timeoutMs = 600000
 ) {
-  const { args, credential } = invocation(id, model)
+  const { args, credential } = invocation(id, model, effort)
   const cwd = await mkdtemp(join(tmpdir(), 'freesocial-engine-'))
   try {
     const env: NodeJS.ProcessEnv = {}
@@ -264,6 +395,7 @@ export async function runAgent(
       'USERPROFILE',
       'LOCALAPPDATA',
       'APPDATA',
+      'CODEX_HOME',
       credential
     ]) {
       if (process.env[k]) env[k] = process.env[k]
@@ -359,7 +491,24 @@ export async function runAgent(
       })
       child.stdin.end(input)
     })
-    return agentOutput(id, output)
+    const finalReply = agentOutput(id, output)
+    if (onArtifact) {
+      const state = { count: 0 }
+      if (id === 'codex') {
+        const parsed = parseCodexJsonl(output)
+        if (parsed?.threadId && SAFE_THREAD_ID_RE.test(parsed.threadId)) {
+          const codexHome = env.CODEX_HOME || join(env.HOME || homedir(), '.codex')
+          await collectDirArtifacts(
+            join(codexHome, 'generated_images', parsed.threadId),
+            onArtifact,
+            state,
+            new Set()
+          )
+        }
+      }
+      await collectDirArtifacts(cwd, onArtifact, state, INTERNAL_CWD_NAMES)
+    }
+    return finalReply
   } finally {
     await rm(cwd, { recursive: true, force: true })
   }

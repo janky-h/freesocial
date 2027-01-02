@@ -1,5 +1,6 @@
 import { configureService, localService } from '../setup/service'
 import { agentKey, agentAccess, prepareAgent } from '../setup/access'
+import type { AgentArtifact } from '../setup/launch'
 import { agentFor } from '../../shared/agents'
 import { z } from 'zod'
 import { id, operation, scope, type Context } from '../../main/runtime/core/operation'
@@ -10,9 +11,19 @@ export type Engine = {
   key: string
   signature: string
   destination: string
-  ask: (text: string, choices?: string[]) => Promise<string>
+  ask: (
+    text: string,
+    choices?: string[],
+    onArtifact?: (artifact: AgentArtifact) => void
+  ) => Promise<string>
 }
-export async function engine(c: Context, brand: string, key: string, model?: string): Promise<Engine> {
+export async function engine(
+  c: Context,
+  brand: string,
+  key: string,
+  model?: string,
+  effort?: string
+): Promise<Engine> {
   requireThat(brand === c.active, 'forbidden')
   const tool = agentFor(key)
   if (tool) {
@@ -20,15 +31,19 @@ export async function engine(c: Context, brand: string, key: string, model?: str
     if (service) return service
     const local = await prepareAgent(c, brand, tool.id)
     requireThat(!local.key || local.key.binding === local.binding, 'stale')
-    const launch = model ? { ...local.launch, model } : local.launch
+    const launch =
+      model || effort
+        ? { ...local.launch, ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
+        : local.launch
     return {
       key,
       signature: local.signature,
       destination: local.launch.exe,
-      ask: async (text) => {
+      ask: async (text, _choices, onArtifact) => {
         await local.check()
         const secret = local.key ? c.ports.readSecret(local.key.slot) : undefined
-        const result = await c.ports.planAgent(c.signal, launch, text, secret)
+        const runLaunch = onArtifact ? { ...launch, onArtifact } : launch
+        const result = await c.ports.planAgent(c.signal, runLaunch, text, secret)
         await local.check()
         return result
       }

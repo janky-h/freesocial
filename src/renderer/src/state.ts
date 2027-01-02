@@ -15,6 +15,7 @@ export type Page =
 export type QueueDraft = {
   open: boolean
   sessionId: string
+  artifactIds?: string[]
   accounts: string[]
 }
 const messages: Record<Code, [string, string]> = {
@@ -187,6 +188,7 @@ export function openQueueComposer(prefill?: Partial<Omit<QueueDraft, 'open'>>) {
     queueDraft: {
       open: true,
       sessionId: prefill?.sessionId ?? '',
+      ...(prefill?.artifactIds ? { artifactIds: prefill.artifactIds } : {}),
       accounts: prefill?.accounts ?? []
     }
   })

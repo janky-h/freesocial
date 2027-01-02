@@ -2,9 +2,16 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   ArrowLeft,
   ArrowUp,
+  Code2,
   Download,
+  ExternalLink,
+  Eye,
+  File,
   FileText,
   FolderOpen,
+  Globe,
+  Image as ImageIcon,
+  Layers,
   Loader2,
   MessageSquare,
   MessageSquarePlus,
@@ -19,20 +26,21 @@ import {
   X
 } from 'lucide-react'
 import type { Output } from '../../shared/api'
-import { ConfirmDialog } from './Drawer'
+import {
+  buildSessionArtifacts,
+  formatArtifactSize,
+  type ChatDetail,
+  type SessionFileItem
+} from './artifacts'
+import { ConfirmDialog, Drawer } from './Drawer'
 import { MarkdownView } from './MarkdownView'
-import { AgentModelCombobox, EngineCombobox } from './Combobox'
+import { AgentLevelCombobox, AgentModelCombobox, EngineCombobox } from './Combobox'
+import type { AgentModelsResult } from '../../features/setup/models'
 import { agentFor } from '../../shared/agents'
 import { Identity, useEngineReady } from './Social'
 import { brand, call, errorText, notify, openQueueComposer, refresh, run, set, state, t } from './state'
 
 type ChatSummary = Output<'content.chatList'>[number]
-type ChatDetail = Output<'content.chatRead'>
-
-function formatSize(bytes: number) {
-  if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-  return Math.max(1, Math.round(bytes / 1024)) + ' KB'
-}
 
 export function ContentLibrary() {
   const { data, socialTick, profile } = state()
@@ -282,6 +290,8 @@ function ContentChatWorkspace({
   const [detail, setDetail] = useState<ChatDetail | null>(null)
   const [engine, setEngine] = useState(defaultEngine)
   const [agentModel, setAgentModel] = useState('')
+  const [agentEffort, setAgentEffort] = useState('')
+  const [agentModelsInfo, setAgentModelsInfo] = useState<AgentModelsResult | null>(null)
   const [title, setTitle] = useState('')
   const [draftMsg, setDraftMsg] = useState('')
   const [pendingMsg, setPendingMsg] = useState('')
@@ -289,11 +299,110 @@ function ContentChatWorkspace({
   const [attaching, setAttaching] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [catalogOpen, setCatalogOpen] = useState(true)
+  const [previewArtifactId, setPreviewArtifactId] = useState('')
+  const [artifactView, setArtifactView] = useState<'preview' | 'source'>('preview')
   const dragDepthRef = useRef(0)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const readyEngine = useEngineReady(engine)
   const isLocalAgent = !!agentFor(engine)
+
+  const activeModelOption = useMemo(() => {
+    if (!agentModelsInfo) return null
+    const id = agentModel || agentModelsInfo.defaultModel || ''
+    return agentModelsInfo.models.find((m) => m.id === id) || agentModelsInfo.models[0] || null
+  }, [agentModelsInfo, agentModel])
+
+  const availableLevels = activeModelOption?.levels ?? []
+  const defaultLevel =
+    (agentModelsInfo?.defaultLevel && availableLevels.some((l) => l.id === agentModelsInfo.defaultLevel)
+      ? agentModelsInfo.defaultLevel
+      : activeModelOption?.defaultLevel) || null
+
+  useEffect(() => {
+    if (
+      agentEffort &&
+      availableLevels.length > 0 &&
+      !availableLevels.some((l) => l.id === agentEffort)
+    ) {
+      setAgentEffort('')
+    }
+  }, [agentEffort, availableLevels])
+
+  const messages = detail?.messages || []
+  const files = detail?.files || []
+
+  const sessionImages = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const f of files) {
+      if (!f.previewUrl) continue
+      map[f.name] = f.previewUrl
+      map[`./${f.name}`] = f.previewUrl
+      map[`files/${f.name}`] = f.previewUrl
+      map[`./files/${f.name}`] = f.previewUrl
+      map[f.storedName] = f.previewUrl
+      map[f.path] = f.previewUrl
+      try {
+        map[encodeURI(f.name)] = f.previewUrl
+      } catch {
+        /* ignore */
+      }
+    }
+    return map
+  }, [files])
+
+  const filesByMessage = useMemo(() => {
+    const map = new Map<string, SessionFileItem[]>()
+    for (const f of files) {
+      if (!f.messageId) continue
+      const list = map.get(f.messageId) || []
+      list.push(f)
+      map.set(f.messageId, list)
+    }
+    return map
+  }, [files])
+
+  const artifacts = useMemo(
+    () => buildSessionArtifacts(detail, data?.locale || 'en', t),
+    [detail, data?.locale]
+  )
+
+  useEffect(() => {
+    if (previewArtifactId && !artifacts.some((a) => a.id === previewArtifactId)) {
+      setPreviewArtifactId('')
+    }
+  }, [artifacts, previewArtifactId])
+
+  const previewArtifact = useMemo(
+    () => (previewArtifactId ? artifacts.find((a) => a.id === previewArtifactId) || null : null),
+    [artifacts, previewArtifactId]
+  )
+
+  function openArtifact(id: string) {
+    setPreviewArtifactId(id)
+    setArtifactView('preview')
+  }
+
+  function openImageBySrc(rawSrc: string) {
+    const clean = rawSrc.replace(/^\.\//, '')
+    let decoded = clean
+    try {
+      decoded = decodeURIComponent(clean)
+    } catch {
+      /* ignore */
+    }
+    const base = decoded.split(/[\\/]/).pop() || decoded
+    const match = files.find(
+      (f) =>
+        f.name === decoded ||
+        f.name === base ||
+        f.storedName === base ||
+        f.path === rawSrc ||
+        `files/${f.name}` === decoded
+    )
+    if (match) openArtifact('file:' + match.id)
+  }
 
   useEffect(() => {
     const el = inputRef.current
@@ -303,10 +412,12 @@ function ContentChatWorkspace({
   }, [draftMsg])
 
   useEffect(() => {
+    setPreviewArtifactId('')
     if (!sessionId) {
       setDetail(null)
       setTitle('')
       setAgentModel('')
+      setAgentEffort('')
       return
     }
     let active = true
@@ -317,6 +428,7 @@ function ContentChatWorkspace({
         setTitle(res.session.title)
         if (res.session.engine) setEngine(res.session.engine)
         setAgentModel(res.session.model || '')
+        setAgentEffort(res.session.effort || '')
       })
       .catch(() => {
         if (active) notify(t('Could not load chat session', '无法加载对话内容'), true)
@@ -359,7 +471,10 @@ function ContentChatWorkspace({
         brand: brand(),
         ...(detail ? { sessionId: detail.session.id } : {}),
         ...(engine ? { engine } : {}),
-        ...(isLocalAgent && agentModel ? { model: agentModel } : {})
+        ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
+        ...(isLocalAgent && (agentEffort || defaultLevel)
+          ? { effort: agentEffort || defaultLevel || undefined }
+          : {})
       })
       if (!res) return
       setDetail(res)
@@ -389,6 +504,9 @@ function ContentChatWorkspace({
           ...(currentSessionId ? { sessionId: currentSessionId } : {}),
           ...(engine ? { engine } : {}),
           ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
+          ...(isLocalAgent && (agentEffort || defaultLevel)
+            ? { effort: agentEffort || defaultLevel || undefined }
+            : {}),
           name: file.name || 'file',
           mime: file.type || '',
           bytes
@@ -437,6 +555,9 @@ function ContentChatWorkspace({
         ...(detail ? { sessionId: detail.session.id } : {}),
         engine,
         ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
+        ...(isLocalAgent && (agentEffort || defaultLevel)
+          ? { effort: agentEffort || defaultLevel || undefined }
+          : {}),
         message: text
       })
       setDetail(res)
@@ -497,9 +618,7 @@ function ContentChatWorkspace({
   }
 
   const localeStr = data?.locale || 'en'
-  const messages = detail?.messages || []
-  const files = detail?.files || []
-  const isHero = messages.length === 0 && !sending
+  const isHero = messages.length === 0 && files.length === 0 && !sending
 
   const composer = (
     <div className={'ewComposerRoot' + (isHero ? ' hero' : '')}>
@@ -514,13 +633,19 @@ function ContentChatWorkspace({
           <div className="ewAttachmentRail">
             {files.map((f) => (
               <span key={f.id} className="ewAttachmentChip" title={f.path}>
-                {f.previewUrl ? (
-                  <img src={f.previewUrl} alt="" className="ewAttachmentThumb" />
-                ) : (
-                  <FileText className="ewAttachmentIcon" aria-hidden />
-                )}
-                <span className="ewAttachmentName">{f.name}</span>
-                <small className="ewAttachmentSize">{formatSize(f.size)}</small>
+                <button
+                  type="button"
+                  className="ewAttachmentSelect"
+                  onClick={() => openArtifact('file:' + f.id)}
+                >
+                  {f.previewUrl ? (
+                    <img src={f.previewUrl} alt="" className="ewAttachmentThumb" />
+                  ) : (
+                    <FileText className="ewAttachmentIcon" aria-hidden />
+                  )}
+                  <span className="ewAttachmentName">{f.name}</span>
+                  <small className="ewAttachmentSize">{formatArtifactSize(f.size)}</small>
+                </button>
                 <button
                   type="button"
                   className="ewAttachmentRemove"
@@ -588,7 +713,11 @@ function ContentChatWorkspace({
                 placement={isHero ? 'down' : 'up'}
                 value={engine}
                 onChange={(id) => {
-                  if (id !== engine) setAgentModel('')
+                  if (id !== engine) {
+                    setAgentModel('')
+                    setAgentEffort('')
+                    setAgentModelsInfo(null)
+                  }
                   setEngine(id)
                   set({ profile: id })
                 }}
@@ -601,6 +730,18 @@ function ContentChatWorkspace({
                   agentId={engine}
                   value={agentModel}
                   onChange={setAgentModel}
+                  onLoaded={setAgentModelsInfo}
+                  placement={isHero ? 'down' : 'up'}
+                />
+              </div>
+            )}
+            {isLocalAgent && availableLevels.length > 0 && (
+              <div className="chatLevelPicker">
+                <AgentLevelCombobox
+                  levels={availableLevels}
+                  defaultLevel={defaultLevel}
+                  value={agentEffort}
+                  onChange={setAgentEffort}
                   placement={isHero ? 'down' : 'up'}
                 />
               </div>
@@ -676,6 +817,17 @@ function ContentChatWorkspace({
         ) : (
           <span className="push" />
         )}
+        {detail && artifacts.length > 0 && (
+          <button
+            type="button"
+            className={'sm' + (catalogOpen ? '' : ' ghost')}
+            aria-pressed={catalogOpen}
+            onClick={() => setCatalogOpen((v) => !v)}
+          >
+            <Layers />
+            {t('Artifacts', '产物')} · {artifacts.length}
+          </button>
+        )}
         {detail && (
           <button
             type="button"
@@ -728,7 +880,7 @@ function ContentChatWorkspace({
           </div>
         </div>
       ) : (
-        <div className="chatSplit">
+        <div className={'chatSplit' + (catalogOpen && artifacts.length > 0 ? '' : ' single')}>
           <div className="chatPane">
             <div className="chatMessages">
               <div className="chatMessagesInner">
@@ -746,7 +898,53 @@ function ContentChatWorkspace({
                       <div className="chatUserBubble">{m.content}</div>
                     ) : (
                       <div className="chatAssistantBody">
-                        <MarkdownView body={m.content} images={{}} />
+                        <MarkdownView
+                          body={m.content}
+                          images={sessionImages}
+                          onImageClick={openImageBySrc}
+                        />
+                        {(filesByMessage.get(m.id) || []).length > 0 && (
+                          <div className="chatInlineArtifacts">
+                            {(filesByMessage.get(m.id) || []).map((f) =>
+                              f.previewUrl ? (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  className={
+                                    'chatInlineImageBtn' +
+                                    (previewArtifact?.id === 'file:' + f.id ? ' active' : '')
+                                  }
+                                  onClick={() => openArtifact('file:' + f.id)}
+                                >
+                                  <img src={f.previewUrl} alt={f.name} className="chatInlineImage" />
+                                  <span className="chatInlineCaption">
+                                    <span>{f.name}</span>
+                                    <small>{formatArtifactSize(f.size)}</small>
+                                  </span>
+                                </button>
+                              ) : (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  className={
+                                    'chatInlineCard' +
+                                    (previewArtifact?.id === 'file:' + f.id ? ' active' : '')
+                                  }
+                                  onClick={() => openArtifact('file:' + f.id)}
+                                >
+                                  <FileText aria-hidden />
+                                  <span className="chatInlineCardText">
+                                    <b>{f.name}</b>
+                                    <small>
+                                      {t('Generated artifact', '已生成产物')} ·{' '}
+                                      {formatArtifactSize(f.size)}
+                                    </small>
+                                  </span>
+                                </button>
+                              )
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -776,32 +974,184 @@ function ContentChatWorkspace({
             {composer}
           </div>
 
-          <aside className="chatPreviewPane">
-            <div className="chatPreviewHead">
-              <b>{t('Live Markdown preview', '最新 Markdown 预览')}</b>
-              <span className="push" />
-              <span className="pill muted">
-                {messages.length} {t('turns', '条消息')}
-                {files.length > 0 ? ` · ${files.length} ${t('files', '文件')}` : ''}
-              </span>
+          {catalogOpen && artifacts.length > 0 && (
+            <aside className="chatPreviewPane artifactsPane" aria-label={t('Artifacts', '会话产物')}>
+              <div className="artifactsHead">
+                <Layers className="artifactsHeadIcon" aria-hidden />
+                <b>{t('Artifacts', '会话产物')}</b>
+                <span className="pill muted">{artifacts.length}</span>
+                <span className="push" />
+                <button
+                  type="button"
+                  className="sm ghost"
+                  disabled={attaching || sending}
+                  onClick={() => void attachFromPicker()}
+                >
+                  <Plus />
+                  {t('Add file', '添加文件')}
+                </button>
+              </div>
+
+              <div
+                className="artifactsCatalog fullHeight"
+                role="listbox"
+                aria-label={t('Artifact catalog', '产物目录')}
+              >
+                {artifacts.map((item) => {
+                  const active = previewArtifact?.id === item.id
+                  const Icon =
+                    item.kind === 'image'
+                      ? ImageIcon
+                      : item.kind === 'html'
+                        ? Globe
+                        : item.kind === 'code'
+                          ? Code2
+                          : item.kind === 'markdown'
+                            ? FileText
+                            : File
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={'artifactRow' + (active ? ' active' : '')}
+                      onClick={() => openArtifact(item.id)}
+                    >
+                      {item.file?.previewUrl ? (
+                        <img src={item.file.previewUrl} alt="" className="artifactThumb" />
+                      ) : (
+                        <span className="artifactIconBox" aria-hidden>
+                          <Icon />
+                        </span>
+                      )}
+                      <span className="artifactRowMain">
+                        <span className="artifactRowTitle">{item.title}</span>
+                        <small className="artifactRowMeta">
+                          {item.badge} · {item.meta}
+                        </small>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </aside>
+          )}
+        </div>
+      )}
+
+      {previewArtifact && (
+        <Drawer size="wide" title={previewArtifact.title} close={() => setPreviewArtifactId('')}>
+          <div className="artifactDrawerWrap">
+            <div className="artifactDrawerBar">
+              <div className="artifactDrawerMeta">
+                <span className="pill muted">{previewArtifact.badge}</span>
+                <small>{previewArtifact.meta}</small>
+              </div>
+              <div className="artifactsStageActions">
+                {(previewArtifact.kind === 'markdown' ||
+                  previewArtifact.kind === 'html' ||
+                  previewArtifact.file?.mime === 'image/svg+xml') &&
+                  previewArtifact.body !== undefined && (
+                    <div className="artifactsViewToggle" role="group">
+                      <button
+                        type="button"
+                        className={artifactView === 'preview' ? 'active' : ''}
+                        aria-label={t('Preview', '预览')}
+                        onClick={() => setArtifactView('preview')}
+                      >
+                        <Eye />
+                        {t('Preview', '预览')}
+                      </button>
+                      <button
+                        type="button"
+                        className={artifactView === 'source' ? 'active' : ''}
+                        aria-label={t('Source', '源码')}
+                        onClick={() => setArtifactView('source')}
+                      >
+                        <Code2 />
+                        {t('Source', '源码')}
+                      </button>
+                    </div>
+                  )}
+                {previewArtifact.file && detail && (
+                  <button
+                    type="button"
+                    className="sm"
+                    title={t('Open file in system app', '使用系统应用打开')}
+                    onClick={() =>
+                      void call('content.chatOpenFile', {
+                        brand: brand(),
+                        sessionId: detail.session.id,
+                        fileId: previewArtifact.file!.id
+                      })
+                    }
+                  >
+                    <ExternalLink />
+                    {t('Open', '打开')}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="chatPreviewBody">
-              {detail?.latestMarkdown ? (
-                <MarkdownView body={detail.latestMarkdown} images={{}} />
+
+            <div className="artifactDrawerBody">
+              {artifactView === 'source' && previewArtifact.body !== undefined ? (
+                <pre className="artifactCodeView">
+                  <code>{previewArtifact.body}</code>
+                </pre>
+              ) : previewArtifact.kind === 'image' && previewArtifact.file?.previewUrl ? (
+                <div className="artifactImageCanvas">
+                  <img
+                    src={previewArtifact.file.previewUrl}
+                    alt={previewArtifact.title}
+                    className="artifactPreviewImage"
+                  />
+                </div>
+              ) : previewArtifact.kind === 'html' && previewArtifact.body !== undefined ? (
+                <iframe
+                  className="artifactHtmlFrame"
+                  sandbox=""
+                  title={previewArtifact.title}
+                  srcDoc={previewArtifact.body}
+                />
+              ) : previewArtifact.kind === 'markdown' && previewArtifact.body !== undefined ? (
+                <MarkdownView
+                  body={previewArtifact.body}
+                  images={sessionImages}
+                  onImageClick={openImageBySrc}
+                />
+              ) : previewArtifact.kind === 'code' && previewArtifact.body !== undefined ? (
+                <pre className="artifactCodeView">
+                  <code>{previewArtifact.body}</code>
+                </pre>
               ) : (
-                <div className="empty">
-                  <FileText />
+                <div className="empty artifactBinaryEmpty">
+                  <File />
+                  <b>{previewArtifact.title}</b>
                   <small>
-                    {t(
-                      'The latest assistant draft will render here as you chat.',
-                      '开始对话后，最新的智能体草稿将在此实时渲染。'
-                    )}
+                    {previewArtifact.file?.mime || 'application/octet-stream'} · {previewArtifact.meta}
                   </small>
+                  {previewArtifact.file && detail && (
+                    <button
+                      type="button"
+                      className="sm"
+                      onClick={() =>
+                        void call('content.chatOpenFile', {
+                          brand: brand(),
+                          sessionId: detail.session.id,
+                          fileId: previewArtifact.file!.id
+                        })
+                      }
+                    >
+                      <ExternalLink />
+                      {t('Open in system app', '使用系统应用打开')}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
-          </aside>
-        </div>
+          </div>
+        </Drawer>
       )}
 
       {confirmDelete && detail && (

@@ -1261,15 +1261,31 @@ html[data-platform='darwin'] .narrow header {
 .ewAttachmentChip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 220px;
+  gap: 4px;
+  max-width: 240px;
   height: 30px;
-  padding: 0 6px 0 8px;
+  padding: 0 6px 0 6px;
   border-radius: var(--dsw-radius-sm);
   border: 0.5px solid var(--dsw-alias-border-l2);
   background: var(--dsw-alias-bg-module-platform);
   font-size: 12px;
   color: var(--dsw-alias-label-primary);
+}
+.ewAttachmentSelect {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  min-height: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.ewAttachmentSelect:hover {
+  background: transparent;
 }
 .ewAttachmentThumb {
   width: 18px;
@@ -1429,13 +1445,16 @@ html[data-platform='darwin'] .narrow header {
   opacity: 1;
 }
 
-/* Active conversation + live Markdown preview split */
+/* Active conversation + slim Artifacts catalog split */
 .chatSplit {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  grid-template-columns: minmax(0, 1fr) 296px;
   gap: 16px;
   flex: 1;
   min-height: 0;
+}
+.chatSplit.single {
+  grid-template-columns: minmax(0, 1fr);
 }
 .chatPane {
   display: flex;
@@ -1488,6 +1507,97 @@ html[data-platform='darwin'] .narrow header {
 }
 .chatAssistantBody {
   padding: 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.chatInlineArtifacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+}
+.chatInlineImageBtn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  max-width: 360px;
+  border-radius: var(--dsw-radius-lg);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
+  box-shadow: var(--dsw-shadow-lv1);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    box-shadow var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+}
+.chatInlineImageBtn:hover,
+.chatInlineImageBtn.active {
+  border-color: var(--dsw-alias-border-selected);
+  box-shadow: var(--dsw-shadow-lv2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.chatInlineImage {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.chatInlineCaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+}
+.chatInlineCaption > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chatInlineCard {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--dsw-radius-lg);
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  text-align: left;
+  box-shadow: none;
+}
+.chatInlineCard:hover,
+.chatInlineCard.active {
+  border-color: var(--dsw-alias-border-selected);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.chatInlineCard svg {
+  width: 18px;
+  height: 18px;
+  color: var(--dsw-alias-label-secondary);
+  flex: none;
+}
+.chatInlineCardText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.chatInlineCardText b {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chatThinking {
   display: inline-flex;
@@ -1500,27 +1610,250 @@ html[data-platform='darwin'] .narrow header {
   width: 15px;
   height: 15px;
 }
-.chatPreviewHead {
+.chatPreviewHead,
+.artifactsHead {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 18px;
+  padding: 10px 14px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   font-size: 13px;
   flex: none;
 }
+.artifactsHeadIcon {
+  width: 15px;
+  height: 15px;
+  color: var(--dsw-alias-label-secondary);
+  flex: none;
+}
+.artifactsCatalog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  max-height: 196px;
+  overflow-y: auto;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+  flex: none;
+}
+.artifactsCatalog.fullHeight {
+  flex: 1;
+  max-height: none;
+  border-bottom: 0;
+  background: transparent;
+}
+.artifactRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  min-height: 0;
+  border-radius: var(--dsw-radius-md);
+  border: 0.5px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  color: var(--dsw-alias-label-primary);
+  transition: background-color var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+}
+@media (hover: hover) {
+  .artifactRow:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.artifactRow.active {
+  background: var(--dsw-alias-bg-layer-1);
+  border-color: var(--dsw-alias-border-l3);
+  box-shadow: var(--dsw-shadow-lv1);
+}
+.artifactThumb {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm);
+  object-fit: cover;
+  flex: none;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.artifactIconBox {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+.artifactIconBox svg {
+  width: 14px;
+  height: 14px;
+}
+.artifactRowMain {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+.artifactRowTitle {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifactRowMeta {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.artifactsStage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.artifactsStageHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  flex: none;
+}
+.artifactsStageTitleWrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.artifactsStageTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifactsStageActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.artifactsViewToggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+.artifactsViewToggle button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  border-radius: var(--dsw-radius-sm);
+  font-size: 11.5px;
+  color: var(--dsw-alias-label-secondary);
+}
+.artifactsViewToggle button svg {
+  width: 12px;
+  height: 12px;
+}
+.artifactsViewToggle button.active {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-lv1);
+}
+.artifactsStageBody,
 .chatPreviewBody {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 22px 28px;
+  padding: 16px 18px 24px;
+}
+.artifactDrawerWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+.artifactDrawerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+}
+.artifactDrawerMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.artifactDrawerBody {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.artifactImageCanvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 280px;
+  padding: 18px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+.artifactPreviewImage {
+  display: block;
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: var(--dsw-radius-md);
+  box-shadow: var(--dsw-shadow-lv2);
+}
+.artifactHtmlFrame {
+  width: 100%;
+  min-height: 68vh;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+  background: #ffffff;
+}
+.artifactCodeView {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--dsw-radius-lg);
+  background: var(--dsw-alias-bg-module-platform);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  overflow: auto;
+  font-size: 12px;
+  line-height: 18px;
+}
+.artifactCodeView code {
+  background: transparent;
+  padding: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.artifactBinaryEmpty {
+  margin-top: 12px;
 }
 @media (max-width: 960px) {
-  .chatSplit {
+  .chatSplit:not(.single) {
     grid-template-columns: 1fr;
-  }
-  .chatPreviewPane {
-    display: none;
+    grid-template-rows: minmax(0, 1fr) minmax(260px, 0.9fr);
   }
 }
 .mdArticle {
@@ -1620,6 +1953,9 @@ html[data-platform='darwin'] .narrow header {
   border-radius: var(--dsw-radius-md);
   border: 0.5px solid var(--dsw-alias-border-l2);
   align-self: flex-start;
+}
+.mdImage.clickable {
+  cursor: pointer;
 }
 .mdMissingMedia {
   font-family: var(--ds-font-family-code);
@@ -1983,6 +2319,24 @@ html[data-platform='darwin'] .narrow header {
 }
 .comboboxCheck {
   color: var(--dsw-alias-label-primary);
+}
+.comboboxThumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+  flex: none;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+.comboboxChipLabel,
+.comboboxArtifactTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+.comboboxArtifactTitle {
+  max-width: 240px;
 }
 .comboboxEmpty {
   padding: 12px 10px;

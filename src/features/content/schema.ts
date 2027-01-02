@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS content_sessions(
  title TEXT NOT NULL,
  engine TEXT NOT NULL,
  model TEXT,
+ effort TEXT,
  created_at INTEGER NOT NULL,
  updated_at INTEGER NOT NULL
 ) STRICT;
@@ -28,6 +29,8 @@ CREATE TABLE IF NOT EXISTS content_session_files(
  stored_name TEXT NOT NULL,
  mime TEXT NOT NULL,
  size INTEGER NOT NULL,
+ message_id TEXT,
+ source TEXT NOT NULL DEFAULT 'upload',
  created_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS content_session_files_session ON content_session_files(session_id, created_at);`
@@ -36,5 +39,17 @@ export function ensureContentSessionModel(db: DatabaseSync) {
   const cols = db.prepare('PRAGMA table_info(content_sessions)').all() as Array<{ name: string }>
   if (!cols.some((c) => c.name === 'model')) {
     db.exec('ALTER TABLE content_sessions ADD COLUMN model TEXT')
+  }
+  if (!cols.some((c) => c.name === 'effort')) {
+    db.exec('ALTER TABLE content_sessions ADD COLUMN effort TEXT')
+  }
+  const fileCols = db.prepare('PRAGMA table_info(content_session_files)').all() as Array<{
+    name: string
+  }>
+  if (!fileCols.some((c) => c.name === 'message_id')) {
+    db.exec('ALTER TABLE content_session_files ADD COLUMN message_id TEXT')
+  }
+  if (!fileCols.some((c) => c.name === 'source')) {
+    db.exec("ALTER TABLE content_session_files ADD COLUMN source TEXT NOT NULL DEFAULT 'upload'")
   }
 }

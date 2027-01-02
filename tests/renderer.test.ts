@@ -506,15 +506,48 @@ test('Content chat workspace manages chat-only content, attaches files into sess
       f.ports.agentModels = async (id) => ({
         agentId: id,
         defaultModel: 'gpt-6.3-astra',
+        defaultLevel: 'high',
         models: [
-          { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', isDefault: true },
-          { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol' }
+          {
+            id: 'gpt-6.3-astra',
+            name: 'GPT-6.3-Astra',
+            isDefault: true,
+            defaultLevel: 'medium',
+            levels: [
+              { id: 'low', label: 'Low' },
+              { id: 'medium', label: 'Medium' },
+              { id: 'high', label: 'High' },
+              { id: 'xhigh', label: 'Extra high' }
+            ]
+          },
+          {
+            id: 'gpt-6.2-sol',
+            name: 'GPT-6.2-Sol',
+            defaultLevel: 'low',
+            levels: [
+              { id: 'low', label: 'Low' },
+              { id: 'medium', label: 'Medium' },
+              { id: 'high', label: 'High' }
+            ]
+          }
         ],
         source: '~/.codex/models_cache.json'
       })
       f.ports.selectChatFiles = async () => [note]
-      f.ports.planAgent = async () =>
-        '# Launch Story\n\nCrafted together in **FreeSocial** chat \\(99\\.9%\\).'
+      f.ports.planAgent = async (_signal, launch, prompt) => {
+        if (prompt.includes('Design a poster')) {
+          launch.onArtifact?.({
+            name: 'launch-poster.png',
+            mime: 'image/png',
+            bytes: Buffer.from(
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+              'base64'
+            )
+          })
+          return 'Designed a poster for your launch story.'
+        }
+        return '# Launch Story\n\nCrafted together in **FreeSocial** chat \\(99\\.9%\\).'
+      }
     },
     async () => ({ ok: true, result: scanResult })
   )
@@ -540,6 +573,16 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   modelOpt.click()
   await ready()
   assert.match(q('.chatModelPicker button[role="combobox"]').textContent!, /GPT-6\.2-Sol/)
+  // Reasoning level combobox appears for Codex models and lets user pick a level
+  q('.chatLevelPicker button[role="combobox"]').click()
+  await ready()
+  const levelOpt = Array.from(doc.querySelectorAll('.chatLevelPicker [role="option"]')).find((el) =>
+    el.textContent?.includes('Medium')
+  ) as HTMLButtonElement
+  assert(levelOpt)
+  levelOpt.click()
+  await ready()
+  assert.match(q('.chatLevelPicker button[role="combobox"]').textContent!, /Medium/)
   // Attach file via composer + button
   q('button[aria-label="Add files"]').click()
   await ready()
@@ -548,19 +591,64 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   q('button[aria-label="Send"]').click()
   await ready()
   assert.match(q('.chatMessages').textContent!, /Crafted together in FreeSocial chat \(99\.9%\)/)
-  assert.match(q('.chatPreviewBody').textContent!, /Launch Story/)
+  // Right column shows the artifact catalog list only; preview drawer stays closed until an artifact is clicked
+  assert(doc.querySelector('.artifactsCatalog'))
+  assert.equal(doc.querySelector('dialog[open]'), null)
+  // Second turn generates a poster image artifact: rendered inline in chat + listed in right catalog, preview drawer still closed
+  await enter('textarea[name="chatPrompt"]', 'Design a poster')
+  q('button[aria-label="Send"]').click()
+  await ready()
+  const inlineImg = doc.querySelector<HTMLImageElement>('img.chatInlineImage')
+  assert(inlineImg && inlineImg.src.startsWith('data:image/png;base64,'))
+  assert.equal(doc.querySelector('dialog[open]'), null)
+  assert.match(q('.artifactsCatalog').textContent!, /launch-poster\.png/)
+  assert.match(q('.artifactsCatalog').textContent!, /Launch Story/)
+  assert.match(q('.artifactsCatalog').textContent!, /notes\.md/)
+  // Clicking the inline artifact opens the separate preview drawer focused on the poster
+  q('button.chatInlineImageBtn').click()
+  await ready()
+  const previewImg = doc.querySelector<HTMLImageElement>('dialog[open] img.artifactPreviewImage')
+  assert(previewImg && previewImg.src.startsWith('data:image/png;base64,'))
+  // Closing the preview drawer dismisses it
+  q('dialog[open] button[aria-label="Close"]').click()
+  await ready()
+  assert.equal(doc.querySelector('dialog[open]'), null)
+  // Clicking a Markdown draft in the right Artifacts catalog opens its preview in the separate drawer
+  const draftRow = Array.from(doc.querySelectorAll('.artifactsCatalog [role="option"]')).find((el) =>
+    el.textContent?.includes('Launch Story')
+  ) as HTMLButtonElement
+  assert(draftRow)
+  draftRow.click()
+  await ready()
+  assert.match(q('dialog[open] .artifactDrawerBody').textContent!, /Crafted together in FreeSocial chat/)
+  q('dialog[open] button[aria-label="Close"]').click()
+  await ready()
+  assert.equal(doc.querySelector('dialog[open]'), null)
   // Export session package
   f.ports.selectFolder = async () => f.dir
   await click('Export')
   const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
   assert(out)
-  assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Launch Story/)
-  // Hand off to Publish Queue
+  assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Designed a poster/)
+  // Hand off to Publish Queue and verify conversation artifact multi-select combobox
   await click('Publish via DSphere…')
   assert.match(
     q('dialog[open] button[role="combobox"][aria-label="Content source"]').textContent!,
     /Launch Story/
   )
-  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /1 files/)
-  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /entire chat session history/i)
+  const artTrigger = q('dialog[open] button[role="combobox"][aria-label="Conversation artifacts"]')
+  assert.match(artTrigger.textContent!, /launch-poster\.png/)
+  assert.match(artTrigger.textContent!, /Launch Story/)
+  artTrigger.click()
+  await ready()
+  const artOpts = Array.from(doc.querySelectorAll('dialog[open] .comboboxMenu [role="option"]'))
+  assert(artOpts.some((el) => el.textContent?.includes('launch-poster.png')))
+  assert(artOpts.some((el) => el.textContent?.includes('transcript.md')))
+  // Deselect notes.md and verify selected count updates
+  const notesOpt = artOpts.find((el) => el.textContent?.includes('notes.md')) as HTMLButtonElement
+  assert(notesOpt)
+  notesOpt.click()
+  await ready()
+  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /2\/4 artifacts/)
+  assert.match(q('dialog[open] .contentCompactPreview').textContent!, /Selected conversation artifacts/i)
 })

@@ -7,7 +7,7 @@ import { operation } from '../../main/runtime/core/operation'
 import { tools } from '../../shared/catalog'
 import { readInventory, saveInventory, type AgentDetection } from './inventory'
 import { discoverAgentModels } from './models'
-import { agentFor } from '../../shared/agents'
+import { agentFor, directExecutable } from '../../shared/agents'
 import { requireThat } from '../../main/runtime/core/storage'
 const aliases: Record<string, string[]> = {
   'mistral-vibe': ['vibe'],
@@ -214,7 +214,9 @@ export const setup = {
   'agent.models': operation(z.strictObject({ id: z.string().min(1).max(60) }), async (c, a) => {
     requireThat(agentFor(a.id), 'invalid')
     if (c.ports.agentModels) return c.ports.agentModels(a.id)
-    return discoverAgentModels(a.id, homedir())
+    const locations = await c.ports.agentPaths(c.signal, a.id).catch(() => [])
+    const exe = directExecutable(a.id, locations, process.platform === 'win32')
+    return discoverAgentModels(a.id, homedir(), { exe, signal: c.signal })
   }),
   'browser.check': operation(z.strictObject({}), (c) => c.ports.detect(c.signal)),
   'browser.launch': operation(z.strictObject({}), async (c) => {

@@ -1,5 +1,20 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Check, ChevronDown, Cpu, MessageSquare, Paperclip, Plus, Search, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  Code2,
+  Cpu,
+  File,
+  FileText,
+  Gauge,
+  Globe,
+  Image as ImageIcon,
+  MessageSquare,
+  Paperclip,
+  Plus,
+  Search,
+  X
+} from 'lucide-react'
 import { providers, tools } from '../../shared/catalog'
 import { agentFor, SAFE_MODEL_RE } from '../../shared/agents'
 import { channelFor } from '../../shared/channels'
@@ -7,7 +22,8 @@ import { call, go, state, t } from './state'
 import { AccountName, DS, Model, ProfileName, Tool } from './Identity'
 import type { Account, Asset, BrowserStatus } from '../../shared/types'
 import type { ContentSessionSummary } from '../../features/content'
-import type { AgentModelsResult } from '../../features/setup/models'
+import type { AgentModelLevel, AgentModelsResult } from '../../features/setup/models'
+import type { SessionArtifact } from './artifacts'
 
 type EngineOption =
   | {
@@ -252,11 +268,13 @@ export function AgentModelCombobox({
   agentId,
   value,
   onChange,
+  onLoaded,
   placement = 'up'
 }: {
   agentId: string
   value: string
   onChange: (model: string) => void
+  onLoaded?: (info: AgentModelsResult | null) => void
   placement?: 'down' | 'up'
 }) {
   const [open, setOpen] = useState(false)
@@ -269,12 +287,18 @@ export function AgentModelCombobox({
   useEffect(() => {
     let active = true
     setInfo(null)
+    onLoaded?.(null)
     void call('agent.models', { id: agentId })
       .then((res) => {
-        if (active) setInfo(res)
+        if (!active) return
+        setInfo(res)
+        onLoaded?.(res)
       })
       .catch(() => {
-        if (active) setInfo({ agentId, defaultModel: null, models: [], source: null })
+        if (!active) return
+        const empty: AgentModelsResult = { agentId, defaultModel: null, models: [], source: null }
+        setInfo(empty)
+        onLoaded?.(empty)
       })
     return () => {
       active = false
@@ -408,15 +432,96 @@ export function AgentModelCombobox({
             {!filtered.length && !canUseCustom && (
               <div className="comboboxEmpty">
                 <small>
-                  {discovered.length
-                    ? t('No matching model', '没有匹配的模型')
-                    : t(
-                        'No local model list detected on this machine. Uses agent default, or type a model ID above.',
-                        '本机未检测到该智能体的本地模型列表，将使用默认模型或在上方手动输入模型 ID。'
-                      )}
+                  {info === null
+                    ? t('Loading models…', '正在加载模型列表…')
+                    : discovered.length
+                      ? t('No matching model', '没有匹配的模型')
+                      : t(
+                          'No local model list detected on this machine. Uses agent default, or type a model ID above.',
+                          '本机未检测到该智能体的本地模型列表，将使用默认模型或在上方手动输入模型 ID。'
+                        )}
                 </small>
               </div>
             )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function AgentLevelCombobox({
+  levels,
+  defaultLevel,
+  value,
+  onChange,
+  placement = 'up'
+}: {
+  levels: AgentModelLevel[]
+  defaultLevel?: string | null
+  value: string
+  onChange: (level: string) => void
+  placement?: 'down' | 'up'
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const listboxId = useId()
+
+  const activeItem = levels.find((l) => l.id === value)
+  const defaultItem = defaultLevel ? levels.find((l) => l.id === defaultLevel) : undefined
+  const triggerLabel = activeItem?.label || defaultItem?.label || value || t('Default', '默认')
+
+  return (
+    <div className="combobox comboboxCompact" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger compact"
+        role="combobox"
+        aria-label={t('Reasoning level', '推理强度')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          <span className="identity">
+            <Gauge style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
+            <span>{triggerLabel}</span>
+          </span>
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div
+          className={'comboboxMenu alignEnd' + (placement === 'up' ? ' upward' : '')}
+          role="listbox"
+          id={listboxId}
+        >
+          <div className="comboboxList">
+            {levels.map((lvl) => {
+              const picked = value ? value === lvl.id : defaultLevel === lvl.id
+              return (
+                <button
+                  type="button"
+                  key={lvl.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  title={lvl.description}
+                  onClick={() => {
+                    onChange(lvl.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span>{lvl.label}</span>
+                  <span className="comboboxMeta">
+                    {defaultLevel === lvl.id && <small>{t('Default', '默认')}</small>}
+                    {picked && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
@@ -1164,6 +1269,190 @@ export function ContentCombobox({
             {!filteredSessions.length && (
               <div className="comboboxEmpty">
                 <small>{t('No matching content sessions', '没有匹配的对话内容')}</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ArtifactKindIcon({ kind }: { kind: SessionArtifact['kind'] }) {
+  if (kind === 'image') return <ImageIcon />
+  if (kind === 'html') return <Globe />
+  if (kind === 'code') return <Code2 />
+  if (kind === 'markdown') return <FileText />
+  return <File />
+}
+
+export function ArtifactMultiCombobox({
+  artifacts,
+  values,
+  onChange,
+  max = 24
+}: {
+  artifacts: SessionArtifact[]
+  values: string[]
+  onChange: (ids: string[]) => void
+  max?: number
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const selectedSet = useMemo(() => new Set(values), [values])
+  const selectedItems = useMemo(
+    () => artifacts.filter((a) => selectedSet.has(a.id)),
+    [artifacts, selectedSet]
+  )
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return artifacts
+    return artifacts.filter(
+      (a) =>
+        a.title.toLowerCase().includes(q) ||
+        a.badge.toLowerCase().includes(q) ||
+        a.kind.toLowerCase().includes(q)
+    )
+  }, [artifacts, query])
+
+  function toggle(id: string) {
+    if (selectedSet.has(id)) {
+      onChange(values.filter((x) => x !== id))
+    } else if (values.length < max) {
+      onChange([...values, id])
+    }
+  }
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger multi"
+        role="combobox"
+        aria-label={t('Conversation artifacts', '会话产物')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        disabled={!artifacts.length}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selectedItems.length > 0 ? (
+            <span className="comboboxChips">
+              {selectedItems.slice(0, 4).map((a) => (
+                <span key={a.id} className="comboboxChip">
+                  {a.file?.previewUrl ? (
+                    <img src={a.file.previewUrl} alt="" className="comboboxThumb" />
+                  ) : (
+                    <ArtifactKindIcon kind={a.kind} />
+                  )}
+                  <span className="comboboxChipLabel">{a.title}</span>
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    className="comboboxChipRemove"
+                    aria-label={t('Remove ', '移除 ') + a.title}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(a.id)
+                    }}
+                  >
+                    <X />
+                  </span>
+                </span>
+              ))}
+              {selectedItems.length > 4 && (
+                <span className="pill muted">+{selectedItems.length - 4}</span>
+              )}
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {artifacts.length
+                ? t(
+                    'Select conversation artifacts to publish…',
+                    '选择要发布的会话产物（图片、草稿、文件）…'
+                  )
+                : t('No artifacts in this conversation yet', '该对话暂无产物')}
+            </span>
+          )}
+        </span>
+        {selectedItems.length > 0 && <span className="pill muted">{selectedItems.length}</span>}
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" aria-multiselectable="true" id={listboxId}>
+          {artifacts.length > 3 && (
+            <label className="search comboboxSearch">
+              <Search />
+              <input
+                ref={searchRef}
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Filter artifacts…', '搜索会话产物…')}
+                aria-label={t('Filter artifacts', '搜索会话产物')}
+              />
+            </label>
+          )}
+          <div className="comboboxQuickRow">
+            <button
+              type="button"
+              className="sm ghost"
+              onClick={() => onChange(artifacts.slice(0, max).map((a) => a.id))}
+            >
+              {t('Select all', '全选')} ({artifacts.length})
+            </button>
+            {values.length > 0 && (
+              <button type="button" className="sm ghost" onClick={() => onChange([])}>
+                {t('Clear', '清空')}
+              </button>
+            )}
+          </div>
+          <div className="comboboxList">
+            {filtered.map((a) => {
+              const picked = selectedSet.has(a.id)
+              return (
+                <button
+                  type="button"
+                  key={a.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  disabled={!picked && values.length >= max}
+                  onClick={() => toggle(a.id)}
+                >
+                  <span className="comboboxCheckOption">
+                    <span className={'comboboxBox' + (picked ? ' checked' : '')} aria-hidden>
+                      {picked && <Check />}
+                    </span>
+                    {a.file?.previewUrl ? (
+                      <img src={a.file.previewUrl} alt="" className="comboboxThumb" />
+                    ) : (
+                      <ArtifactKindIcon kind={a.kind} />
+                    )}
+                    <span className="comboboxArtifactTitle">{a.title}</span>
+                  </span>
+                  <span className="comboboxMeta">
+                    <small>
+                      {a.badge} · {a.meta}
+                    </small>
+                  </span>
+                </button>
+              )
+            })}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching artifacts', '没有匹配的产物')}</small>
               </div>
             )}
           </div>

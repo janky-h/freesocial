@@ -6,7 +6,8 @@ import { z } from 'zod'
 import { id, operation, scope, type Context } from '../../main/runtime/core/operation'
 import { requireThat } from '../../main/runtime/core/storage'
 import { engine, engineId } from '../social/engine'
-import { SAFE_MODEL_RE } from '../../shared/agents'
+import type { AgentArtifact } from '../setup/launch'
+import { SAFE_EFFORT_RE, SAFE_MODEL_RE } from '../../shared/agents'
 
 export { contentSchema, ensureContentSessionModel } from './schema'
 
@@ -14,12 +15,17 @@ const optionalModel = z
   .union([z.literal(''), z.string().trim().regex(SAFE_MODEL_RE)])
   .nullable()
   .optional()
+const optionalEffort = z
+  .union([z.literal(''), z.string().trim().regex(SAFE_EFFORT_RE)])
+  .nullable()
+  .optional()
 
 const MAX_FILE_BYTES = 48 * 1024 * 1024
-const MAX_IMAGE_PREVIEW_BYTES = 8 * 1024 * 1024
+const MAX_IMAGE_PREVIEW_BYTES = 16 * 1024 * 1024
+const MAX_TEXT_PREVIEW_BYTES = 128 * 1024
 const MAX_TEXT_INLINE_BYTES = 24 * 1024
 const MAX_TOTAL_TEXT_INLINE_BYTES = 48 * 1024
-const MAX_FILES_PER_SESSION = 24
+const MAX_FILES_PER_SESSION = 32
 
 const EXT_MIMES: Record<string, string> = {
   '.png': 'image/png',
@@ -27,6 +33,7 @@ const EXT_MIMES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
@@ -63,6 +70,7 @@ const TEXT_EXTS = new Set([
   '.yml',
   '.html',
   '.xml',
+  '.svg',
   '.ts',
   '.tsx',
   '.js',
@@ -89,7 +97,10 @@ export type SessionFile = {
   mime: string
   size: number
   path: string
+  messageId: string | null
+  source: 'upload' | 'generated'
   previewUrl?: string
+  textContent?: string
   createdAt: number
 }
 
@@ -98,6 +109,7 @@ export type ContentSessionSummary = {
   title: string
   engine: string
   model: string | null
+  effort: string | null
   messageCount: number
   fileCount: number
   wordCount: number
@@ -214,7 +226,8 @@ function listSessionFileRows(
   const folder = join(sessionFolder(sessionsDir, brand, sessionId), 'files')
   const rows = db
     .prepare(
-      `SELECT id,session_id AS sessionId,name,stored_name AS storedName,mime,size,created_at AS createdAt
+      `SELECT id,session_id AS sessionId,name,stored_name AS storedName,mime,size,
+              message_id AS messageId,source,created_at AS createdAt
        FROM content_session_files
        WHERE brand=? AND session_id=?
        ORDER BY created_at ASC, rowid ASC`
@@ -226,9 +239,16 @@ function listSessionFileRows(
     storedName: string
     mime: string
     size: number
+    messageId: string | null
+    source: string | null
     createdAt: number
   }>
-  return rows.map((r) => ({ ...r, path: join(folder, r.storedName) }))
+  return rows.map((r) => ({
+    ...r,
+    messageId: r.messageId ?? null,
+    source: r.source === 'generated' ? 'generated' : 'upload',
+    path: join(folder, r.storedName)
+  }))
 }
 
 function summarizeSessionRow(
@@ -239,6 +259,7 @@ function summarizeSessionRow(
     title: string
     engine: string
     model: string | null
+    effort: string | null
     createdAt: number
     updatedAt: number
   },
@@ -254,6 +275,7 @@ function summarizeSessionRow(
     title: row.title,
     engine: row.engine,
     model: row.model ?? null,
+    effort: row.effort ?? null,
     messageCount: messages.length,
     fileCount,
     wordCount: count,
@@ -273,7 +295,7 @@ export async function readContentSession(
 ): Promise<ContentSessionDetail> {
   const row = db
     .prepare(
-      `SELECT id,title,engine,model,created_at AS createdAt,updated_at AS updatedAt
+      `SELECT id,title,engine,model,effort,created_at AS createdAt,updated_at AS updatedAt
        FROM content_sessions WHERE brand=? AND id=?`
     )
     .get(brand, sessionId) as
@@ -282,6 +304,7 @@ export async function readContentSession(
         title: string
         engine: string
         model: string | null
+        effort: string | null
         createdAt: number
         updatedAt: number
       }
@@ -293,7 +316,15 @@ export async function readContentSession(
     for (const f of files) {
       if (f.mime.startsWith('image/') && f.size <= MAX_IMAGE_PREVIEW_BYTES) {
         const bytes = await readFile(f.path).catch(() => null)
-        if (bytes) f.previewUrl = `data:${f.mime};base64,${bytes.toString('base64')}`
+        if (bytes) {
+          f.previewUrl = `data:${f.mime};base64,${bytes.toString('base64')}`
+          if (f.mime === 'image/svg+xml' && f.size <= MAX_TEXT_PREVIEW_BYTES) {
+            f.textContent = bytes.toString('utf8')
+          }
+        }
+      } else if (isTextFile(f.name, f.mime) && f.size <= MAX_TEXT_PREVIEW_BYTES) {
+        const text = await readFile(f.path, 'utf8').catch(() => null)
+        if (text !== null) f.textContent = text
       }
     }
   }
@@ -319,7 +350,7 @@ async function syncSessionDisk(
     JSON.stringify(
       {
         session: detail.session,
-        files: detail.files.map(({ previewUrl: _, ...f }) => f),
+        files: detail.files.map(({ previewUrl: _, textContent: __, ...f }) => f),
         messages: detail.messages
       },
       null,
@@ -384,6 +415,85 @@ export async function buildSessionPublishTranscript(detail: ContentSessionDetail
     : detail.transcript
 }
 
+export function resolveSessionArtifactSelection(
+  detail: ContentSessionDetail,
+  artifactIds?: string[]
+): {
+  detail: ContentSessionDetail
+  files: SessionFile[]
+  labels: string[]
+} {
+  if (!artifactIds || artifactIds.length === 0) {
+    return {
+      detail,
+      files: detail.files,
+      labels: detail.files.map((f) => f.name)
+    }
+  }
+  const uniqueIds = [...new Set(artifactIds)]
+  const selectedFiles: SessionFile[] = []
+  const selectedDrafts: ContentMessage[] = []
+  let includeTranscript = false
+  const labels: string[] = []
+
+  for (const rawId of uniqueIds) {
+    if (rawId === 'transcript') {
+      includeTranscript = true
+      labels.push('transcript.md')
+    } else if (rawId.startsWith('file:')) {
+      const fileId = rawId.slice(5)
+      const found = detail.files.find((f) => f.id === fileId)
+      requireThat(found, 'forbidden')
+      selectedFiles.push(found)
+      labels.push(found.name)
+    } else if (rawId.startsWith('draft:')) {
+      const msgId = rawId.slice(6)
+      const found = detail.messages.find((m) => m.id === msgId && m.role === 'assistant')
+      requireThat(found, 'forbidden')
+      selectedDrafts.push(found)
+      const heading = found.content.match(/^#{1,2}\s+(.+)$/m)?.[1]?.trim()
+      labels.push(heading ? heading.slice(0, 60) : 'Markdown draft')
+    } else {
+      requireThat(false, 'invalid')
+    }
+  }
+
+  const sections: string[] = []
+  if (selectedDrafts.length) {
+    for (const draft of selectedDrafts) {
+      sections.push(draft.content.trim())
+    }
+  }
+  if (includeTranscript) {
+    sections.push(detail.transcript)
+  }
+  if (selectedFiles.length) {
+    sections.push(
+      '## Selected media & files\n' +
+        selectedFiles
+          .map((f) => `- ${f.name} (${f.mime}, ${Math.max(1, Math.round(f.size / 1024))} KB)`)
+          .join('\n')
+    )
+  }
+  const combinedTranscript =
+    sections.join('\n\n') || `# ${detail.session.title}\n\n${detail.latestMarkdown || detail.transcript}`
+  const latestMarkdown =
+    selectedDrafts[selectedDrafts.length - 1]?.content ||
+    (includeTranscript ? detail.latestMarkdown : '') ||
+    detail.session.title
+
+  return {
+    detail: {
+      ...detail,
+      files: selectedFiles,
+      latestMarkdown,
+      transcript: combinedTranscript
+    },
+    files: selectedFiles,
+    labels
+  }
+}
+
 export async function stageSessionMedia(
   c: Context,
   brand: string,
@@ -421,19 +531,23 @@ async function ensureSessionRow(
   sessionId: string | undefined,
   engineKey: string | undefined,
   model: string | null,
+  effort: string | null,
   fallbackTitle?: string
 ) {
   const now = Date.now()
   if (sessionId) {
     const existing = c.db
-      .prepare('SELECT id,title,engine,model FROM content_sessions WHERE brand=? AND id=?')
+      .prepare('SELECT id,title,engine,model,effort FROM content_sessions WHERE brand=? AND id=?')
       .get(brand, sessionId) as
-      { id: string; title: string; engine: string; model: string | null } | undefined
+      | { id: string; title: string; engine: string; model: string | null; effort: string | null }
+      | undefined
     requireThat(existing, 'forbidden')
     if (engineKey) {
       c.db
-        .prepare('UPDATE content_sessions SET engine=?,model=?,updated_at=? WHERE brand=? AND id=?')
-        .run(engineKey, model, now, brand, sessionId)
+        .prepare(
+          'UPDATE content_sessions SET engine=?,model=?,effort=?,updated_at=? WHERE brand=? AND id=?'
+        )
+        .run(engineKey, model, effort, now, brand, sessionId)
     }
     return {
       sessionId: existing.id,
@@ -445,9 +559,9 @@ async function ensureSessionRow(
   const title = fallbackTitle || (c.locale === 'zh-CN' ? '未命名对话' : 'Untitled chat')
   c.db
     .prepare(
-      'INSERT INTO content_sessions(id,brand,title,engine,model,created_at,updated_at) VALUES(?,?,?,?,?,?,?)'
+      'INSERT INTO content_sessions(id,brand,title,engine,model,effort,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)'
     )
-    .run(newId, brand, title, engineKey || '', model, now, now)
+    .run(newId, brand, title, engineKey || '', model, effort, now, now)
   await mkdir(join(sessionFolder(c.ports.sessionsDir, brand, newId), 'files'), {
     recursive: true,
     mode: 0o700
@@ -459,7 +573,7 @@ export const content = {
   'content.chatList': operation(z.strictObject(scope), (c, a) => {
     const rows = c.db
       .prepare(
-        `SELECT id,title,engine,model,created_at AS createdAt,updated_at AS updatedAt
+        `SELECT id,title,engine,model,effort,created_at AS createdAt,updated_at AS updatedAt
          FROM content_sessions WHERE brand=? ORDER BY updated_at DESC`
       )
       .all(a.brand) as Array<{
@@ -467,6 +581,7 @@ export const content = {
       title: string
       engine: string
       model: string | null
+      effort: string | null
       createdAt: number
       updatedAt: number
     }>
@@ -488,16 +603,19 @@ export const content = {
       ...scope,
       engine: engineId.optional().default('codex'),
       model: optionalModel,
+      effort: optionalEffort,
       title: z.string().trim().max(120).optional()
     }),
     async (c, a) => {
       const model = a.model?.trim() || null
+      const effort = a.effort?.trim().toLowerCase() || null
       const { sessionId } = await ensureSessionRow(
         c,
         a.brand,
         undefined,
         a.engine,
         model,
+        effort,
         a.title?.trim()
       )
       await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, sessionId)
@@ -540,18 +658,39 @@ export const content = {
     return detail.folderPath
   }),
 
+  'content.chatOpenFile': operation(
+    z.strictObject({ ...scope, sessionId: id, fileId: id }),
+    async (c, a) => {
+      const row = c.db
+        .prepare(
+          'SELECT stored_name AS storedName FROM content_session_files WHERE brand=? AND session_id=? AND id=?'
+        )
+        .get(a.brand, a.sessionId, a.fileId) as { storedName: string } | undefined
+      requireThat(row, 'forbidden')
+      const filePath = join(
+        sessionFolder(c.ports.sessionsDir, a.brand, a.sessionId),
+        'files',
+        row.storedName
+      )
+      await c.ports.openPath?.(filePath)
+      return filePath
+    }
+  ),
+
   'content.chatAttachFiles': operation(
     z.strictObject({
       ...scope,
       sessionId: id.optional(),
       engine: engineId.optional(),
-      model: optionalModel
+      model: optionalModel,
+      effort: optionalEffort
     }),
     async (c, a) => {
       const picked = (await c.ports.selectChatFiles?.()) ?? []
       if (!picked.length) return null
       const model = a.model?.trim() || null
-      const { sessionId } = await ensureSessionRow(c, a.brand, a.sessionId, a.engine, model)
+      const effort = a.effort?.trim().toLowerCase() || null
+      const { sessionId } = await ensureSessionRow(c, a.brand, a.sessionId, a.engine, model, effort)
       const existingCount = Number(
         (
           c.db
@@ -599,6 +738,7 @@ export const content = {
       sessionId: id.optional(),
       engine: engineId.optional(),
       model: optionalModel,
+      effort: optionalEffort,
       name: z.string().trim().min(1).max(200),
       mime: z.string().max(120).optional().default(''),
       bytes: z.instanceof(Uint8Array)
@@ -606,7 +746,8 @@ export const content = {
     async (c, a) => {
       requireThat(a.bytes.byteLength > 0 && a.bytes.byteLength <= MAX_FILE_BYTES, 'size')
       const model = a.model?.trim() || null
-      const { sessionId } = await ensureSessionRow(c, a.brand, a.sessionId, a.engine, model)
+      const effort = a.effort?.trim().toLowerCase() || null
+      const { sessionId } = await ensureSessionRow(c, a.brand, a.sessionId, a.engine, model, effort)
       const existingCount = Number(
         (
           c.db
@@ -672,11 +813,13 @@ export const content = {
       sessionId: id.optional(),
       engine: engineId,
       model: optionalModel,
+      effort: optionalEffort,
       message: z.string().trim().min(1).max(80000)
     }),
     async (c, a) => {
       const model = a.model?.trim() || null
-      const e = await engine(c, a.brand, a.engine, model || undefined)
+      const effort = a.effort?.trim().toLowerCase() || null
+      const e = await engine(c, a.brand, a.engine, model || undefined, effort || undefined)
       const now = Date.now()
       const isNewSession = !a.sessionId
       const {
@@ -689,6 +832,7 @@ export const content = {
         a.sessionId,
         a.engine,
         model,
+        effort,
         a.message.split('\n')[0].trim().slice(0, 80) || undefined
       )
 
@@ -703,12 +847,17 @@ export const content = {
       c.changed()
 
       const prior = listSessionMessages(c.db, a.brand, sessionId)
+      const collectedArtifacts: AgentArtifact[] = []
       let reply: string
       try {
         const files = listSessionFileRows(c.db, c.ports.sessionsDir, a.brand, sessionId)
         const folderPath = sessionFolder(c.ports.sessionsDir, a.brand, sessionId)
         const prompt = await buildChatPrompt(prior, files, folderPath)
-        reply = (await e.ask(prompt)).trim()
+        reply = (
+          await e.ask(prompt, undefined, (artifact) => {
+            collectedArtifacts.push(artifact)
+          })
+        ).trim()
         c.signal.throwIfAborted()
         requireThat(c.active === a.brand, 'forbidden')
         requireThat(reply.length > 0, 'connection')
@@ -738,13 +887,70 @@ export const content = {
         )
         .run(assistantMsgId, sessionId, a.brand, reply, a.engine, doneAt)
 
+      // If no visual artifact was emitted directly by the agent, capture any inline fenced SVG graphic.
+      if (!collectedArtifacts.some((art) => art.mime.startsWith('image/'))) {
+        const svgRe = /```svg\s*\n([\s\S]*?<svg[\s\S]*?<\/svg>[\s\S]*?)```/gi
+        let svgMatch: RegExpExecArray | null
+        let svgIndex = 1
+        while ((svgMatch = svgRe.exec(reply)) !== null && svgIndex <= 4) {
+          const svg = svgMatch[1].trim()
+          if (svg.length > 0 && svg.length <= MAX_FILE_BYTES) {
+            collectedArtifacts.push({
+              name: svgIndex === 1 ? 'graphic.svg' : `graphic-${svgIndex}.svg`,
+              mime: 'image/svg+xml',
+              bytes: new TextEncoder().encode(svg)
+            })
+            svgIndex++
+          }
+        }
+      }
+
+      if (collectedArtifacts.length > 0) {
+        const existingCount = Number(
+          (
+            c.db
+              .prepare('SELECT COUNT(*) AS n FROM content_session_files WHERE brand=? AND session_id=?')
+              .get(a.brand, sessionId) as { n: number }
+          ).n
+        )
+        const filesDir = join(sessionFolder(c.ports.sessionsDir, a.brand, sessionId), 'files')
+        await mkdir(filesDir, { recursive: true, mode: 0o700 })
+        let added = 0
+        for (const art of collectedArtifacts) {
+          if (existingCount + added >= MAX_FILES_PER_SESSION) break
+          if (!art.bytes.byteLength || art.bytes.byteLength > MAX_FILE_BYTES) continue
+          const fileId = randomUUID()
+          const name = sanitizeFileName(art.name || 'artifact')
+          const storedName = `${fileId.slice(0, 8)}-${name}`
+          await writeFile(join(filesDir, storedName), art.bytes, { mode: 0o600 })
+          const mime = guessMime(name, art.mime)
+          c.db
+            .prepare(
+              `INSERT INTO content_session_files(id,session_id,brand,name,stored_name,mime,size,message_id,source,created_at)
+               VALUES(?,?,?,?,?,?,?,?,'generated',?)`
+            )
+            .run(
+              fileId,
+              sessionId,
+              a.brand,
+              name,
+              storedName,
+              mime,
+              art.bytes.byteLength,
+              assistantMsgId,
+              doneAt + added
+            )
+          added++
+        }
+      }
+
       const firstUser = prior.find((m) => m.role === 'user')?.content || a.message
       const nextTitle = isDefaultTitle ? deriveChatTitle(firstUser, reply) : currentTitle
       c.db
         .prepare(
-          'UPDATE content_sessions SET title=?,engine=?,model=?,updated_at=? WHERE brand=? AND id=?'
+          'UPDATE content_sessions SET title=?,engine=?,model=?,effort=?,updated_at=? WHERE brand=? AND id=?'
         )
-        .run(nextTitle, a.engine, model, doneAt, a.brand, sessionId)
+        .run(nextTitle, a.engine, model, effort, doneAt, a.brand, sessionId)
       await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, sessionId)
       c.changed()
       return readContentSession(c.db, c.ports.sessionsDir, a.brand, sessionId, true)

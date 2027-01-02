@@ -4,7 +4,32 @@ function unescapeMd(text: string) {
   return text.replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, '$1')
 }
 
-function renderInline(text: string, images: Record<string, string>, keyPrefix: string): ReactNode[] {
+const SAFE_DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=\s]+$/i
+
+function resolveImage(rawSrc: string, images: Record<string, string>): string | undefined {
+  if (!rawSrc) return undefined
+  if (images[rawSrc]) return images[rawSrc]
+  const clean = rawSrc.replace(/^\.\//, '')
+  if (images[clean]) return images[clean]
+  try {
+    const decoded = decodeURIComponent(clean)
+    if (images[decoded]) return images[decoded]
+    const base = decoded.split(/[\\/]/).pop()
+    if (base && images[base]) return images[base]
+  } catch {
+    const base = clean.split(/[\\/]/).pop()
+    if (base && images[base]) return images[base]
+  }
+  if (SAFE_DATA_IMAGE_RE.test(rawSrc)) return rawSrc
+  return undefined
+}
+
+function renderInline(
+  text: string,
+  images: Record<string, string>,
+  keyPrefix: string,
+  onImageClick?: (rawSrc: string) => void
+): ReactNode[] {
   const nodes: ReactNode[] = []
   const pattern =
     /(!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|!\[\[([^\]|]+)(?:\|[^\]]+)?\]\]|\[([^\]]+)\]\(([^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*)/g
@@ -18,10 +43,16 @@ function renderInline(text: string, images: Record<string, string>, keyPrefix: s
     if (match[3] !== undefined) {
       const alt = unescapeMd(match[2] || '')
       const rawSrc = match[3].replace(/^<|>$/g, '')
-      const src = images[rawSrc]
+      const src = resolveImage(rawSrc, images)
       nodes.push(
         src ? (
-          <img key={key} className="mdImage" src={src} alt={alt} />
+          <img
+            key={key}
+            className={'mdImage' + (onImageClick ? ' clickable' : '')}
+            src={src}
+            alt={alt}
+            onClick={onImageClick ? () => onImageClick(rawSrc) : undefined}
+          />
         ) : (
           <span key={key} className="mdMissingMedia">
             [{alt || rawSrc}]
@@ -30,10 +61,16 @@ function renderInline(text: string, images: Record<string, string>, keyPrefix: s
       )
     } else if (match[4] !== undefined) {
       const rawSrc = match[4].trim()
-      const src = images[rawSrc]
+      const src = resolveImage(rawSrc, images)
       nodes.push(
         src ? (
-          <img key={key} className="mdImage" src={src} alt={rawSrc} />
+          <img
+            key={key}
+            className={'mdImage' + (onImageClick ? ' clickable' : '')}
+            src={src}
+            alt={rawSrc}
+            onClick={onImageClick ? () => onImageClick(rawSrc) : undefined}
+          />
         ) : (
           <span key={key} className="mdMissingMedia">
             [{rawSrc}]
@@ -64,11 +101,13 @@ function renderInline(text: string, images: Record<string, string>, keyPrefix: s
 export function MarkdownView({
   body,
   frontmatter,
-  images
+  images,
+  onImageClick
 }: {
   body: string
   frontmatter?: Record<string, string>
   images: Record<string, string>
+  onImageClick?: (rawSrc: string) => void
 }) {
   const lines = body.replace(/\r\n/g, '\n').split('\n')
   const blocks: ReactNode[] = []
@@ -113,7 +152,7 @@ export function MarkdownView({
     const heading = trimmed.match(/^(#{1,6})\s+(.+)$/)
     if (heading) {
       const level = heading[1].length
-      const content = renderInline(heading[2], images, `h-${key}`)
+      const content = renderInline(heading[2], images, `h-${key}`, onImageClick)
       if (level === 1) blocks.push(<h1 key={key++}>{content}</h1>)
       else if (level === 2) blocks.push(<h2 key={key++}>{content}</h2>)
       else if (level === 3) blocks.push(<h3 key={key++}>{content}</h3>)
@@ -132,7 +171,7 @@ export function MarkdownView({
       blocks.push(
         <blockquote key={key++} className="mdQuote">
           {quoteLines.map((q, idx) => (
-            <p key={idx}>{renderInline(q, images, `q-${key}-${idx}`)}</p>
+            <p key={idx}>{renderInline(q, images, `q-${key}-${idx}`, onImageClick)}</p>
           ))}
         </blockquote>
       )
@@ -166,7 +205,7 @@ export function MarkdownView({
             <thead>
               <tr>
                 {header.map((cell, ci) => (
-                  <th key={ci}>{renderInline(cell, images, `th-${tblKey}-${ci}`)}</th>
+                  <th key={ci}>{renderInline(cell, images, `th-${tblKey}-${ci}`, onImageClick)}</th>
                 ))}
               </tr>
             </thead>
@@ -174,7 +213,9 @@ export function MarkdownView({
               {rows.map((row, ri) => (
                 <tr key={ri}>
                   {row.map((cell, ci) => (
-                    <td key={ci}>{renderInline(cell, images, `td-${tblKey}-${ri}-${ci}`)}</td>
+                    <td key={ci}>
+                      {renderInline(cell, images, `td-${tblKey}-${ri}-${ci}`, onImageClick)}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -203,7 +244,7 @@ export function MarkdownView({
               {item.checked !== undefined && (
                 <input type="checkbox" readOnly checked={item.checked} className="mdTaskBox" />
               )}
-              <span>{renderInline(item.text, images, `ul-${listKey}-${idx}`)}</span>
+              <span>{renderInline(item.text, images, `ul-${listKey}-${idx}`, onImageClick)}</span>
             </li>
           ))}
         </ul>
@@ -222,7 +263,7 @@ export function MarkdownView({
       blocks.push(
         <ol key={listKey} className="mdList">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item, images, `ol-${listKey}-${idx}`)}</li>
+            <li key={idx}>{renderInline(item, images, `ol-${listKey}-${idx}`, onImageClick)}</li>
           ))}
         </ol>
       )
@@ -234,11 +275,16 @@ export function MarkdownView({
     if (soloImg) {
       const alt = soloImg[1] || ''
       const rawSrc = soloImg[2].replace(/^<|>$/g, '')
-      const src = images[rawSrc]
+      const src = resolveImage(rawSrc, images)
       blocks.push(
         <figure key={key++} className="mdFigure">
           {src ? (
-            <img className="mdImage" src={src} alt={alt} />
+            <img
+              className={'mdImage' + (onImageClick ? ' clickable' : '')}
+              src={src}
+              alt={alt}
+              onClick={onImageClick ? () => onImageClick(rawSrc) : undefined}
+            />
           ) : (
             <span className="mdMissingMedia">[{alt || rawSrc}]</span>
           )}
@@ -260,7 +306,7 @@ export function MarkdownView({
       i++
     }
     const pKey = key++
-    blocks.push(<p key={pKey}>{renderInline(para.join(' '), images, `p-${pKey}`)}</p>)
+    blocks.push(<p key={pKey}>{renderInline(para.join(' '), images, `p-${pKey}`, onImageClick)}</p>)
   }
 
   const metaEntries = Object.entries(frontmatter || {}).filter(([, v]) => v)
