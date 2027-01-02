@@ -37,11 +37,13 @@ export type BrandPlaybook = {
 
 export type ComplianceIssue = {
   ruleId: string
-  category: PlaybookRule['category'] | 'limit'
+  category: PlaybookRule['category'] | 'limit' | 'media'
   severity: 'block' | 'warn'
   phrase: string
   replacement: string
   message: string
+  limit?: number
+  length?: number
 }
 
 const pillarSchema = z.strictObject({
@@ -192,34 +194,60 @@ export function lintContent(
         severity: 'block',
         phrase: '',
         replacement: '',
-        message: `Title is required for ${platform} (max ${ch.title} chars)`
+        message: `Title is required for ${platform} (max ${ch.title} chars)`,
+        limit: ch.title
       })
     }
-    if (ch.title > 0 && title.length > ch.title) {
+    const titleLength = Array.from(title).length
+    const bodyLength = Array.from(body).length
+    if (ch.title > 0 && titleLength > ch.title) {
       issues.push({
         ruleId: 'channel-title-limit',
         category: 'limit',
         severity: 'block',
         phrase: '',
         replacement: '',
-        message: `Title exceeds ${ch.title} characters (${title.length}/${ch.title})`
+        message: `Title exceeds ${ch.title} characters (${titleLength}/${ch.title})`,
+        limit: ch.title,
+        length: titleLength
       })
     }
-    if (body.length > ch.limit) {
+    if (bodyLength > ch.limit) {
       issues.push({
         ruleId: 'channel-body-limit',
         category: 'limit',
         severity: 'block',
         phrase: '',
         replacement: '',
-        message: `Body exceeds ${ch.limit} characters (${body.length}/${ch.limit})`
+        message: `Body exceeds ${ch.limit} characters (${bodyLength}/${ch.limit})`,
+        limit: ch.limit,
+        length: bodyLength
       })
     }
   }
 
+  return summarize(issues)
+}
+
+export function summarize(issues: ComplianceIssue[]) {
   const blocking = issues.filter((i) => i.severity === 'block').length
   const warnings = issues.filter((i) => i.severity === 'warn').length
   return { passed: blocking === 0, blocking, warnings, issues }
+}
+
+// Brand rules only. Length and media limits belong to the delivery validator.
+export function assertCompliant(
+  db: DatabaseSync,
+  brand: string,
+  platform: string,
+  title: string,
+  body: string
+) {
+  const { issues } = lintContent(readPlaybook(db, brand), platform, title, body)
+  requireThat(
+    !issues.some((i) => i.severity === 'block' && i.category !== 'limit'),
+    'compliance-blocked'
+  )
 }
 
 export function matchFaqsForText(playbook: BrandPlaybook, text: string): PlaybookFaq[] {

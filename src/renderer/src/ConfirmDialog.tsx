@@ -2,8 +2,8 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertTriangle, Info, ShieldCheck, X } from 'lucide-react'
 import { platforms, toolMarks, tools } from '../../shared/catalog'
-import type { ConfirmPrompt } from '../../shared/types'
-import { Logo, Model, Tool } from './Identity'
+import type { ConfirmDetail, ConfirmPrompt } from '../../shared/types'
+import { DS, Logo, Model, Tool } from './Identity'
 import { get, state, t } from './state'
 
 export type ConfirmDialogProps = ConfirmPrompt & {
@@ -142,7 +142,11 @@ export function ConfirmDialog({
       {rich && (
         <div className="confirmDialogBody">
           {targets && targets.length > 0 && (
-            <div className="confirmCard">
+            <div
+              className={
+                'confirmCard' + (targets.some((x) => x.content !== undefined) ? ' reviewed' : '')
+              }
+            >
               <div className="confirmSectionLabel">
                 {targets.length > 1
                   ? t(`Target accounts (${targets.length})`, `目标账号（${targets.length}）`)
@@ -151,8 +155,9 @@ export function ConfirmDialog({
               <div className="confirmTargets">
                 {targets.map((item, index) => {
                   const p = platforms.find((entry) => entry.id === item.platform)
-                  return (
-                    <div key={`${item.platform}:${item.label}:${index}`} className="confirmTargetRow">
+                  const key = `${item.platform}:${item.label}:${index}`
+                  const header = (
+                    <div key={key} className="confirmTargetRow">
                       <span className="confirmTargetIdentity" title={p?.name[locale]}>
                         {p && <Logo mark={{ color: p.logo.color, paths: [p.logo.path] }} />}
                         <span className="confirmTargetText">
@@ -166,6 +171,16 @@ export function ConfirmDialog({
                       </span>
                     </div>
                   )
+                  if (item.content === undefined) return header
+                  return (
+                    <div key={key} className="confirmReviewed">
+                      {header}
+                      <div className="confirmReviewedContent">{item.content}</div>
+                      {item.details?.map((row, i) => (
+                        <DetailRow key={i} row={row} />
+                      ))}
+                    </div>
+                  )
                 })}
               </div>
             </div>
@@ -173,36 +188,9 @@ export function ConfirmDialog({
 
           {details && details.length > 0 && (
             <div className="confirmCard confirmDetails">
-              {details.map((row, index) => {
-                const rowPlatform = row.platform
-                  ? platforms.find((entry) => entry.id === row.platform)
-                  : undefined
-                const rowTool = row.tool ? tools.find((entry) => entry.id === row.tool) : undefined
-                return (
-                  <div key={`${row.label}:${index}`} className="confirmDetailRow">
-                    <span className="confirmDetailLabel">{row.label}</span>
-                    <span className={'confirmDetailValue' + (row.mono ? ' mono' : '')}>
-                      {rowTool ? (
-                        <Tool item={rowTool} />
-                      ) : row.model ? (
-                        <Model model={row.model} provider={row.provider || ''} />
-                      ) : rowPlatform ? (
-                        <span className="identity" title={rowPlatform.name[locale]}>
-                          <Logo
-                            mark={{
-                              color: rowPlatform.logo.color,
-                              paths: [rowPlatform.logo.path]
-                            }}
-                          />
-                          <bdi>{row.value}</bdi>
-                        </span>
-                      ) : (
-                        row.value
-                      )}
-                    </span>
-                  </div>
-                )
-              })}
+              {details.map((row, index) => (
+                <DetailRow key={`${row.label}:${index}`} row={row} />
+              ))}
             </div>
           )}
 
@@ -237,5 +225,41 @@ export function ConfirmDialog({
       </div>
     </dialog>,
     document.body
+  )
+}
+
+function DetailRow({ row }: { row: ConfirmDetail }) {
+  const locale = state((s) => s.data?.locale ?? 'en')
+  const instance = state((s) => s.browser?.instances.find((i) => i.id === row.value)?.name)
+  const rowPlatform = row.platform ? platforms.find((entry) => entry.id === row.platform) : undefined
+  const rowTool = row.tool ? tools.find((entry) => entry.id === row.tool) : undefined
+  return (
+    <div className="confirmDetailRow">
+      <span className="confirmDetailLabel">{row.label}</span>
+      <span className={'confirmDetailValue' + (row.mono ? ' mono' : '')}>
+        {rowTool ? (
+          <Tool item={rowTool} />
+        ) : row.model ? (
+          <Model model={row.model} provider={row.provider || ''} />
+        ) : rowPlatform ? (
+          <span className="identity" title={rowPlatform.name[locale]}>
+            <Logo
+              mark={{
+                color: rowPlatform.logo.color,
+                paths: [rowPlatform.logo.path]
+              }}
+            />
+            <bdi>{row.value}</bdi>
+          </span>
+        ) : row.browser ? (
+          <span className="identity">
+            <DS />
+            <bdi>{instance || row.value}</bdi>
+          </span>
+        ) : (
+          row.value
+        )}
+      </span>
+    </div>
   )
 }

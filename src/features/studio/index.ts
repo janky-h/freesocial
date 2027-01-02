@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { id, operation, scope } from '../../main/runtime/core/operation'
 import { requireThat, transaction } from '../../main/runtime/core/storage'
 import type { Draft } from '../../shared/types'
+import { campaignOwned } from '../campaigns/links'
 export function drafts(db: DatabaseSync, brand: string, key?: string) {
   return db
     .prepare(
@@ -37,6 +38,7 @@ export const studio = {
       const { db } = ctx
       const result = transaction(db, () => {
         const { brand, id, source, account, revision } = a
+        requireThat(!campaignOwned(db, brand, id), 'forbidden')
         if (revision === 0) {
           requireThat(!db.prepare('SELECT 1 FROM documents WHERE id=?').get(id), 'stale')
           requireThat(!!source === !!account)

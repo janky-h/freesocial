@@ -1,132 +1,160 @@
-import { useEffect, useState } from 'react'
-import { Check, Download, Pencil, Plus, Shield, Sparkles, Trash2 } from 'lucide-react'
-import type { Output } from '../../shared/api'
-import { Drawer } from './Drawer'
-import { AccountName, DS } from './Identity'
-import { AccountMultiCombobox, EngineCombobox } from './Combobox'
-import { accountAutomated, Identity } from './Social'
+import { useEffect, useRef, useState } from 'react'
+import {
+  Check,
+  Download,
+  ExternalLink,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  Undo2,
+  UserPlus
+} from 'lucide-react'
 import { useBrowserStatus } from './browser'
-import { brand, call, notify, openQueueComposer, run, set, state, t } from './state'
-import './operations.css'
+import {
+  Counter,
+  Field,
+  Issues,
+  MediaList,
+  MediaPicker,
+  ModePicker,
+  TimeInput,
+  VariantAccount,
+  deliveryLabel,
+  fromLocalInput,
+  replacePhrase,
+  toLocalInput,
+  useEngineCheck,
+  when,
+  type Campaign,
+  type Mode,
+  type Variant
+} from './campaignParts'
+import { CampaignReview, reviewable } from './CampaignReview'
+import { AccountMultiCombobox, EngineCombobox, OptionCombobox } from './Combobox'
+import { ConfirmDialog, Drawer } from './Drawer'
+import { DS } from './Identity'
+import { Engines, Identity, accountAutomated } from './Social'
+import { brand, call, errorMessage, go, notify, openJob, run, set, state, t } from './state'
 
-type Campaign = Output<'campaign.list'>[number]
-type Variant = Campaign['variants'][number]
+type Sheet =
+  | null
+  | { kind: 'create'; title: string; pillar: string; brief: string; sourceUrl: string }
+  | { kind: 'source' }
+  | { kind: 'accounts' }
+  | { kind: 'adapt' }
+  | { kind: 'delete' }
+  | { kind: 'variant'; v: Variant }
+  | { kind: 'review'; only?: string }
+
+const PENDING = ['scheduled', 'preparing', 'needs_user', 'uncertain']
 
 export function Campaigns() {
-  const { data, socialTick, profile, campaignPrefill } = state()
-  const [list, setList] = useState<Campaign[]>([])
-  const [selectedId, setSelectedId] = useState('')
-  const [drawer, setDrawer] = useState<
-    | null
-    | { kind: 'create' }
-    | { kind: 'edit-source' }
-    | { kind: 'edit-variant'; accountId: string }
-    | { kind: 'stage' }
-  >(null)
-
-  const [newTitle, setNewTitle] = useState('')
-  const [newPillar, setNewPillar] = useState('Product Lab Test')
-  const [newBrief, setNewBrief] = useState('')
-  const [newSourceUrl, setNewSourceUrl] = useState('')
-  const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
-
-  const [sourceDraft, setSourceDraft] = useState({ title: '', pillar: '', brief: '' })
-  const [variantDraft, setVariantDraft] = useState({
-    title: '',
-    body: '',
-    mode: 'publish' as 'publish' | 'draft',
-    engine: ''
-  })
-  const [staggerMinutes, setStaggerMinutes] = useState(15)
-  const [stageAccounts, setStageAccounts] = useState<string[]>([])
-  const browser = useBrowserStatus()
-  const onlineInstances = (browser?.instances ?? []).map((i) => i.id)
+  const { data, socialTick, profile, campaignPrefill, campaignFocus, activeJobs } = state()
+  const [list, setList] = useState<Campaign[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [selectedId, setSelectedId] = useState(campaignFocus)
+  const [sheet, setSheet] = useState<Sheet>(null)
+  const latest = useRef(0)
 
   const accounts = data?.accounts ?? []
   const defaultEngine = profile || data?.automationBinding?.engine || ''
 
-  async function reload(preferId?: string) {
+  async function reload() {
     const active = brand()
-    const rows = await call('campaign.list', { brand: active })
-    if (brand() !== active) return
-    setList(rows)
-    const targetId =
-      preferId ?? (rows.some((r) => r.id === selectedId) ? selectedId : (rows[0]?.id ?? ''))
-    setSelectedId(targetId)
+    const ticket = ++latest.current
+    try {
+      const rows = await call('campaign.list', { brand: active })
+      if (brand() !== active || ticket !== latest.current) return
+      setList(rows)
+      setFailed(false)
+    } catch (e) {
+      if (ticket === latest.current) setFailed(true)
+      throw e
+    }
+  }
+  function saved(c: Campaign) {
+    latest.current++
+    setList((rows) => [c, ...(rows ?? []).filter((r) => r.id !== c.id)])
+    setSelectedId(c.id)
+    setSheet(null)
   }
 
   useEffect(() => {
     void reload().catch(() => {})
-  }, [data?.active, socialTick])
+  }, [data?.active, socialTick, activeJobs.map((j) => j.id + j.stage).join()])
+
+  useEffect(() => {
+    if (!campaignFocus) return
+    setSelectedId(campaignFocus)
+    set({ campaignFocus: '' })
+    void reload().catch(() => {})
+  }, [campaignFocus])
 
   useEffect(() => {
     if (!campaignPrefill) return
-    setNewTitle(campaignPrefill.title)
-    setNewPillar(campaignPrefill.pillar || 'Product Lab Test')
-    setNewBrief(campaignPrefill.brief)
-    setNewSourceUrl(campaignPrefill.sourceUrl || '')
-    setSelectedAccounts(accounts.slice(0, 4).map((a) => a.id))
-    setDrawer({ kind: 'create' })
+    setSheet({
+      kind: 'create',
+      title: campaignPrefill.title.slice(0, 160),
+      pillar: campaignPrefill.pillar || '',
+      brief: campaignPrefill.brief.slice(0, 30000),
+      sourceUrl: campaignPrefill.sourceUrl || ''
+    })
     set({ campaignPrefill: null })
   }, [campaignPrefill])
 
-  const active = list.find((c) => c.id === selectedId) ?? null
-  const editingVariant: Variant | undefined =
-    drawer?.kind === 'edit-variant'
-      ? active?.variants.find((v) => v.accountId === drawer.accountId)
-      : undefined
+  const active = list?.find((c) => c.id === selectedId) ?? list?.[0] ?? null
+  const close = () => setSheet(null)
+  const automated = active?.variants.filter((v) => !v.manualOnly) ?? []
+  const manual = active?.variants.filter((v) => v.manualOnly) ?? []
+  const readyCount = automated.filter(reviewable).length
+  const adaptable = active?.variants.filter((v) => !v.locked && !v.manuallyEdited) ?? []
+  const remaining = accounts.filter((a) => !active?.variants.some((v) => v.accountId === a.id))
+  const pending = !!active?.variants.some((v) => v.delivery && PENDING.includes(v.delivery.state))
 
-  function openEditSource(c: Campaign) {
-    setSourceDraft({ title: c.title, pillar: c.pillar, brief: c.sourceBrief })
-    setDrawer({ kind: 'edit-source' })
-  }
-
-  function openEditVariant(v: Variant) {
-    setVariantDraft({
-      title: v.title,
-      body: v.body,
-      mode: v.mode,
-      engine: v.engine || defaultEngine
-    })
-    setDrawer({ kind: 'edit-variant', accountId: v.accountId })
-  }
+  const card = (v: Variant) => (
+    <VariantCard
+      key={v.id}
+      campaign={active!}
+      v={v}
+      defaultEngine={defaultEngine}
+      edit={() => setSheet({ kind: 'variant', v })}
+      review={() => setSheet({ kind: 'review', only: v.accountId })}
+      saved={saved}
+    />
+  )
 
   return (
     <div className="opsStack" style={{ gap: 14 }}>
-      <div className="opsCardHead">
+      <div className="opsCardHead campHead">
         <div>
           <h2>{t('Campaigns · 1-to-N Multi-Channel Matrix', '内容企划 · 一源多端矩阵')}</h2>
           <small>
             {t(
-              'Adapt one source brief into native platform versions with Brand Playbook compliance pre-flight · Manual-only sites stay separated',
-              '将一份主简报改写为各平台原生版本并执行品牌大脑合规预检 · 限制自动化的平台独立导出'
+              'Prepare one version per account, check it, then approve exactly what gets published.',
+              '为每个账号准备独立版本，检查通过后按审核内容原样发布。'
             )}
           </small>
         </div>
-        <div className="row">
-          {list.length > 0 && (
-            <select
-              aria-label={t('Select campaign', '选择企划')}
-              value={selectedId}
-              onChange={(e) => setSelectedId(e.target.value)}
-            >
-              {list.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.title} (v{c.sourceRevision})
-                </option>
-              ))}
-            </select>
+        <div className="row campWrap">
+          {list && list.length > 0 && active && (
+            <div className="campSelect">
+              <OptionCombobox
+                ariaLabel={t('Select campaign', '选择企划')}
+                value={active.id}
+                onChange={setSelectedId}
+                options={list.map((c) => ({
+                  id: c.id,
+                  label: c.title,
+                  meta: `${c.variants.filter((v) => v.delivery?.state === 'verified').length}/${c.variants.length}`
+                }))}
+              />
+            </div>
           )}
           <button
             type="button"
             className="primary sm"
-            onClick={() => {
-              setNewTitle('')
-              setNewBrief('')
-              setNewSourceUrl('')
-              setSelectedAccounts(accounts.slice(0, 4).map((a) => a.id))
-              setDrawer({ kind: 'create' })
-            }}
+            onClick={() => setSheet({ kind: 'create', title: '', pillar: '', brief: '', sourceUrl: '' })}
           >
             <Plus />
             {t('New campaign', '新建企划')}
@@ -134,16 +162,25 @@ export function Campaigns() {
         </div>
       </div>
 
+      {failed && (
+        <div className="opsLintBar danger" role="alert">
+          <span>{t('Could not load campaigns.', '无法加载内容企划。')}</span>
+          <button type="button" className="sm" onClick={() => run(reload)}>
+            {t('Try again', '重试')}
+          </button>
+        </div>
+      )}
+
       {active ? (
         <div className="opsSideMain">
           <article className="opsCard">
             <div className="opsCardHead">
               <h3>
-                {t('Master Source Brief', '主创意简报')}{' '}
+                {t('Source brief', '主创意简报')}{' '}
                 <span className="opsPill">v{active.sourceRevision}</span>
               </h3>
               <div className="row" style={{ gap: 4 }}>
-                <button type="button" className="sm ghost" onClick={() => openEditSource(active)}>
+                <button type="button" className="sm ghost" onClick={() => setSheet({ kind: 'source' })}>
                   <Pencil />
                   {t('Edit brief', '编辑简报')}
                 </button>
@@ -151,530 +188,750 @@ export function Campaigns() {
                   type="button"
                   className="sm ghost"
                   aria-label={t('Delete campaign', '删除企划')}
-                  onClick={() =>
-                    run(async () => {
-                      await call('campaign.delete', { brand: brand(), id: active.id })
-                      await reload()
-                      notify(t('Campaign deleted', '企划已删除'))
-                    })
+                  title={
+                    pending
+                      ? t('Finish or cancel pending posts first', '请先完成或取消进行中的发布任务')
+                      : t('Delete campaign', '删除企划')
                   }
+                  disabled={pending}
+                  onClick={() => setSheet({ kind: 'delete' })}
                 >
                   <Trash2 />
                 </button>
               </div>
             </div>
             <strong>{active.title}</strong>
-            {active.pillar && <span className="opsPill info">{active.pillar}</span>}
-            <p style={{ margin: 0, fontSize: 13, whiteSpace: 'pre-wrap' }}>
+            {active.pillar && (
+              <span className="opsPill info" style={{ alignSelf: 'flex-start' }}>
+                {active.pillar}
+              </span>
+            )}
+            <p className="campCopy scroll">
               {active.sourceBrief || t('No source brief written yet.', '尚未填写主创意简报。')}
             </p>
-            <div className={'opsLintBar ' + (active.sourceCompliance.passed ? 'ok' : 'danger')}>
-              <Shield />
-              <span>
-                {active.sourceCompliance.passed
-                  ? t('Source passes Brand Playbook rules', '主简报已通过品牌大脑合规检查')
-                  : active.sourceCompliance.issues[0]?.message}
-              </span>
-            </div>
+            <MediaList ids={active.assetIds} />
+            <Issues issues={active.sourceCompliance.issues} />
             <button
               type="button"
-              className="primary sm"
-              disabled={
-                !active.variants.some((v) => !v.manualOnly && v.compliance.passed && v.body.trim())
-              }
-              onClick={() => {
-                setStageAccounts(
-                  active.variants
-                    .filter((v) => !v.manualOnly && v.compliance.passed && v.body.trim())
-                    .map((v) => v.accountId)
-                )
-                setDrawer({ kind: 'stage' })
-              }}
+              className="primary"
+              disabled={!readyCount}
+              onClick={() => setSheet({ kind: 'review' })}
             >
               <DS />
-              {t('Stage compliant channels for DSphere Browser', '送审合规渠道至 DSphere 浏览器')}
+              {t(`Review and publish (${readyCount})`, `审核并发布（${readyCount}）`)}
             </button>
+            {!readyCount && automated.some((v) => !v.locked) && (
+              <small>
+                {t(
+                  'Fix the issues on at least one account to continue.',
+                  '请先解决至少一个账号的问题。'
+                )}
+              </small>
+            )}
+            <div className="row campWrap">
+              {adaptable.length > 0 && active.sourceBrief.trim() && (
+                <button type="button" className="sm" onClick={() => setSheet({ kind: 'adapt' })}>
+                  <Sparkles />
+                  {t('Adapt all with AI', 'AI 批量改写')}
+                </button>
+              )}
+              {remaining.length > 0 && (
+                <button type="button" className="sm" onClick={() => setSheet({ kind: 'accounts' })}>
+                  <UserPlus />
+                  {t('Add accounts', '添加账号')}
+                </button>
+              )}
+            </div>
           </article>
 
-          <div className="opsGrid2">
-            {active.variants.map((v) => {
-              const acc = accounts.find((a) => a.id === v.accountId)
-              return (
-                <article key={v.id} className={'opsVariantCard' + (v.manualOnly ? ' manual' : '')}>
-                  <div className="opsCardHead">
-                    {acc ? <AccountName account={acc} /> : <b>{v.accountLabel}</b>}
-                    <div className="row" style={{ gap: 6 }}>
-                      {v.sourceStale && (
-                        <span className="opsPill info">
-                          {t(
-                            `Source updated (v${v.sourceRevisionAtEdit}→v${active.sourceRevision})`,
-                            '主简报已更新'
-                          )}
-                        </span>
-                      )}
-                      <span
-                        className={
-                          'opsPill ' + (v.manualOnly ? '' : v.compliance.passed ? 'ok' : 'danger')
-                        }
-                      >
-                        {v.manualOnly
-                          ? t('Manual export only', '仅手动导出')
-                          : v.compliance.passed
-                            ? t('Compliant', '合规就绪')
-                            : t(`${v.compliance.blocking} block`, `${v.compliance.blocking} 阻断`)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {v.title && <strong style={{ fontSize: 13 }}>{v.title}</strong>}
-                  <p style={{ margin: 0, fontSize: 12.5, whiteSpace: 'pre-wrap' }}>
-                    {v.body ||
-                      t(
-                        'Empty variant — click Edit to draft or adapt.',
-                        '尚未撰写渠道文案，点击编辑或 AI 改写。'
-                      )}
-                  </p>
-
-                  {v.compliance.issues.map((issue) => (
-                    <div
-                      key={issue.ruleId + issue.phrase}
-                      className={'opsLintBar ' + (issue.severity === 'block' ? 'danger' : 'warn')}
-                    >
-                      <span>{issue.message}</span>
-                      {issue.phrase && issue.replacement && (
-                        <button
-                          type="button"
-                          className="sm"
-                          onClick={() =>
-                            run(async () => {
-                              await call('campaign.saveVariant', {
-                                brand: brand(),
-                                campaignId: active.id,
-                                accountId: v.accountId,
-                                title: v.title.replaceAll(issue.phrase, issue.replacement),
-                                body: v.body.replaceAll(issue.phrase, issue.replacement),
-                                mode: v.mode,
-                                engine: v.engine || defaultEngine
-                              })
-                              await reload(active.id)
-                            })
-                          }
-                        >
-                          {t(`Replace → "${issue.replacement}"`, `替换为「${issue.replacement}」`)}
-                        </button>
-                      )}
-                    </div>
-                  ))}
-
-                  <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                    {!v.manualOnly && (v.engine || defaultEngine) ? (
-                      <div className="row" style={{ gap: 6 }}>
-                        <Identity id={v.engine || defaultEngine} />
-                        <span className="opsPill">
-                          {v.mode === 'draft' ? t('Draft', '草稿') : t('Publish', '公开')}
-                        </span>
-                      </div>
-                    ) : (
-                      <small className="row" style={{ gap: 4 }}>
-                        <DS />
-                        {t('Excluded from DSphere Browser batch', '不参与 DSphere 浏览器批量提交')}
-                      </small>
+          <div className="opsStack" style={{ gap: 14 }}>
+            {automated.length > 0 && <div className="opsGrid2 campGrid">{automated.map(card)}</div>}
+            {manual.length > 0 && (
+              <>
+                <div>
+                  <h3 className="campHeading">{t('Manual export', '手动导出')}</h3>
+                  <small>
+                    {t(
+                      'These platforms are not automated. Export the package and post it yourself.',
+                      '这些平台不支持自动发布。请导出素材包后自行发布。'
                     )}
-                    <div className="row" style={{ gap: 6 }}>
-                      <button type="button" className="sm" onClick={() => openEditVariant(v)}>
-                        <Pencil />
-                        {t('Edit', '编辑')}
-                      </button>
-                      {v.manualOnly && (
-                        <button
-                          type="button"
-                          className="sm"
-                          onClick={() =>
-                            run(async () => {
-                              const staged = await call('campaign.stageBatch', {
-                                brand: brand(),
-                                campaignId: active.id,
-                                accountIds: [v.accountId],
-                                baseScheduledAt: null,
-                                staggerMinutes: 0
-                              })
-                              const row = staged.staged[0]
-                              if (!row) return
-                              const exported = await call('export.prepare', {
-                                brand: brand(),
-                                id: row.docId,
-                                revision: row.revision
-                              })
-                              if (exported)
-                                notify(
-                                  t('Exported manual package · ', '已导出手动包 · ') + exported.name
-                                )
-                            })
-                          }
-                        >
-                          <Download />
-                          {t('Export', '导出')}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              )
-            })}
+                  </small>
+                </div>
+                <div className="opsGrid2 campGrid">{manual.map(card)}</div>
+              </>
+            )}
             {active.variants.length === 0 && (
               <article className="opsCard">
                 <small>
-                  {t(
-                    'Add accounts in Accounts first to create per-channel adaptations.',
-                    '请先在“账号管理”中添加账号，以生成各渠道适配版本。'
-                  )}
+                  {accounts.length
+                    ? t(
+                        'Add accounts to prepare a version for each one.',
+                        '添加账号后即可为每个账号准备版本。'
+                      )
+                    : t('Add an account in Accounts first.', '请先在“账号管理”中添加账号。')}
                 </small>
+                {!accounts.length && (
+                  <button type="button" className="sm" onClick={() => go('accounts')}>
+                    {t('Manage accounts', '管理账号')}
+                  </button>
+                )}
               </article>
             )}
           </div>
         </div>
       ) : (
-        <article className="opsCard">
-          <h3>{t('No campaigns yet', '尚未创建内容企划')}</h3>
+        list && (
+          <article className="opsCard">
+            <h3>{t('No campaigns yet', '尚未创建内容企划')}</h3>
+            <small>
+              {t(
+                'Create a campaign here, or choose Publish on a content chat. Every post is reviewed here before it goes out.',
+                '在此新建企划，或在对话会话中点击“发布”。所有内容都会先在这里审核再发布。'
+              )}
+            </small>
+          </article>
+        )
+      )}
+
+      {sheet?.kind === 'create' && (
+        <CreateSheet initial={sheet} engine={defaultEngine} close={close} saved={saved} />
+      )}
+      {active && sheet?.kind === 'source' && (
+        <SourceSheet campaign={active} close={close} saved={saved} />
+      )}
+      {active && sheet?.kind === 'variant' && (
+        <VariantSheet
+          campaign={active}
+          v={sheet.v}
+          defaultEngine={defaultEngine}
+          close={close}
+          saved={saved}
+        />
+      )}
+      {active && sheet?.kind === 'review' && (
+        <CampaignReview
+          campaign={active}
+          defaultEngine={defaultEngine}
+          only={sheet.only}
+          close={close}
+        />
+      )}
+      {active && (sheet?.kind === 'accounts' || sheet?.kind === 'adapt') && (
+        <AccountsSheet
+          kind={sheet.kind}
+          campaign={active}
+          choices={
+            sheet.kind === 'accounts'
+              ? remaining
+              : accounts.filter((a) => adaptable.some((v) => v.accountId === a.id))
+          }
+          defaultEngine={adaptable.find((v) => v.engine)?.engine || defaultEngine}
+          close={close}
+          saved={saved}
+        />
+      )}
+      {active && sheet?.kind === 'delete' && (
+        <ConfirmDialog
+          title={t('Delete this campaign?', '删除这个企划？')}
+          message={t(
+            `“${active.title}” and all its versions will be removed. Published posts, delivery history and library media are kept.`,
+            `“${active.title}”及其所有版本将被删除。已发布内容、发布记录和素材库文件会保留。`
+          )}
+          confirmLabel={t('Delete campaign', '删除企划')}
+          close={close}
+          onConfirm={() =>
+            run(async () => {
+              await call('campaign.delete', { brand: brand(), id: active.id })
+              close()
+              await reload()
+              notify(t('Campaign deleted', '企划已删除'))
+            })
+          }
+        />
+      )}
+    </div>
+  )
+}
+
+function VariantCard({
+  campaign,
+  v,
+  defaultEngine,
+  edit,
+  review,
+  saved
+}: {
+  campaign: Campaign
+  v: Variant
+  defaultEngine: string
+  edit: () => void
+  review: () => void
+  saved: (c: Campaign) => void
+}) {
+  const account = state((s) => s.data?.accounts.find((a) => a.id === v.accountId))
+  const live = state((s) => s.activeJobs.find((j) => j.id === v.delivery?.id))
+  const engine = v.engine || defaultEngine
+  const status =
+    v.delivery &&
+    deliveryLabel(live ? (live.stage === 'waiting-auth' ? 'needs_user' : 'preparing') : v.delivery.state)
+  const unbound = !v.manualOnly && !v.locked && account && !accountAutomated(account)
+
+  return (
+    <article className={'opsVariantCard' + (v.manualOnly ? ' manual' : '')} data-account={v.accountId}>
+      <div className="opsCardHead">
+        <VariantAccount v={v} />
+        <div className="row campWrap" style={{ gap: 6 }}>
+          {v.sourceStale && !v.locked && (
+            <span className="opsPill info">
+              {t(
+                `Source updated (v${v.sourceRevisionAtEdit}→v${campaign.sourceRevision})`,
+                `主简报已更新（v${v.sourceRevisionAtEdit}→v${campaign.sourceRevision}）`
+              )}
+            </span>
+          )}
+          {status && <span className={'opsPill ' + status.tone}>{status.label}</span>}
+          {!v.locked && !(v.alreadyDrafted && v.compliance.passed) && (
+            <span className={'opsPill ' + (v.compliance.passed ? 'ok' : 'danger')}>
+              {v.compliance.passed
+                ? t('Ready', '就绪')
+                : t(`${v.compliance.blocking} to fix`, `${v.compliance.blocking} 项待处理`)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {v.title && <strong>{v.title}</strong>}
+      {v.body && <p className="campCopy clamp">{v.body}</p>}
+      <MediaList ids={v.assetIds} />
+
+      {!v.locked && (
+        <Issues
+          issues={v.compliance.issues}
+          rules={v.rules}
+          onReplace={(i) =>
+            run(async () =>
+              saved(
+                await call('campaign.saveVariant', {
+                  brand: brand(),
+                  campaignId: campaign.id,
+                  accountId: v.accountId,
+                  expected: v.fingerprint,
+                  title: replacePhrase(v.title, i.phrase, i.replacement),
+                  body: replacePhrase(v.body, i.phrase, i.replacement),
+                  mode: v.mode,
+                  engine: v.engine,
+                  staggerMinutes: v.staggerMinutes
+                })
+              )
+            )
+          }
+        />
+      )}
+      {unbound && (
+        <div className="opsLintBar warn">
+          <span>
+            {t('Connect this account to DSphere Browser to publish.', '关联 DSphere 浏览器后才能发布。')}
+          </span>
+          <button type="button" className="sm" onClick={() => go('accounts')}>
+            {t('Accounts', '账号管理')}
+          </button>
+        </div>
+      )}
+
+      {!v.manualOnly && (
+        <div className="row campWrap">
+          {engine ? <Identity id={engine} /> : <small>{t('No engine chosen', '未选择引擎')}</small>}
+          <span className="opsPill">
+            {(v.locked ? v.delivery!.mode : v.mode) === 'draft'
+              ? t('Platform draft', '平台草稿')
+              : t('Public', '公开')}
+          </span>
+          <small>
+            {v.locked
+              ? when(v.delivery!.at)
+              : v.scheduledAt
+                ? when(v.scheduledAt)
+                : t('When approved', '批准后立即执行')}
+          </small>
+        </div>
+      )}
+
+      <div className="row campWrap campActions">
+        {!v.locked && (
+          <button type="button" className="sm" onClick={edit}>
+            <Pencil />
+            {t('Edit', '编辑')}
+          </button>
+        )}
+        {reviewable(v) && !unbound && (
+          <button type="button" className="sm" onClick={review}>
+            {t('Review', '审核')}
+          </button>
+        )}
+        {v.delivery && (
+          <button type="button" className="sm ghost" onClick={() => openJob(v.delivery!.id)}>
+            <ExternalLink />
+            {t('View in queue', '查看发布任务')}
+          </button>
+        )}
+        {v.manualOnly && (
+          <button
+            type="button"
+            className="sm"
+            disabled={!v.compliance.passed}
+            onClick={() =>
+              run(async () => {
+                const staged = await call('campaign.stageBatch', {
+                  brand: brand(),
+                  campaignId: campaign.id,
+                  accountIds: [v.accountId]
+                })
+                const row = staged.staged[0]
+                if (!row) throw new Error('stale')
+                const exported = await call('export.prepare', {
+                  brand: brand(),
+                  id: row.docId,
+                  revision: row.revision
+                })
+                if (exported) notify(t('Exported · ', '已导出 · ') + exported.name)
+              })
+            }
+          >
+            <Download />
+            {t('Export', '导出')}
+          </button>
+        )}
+      </div>
+    </article>
+  )
+}
+
+type SheetProps = { close: () => void; saved: (c: Campaign) => void }
+
+function CreateSheet({
+  initial,
+  engine,
+  close,
+  saved
+}: SheetProps & {
+  initial: { title: string; pillar: string; brief: string; sourceUrl: string }
+  engine: string
+}) {
+  const accounts = state((s) => s.data?.accounts) ?? []
+  const browser = useBrowserStatus()
+  const [form, setForm] = useState(initial)
+  const [media, setMedia] = useState<string[]>([])
+  const [picked, setPicked] = useState(() => accounts.slice(0, 4).map((a) => a.id))
+  return (
+    <Drawer
+      title={t('New campaign', '新建企划')}
+      size="wide"
+      close={close}
+      actions={
+        <button
+          type="button"
+          className="primary"
+          disabled={!form.title.trim()}
+          onClick={() =>
+            run(async () => {
+              saved(
+                await call('campaign.create', {
+                  brand: brand(),
+                  title: form.title.trim(),
+                  pillar: form.pillar.trim(),
+                  sourceBrief: form.brief,
+                  sourceUrl: form.sourceUrl,
+                  assetIds: media,
+                  accountIds: picked,
+                  engine
+                })
+              )
+              notify(t('Campaign created', '企划已创建'))
+            })
+          }
+        >
+          <Check />
+          {t('Create campaign', '创建企划')}
+        </button>
+      }
+    >
+      <div className="form">
+        <SourceFields form={form} setForm={(f) => setForm({ ...form, ...f })} />
+        <Field label={t('Target accounts', '目标账号')}>
+          <AccountMultiCombobox
+            accounts={accounts}
+            values={picked}
+            onChange={(ids) => setPicked(ids.slice(0, 20))}
+            onlineInstances={(browser?.instances ?? []).map((i) => i.id)}
+            isAutomated={accountAutomated}
+            ariaLabel={t('Target accounts in this campaign', '参与本企划的目标账号')}
+          />
+        </Field>
+        <MediaPicker ids={media} onChange={setMedia} />
+      </div>
+    </Drawer>
+  )
+}
+
+type Source = { title: string; pillar: string; brief: string }
+function SourceFields({ form, setForm }: { form: Source; setForm: (f: Source) => void }) {
+  return (
+    <>
+      <label>
+        {t('Campaign title', '企划标题')}
+        <input
+          name="campaignTitle"
+          maxLength={160}
+          value={form.title}
+          placeholder={t('e.g. Spring launch', '如：春季新品发布')}
+          onChange={(e) => setForm({ ...form, title: e.target.value })}
+        />
+      </label>
+      <label>
+        {t('Content pillar (optional)', '内容栏目（可选）')}
+        <input
+          maxLength={80}
+          value={form.pillar}
+          onChange={(e) => setForm({ ...form, pillar: e.target.value })}
+        />
+      </label>
+      <label>
+        {t('Source brief', '主创意简报')}
+        <textarea
+          name="campaignBrief"
+          rows={8}
+          maxLength={30000}
+          value={form.brief}
+          placeholder={t('Key message, facts and angle…', '输入关键信息、事实与切入角度…')}
+          onChange={(e) => setForm({ ...form, brief: e.target.value })}
+        />
+      </label>
+    </>
+  )
+}
+
+function SourceSheet({ campaign, close, saved }: SheetProps & { campaign: Campaign }) {
+  const [revision] = useState(campaign.sourceRevision)
+  const [form, setForm] = useState<Source>({
+    title: campaign.title,
+    pillar: campaign.pillar,
+    brief: campaign.sourceBrief
+  })
+  return (
+    <Drawer
+      title={t(`Edit source brief (v${revision})`, `编辑主创意简报（v${revision}）`)}
+      size="wide"
+      close={close}
+      actions={
+        <button
+          type="button"
+          className="primary"
+          disabled={!form.title.trim()}
+          onClick={() =>
+            run(async () => {
+              const next = await call('campaign.updateSource', {
+                brand: brand(),
+                id: campaign.id,
+                expectedRevision: revision,
+                title: form.title.trim(),
+                pillar: form.pillar.trim(),
+                sourceBrief: form.brief
+              })
+              saved(next)
+              notify(
+                t(
+                  `Source updated to v${next.sourceRevision}. Account versions are unchanged.`,
+                  `主简报已更新至 v${next.sourceRevision}，各账号版本保持不变。`
+                )
+              )
+            })
+          }
+        >
+          <Check />
+          {t('Save source revision', '保存主简报新版本')}
+        </button>
+      }
+    >
+      <div className="form">
+        <SourceFields form={form} setForm={setForm} />
+      </div>
+    </Drawer>
+  )
+}
+
+function AccountsSheet({
+  kind,
+  campaign,
+  choices,
+  defaultEngine,
+  close,
+  saved
+}: SheetProps & {
+  kind: 'accounts' | 'adapt'
+  campaign: Campaign
+  choices: NonNullable<ReturnType<typeof state.getState>['data']>['accounts']
+  defaultEngine: string
+}) {
+  const browser = useBrowserStatus()
+  const engineReady = useEngineCheck()
+  const [picked, setPicked] = useState(kind === 'adapt' ? choices.map((a) => a.id) : [])
+  const [engine, setEngine] = useState(defaultEngine)
+  const adapt = kind === 'adapt'
+  const label = adapt ? t('Accounts to adapt', '要改写的账号') : t('Accounts to add', '要添加的账号')
+  return (
+    <Drawer
+      title={adapt ? t('Adapt all with AI', 'AI 批量改写') : t('Add accounts', '添加账号')}
+      close={close}
+      actions={
+        <button
+          type="button"
+          className="primary"
+          disabled={!picked.length || (adapt && !engineReady(engine))}
+          onClick={() =>
+            run(async () => {
+              const input = { brand: brand(), campaignId: campaign.id, accountIds: picked, engine }
+              if (!adapt) return saved(await call('campaign.addAccounts', input))
+              const res = await call('campaign.adaptAll', input)
+              saved(res.campaign)
+              if (res.failed.length)
+                notify(
+                  t(
+                    `${res.adapted.length} adapted, ${res.failed.length} unchanged. `,
+                    `已改写 ${res.adapted.length} 条，${res.failed.length} 条未改动。`
+                  ) + errorMessage(res.failed[0].error),
+                  true
+                )
+              else notify(t('Copy adapted. Review each version.', '文案已改写，请逐条审核。'))
+            })
+          }
+        >
+          {adapt ? <Sparkles /> : <Check />}
+          {adapt ? t('Generate copy…', '生成文案…') : t('Add', '添加')}
+        </button>
+      }
+    >
+      <div className="form">
+        {adapt && (
           <small>
             {t(
-              'Start a 1-to-N Campaign to turn one source brief into native versions for Douyin, Xiaohongshu, Weixin, TikTok and manual exports.',
-              '创建一源多端企划，将一份主创意简报快速适配至抖音、小红书、微信公众号、TikTok 与手动导出渠道。'
+              'Generated copy replaces the text of the selected versions. Versions you edited yourself are excluded.',
+              '生成的文案将替换所选版本的文字。你手动编辑过的版本不在此列。'
             )}
           </small>
-        </article>
-      )}
+        )}
+        <Field label={label}>
+          <AccountMultiCombobox
+            accounts={choices}
+            values={picked}
+            onChange={setPicked}
+            onlineInstances={(browser?.instances ?? []).map((i) => i.id)}
+            isAutomated={accountAutomated}
+            ariaLabel={label}
+          />
+        </Field>
+        {adapt && (
+          <Field label={t('Writing engine', '写作引擎')}>
+            <Engines id={engine} pick={setEngine} />
+          </Field>
+        )}
+      </div>
+    </Drawer>
+  )
+}
 
-      {/* Right-side Drawers for Create Campaign, Edit Source Brief, Edit Variant, Stage Matrix */}
-      {drawer?.kind === 'create' && (
-        <Drawer
-          title={t('New 1-to-N Campaign', '新建一源多端企划')}
-          size="wide"
-          close={() => setDrawer(null)}
-          actions={
-            <button
-              type="button"
-              className="primary"
-              disabled={!newTitle.trim()}
-              onClick={() =>
-                run(async () => {
-                  const created = await call('campaign.create', {
-                    brand: brand(),
-                    title: newTitle.trim(),
-                    pillar: newPillar.trim(),
-                    sourceBrief: newBrief,
-                    sourceUrl: newSourceUrl,
-                    accountIds: selectedAccounts
-                  })
-                  setDrawer(null)
-                  await reload(created.id)
-                  notify(t('Campaign created', '企划已创建'))
+function VariantSheet({
+  campaign,
+  v,
+  defaultEngine,
+  close,
+  saved
+}: SheetProps & { campaign: Campaign; v: Variant; defaultEngine: string }) {
+  const engineReady = useEngineCheck()
+  const [title, setTitle] = useState(v.title)
+  const [body, setBody] = useState(v.body)
+  const [media, setMedia] = useState(v.assetIds)
+  const [mode, setMode] = useState<Mode>(v.mode)
+  const [engine, setEngine] = useState(v.engine || defaultEngine)
+  const [writer, setWriter] = useState(v.engine || defaultEngine)
+  const [time, setTime] = useState(toLocalInput(v.scheduledAt))
+  const [issues, setIssues] = useState(v.compliance.issues)
+  const [undo, setUndo] = useState<{ title: string; body: string } | null>(null)
+  const [generated, setGenerated] = useState<{ title: string; body: string } | null>(null)
+
+  useEffect(() => {
+    let live = true
+    const timer = setTimeout(() => {
+      call('campaign.check', { brand: brand(), accountId: v.accountId, title, body, assetIds: media })
+        .then((r) => live && setIssues(r.issues))
+        .catch(() => {})
+    }, 150)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [title, body, media])
+
+  const edited =
+    generated && generated.title === title && generated.body === body
+      ? false
+      : v.manuallyEdited || title !== v.title || body !== v.body
+
+  return (
+    <Drawer
+      title={t('Edit version', '编辑版本')}
+      size="wide"
+      close={close}
+      actions={
+        <button
+          type="button"
+          className="primary"
+          onClick={() =>
+            run(async () => {
+              saved(
+                await call('campaign.saveVariant', {
+                  brand: brand(),
+                  campaignId: campaign.id,
+                  accountId: v.accountId,
+                  expected: v.fingerprint,
+                  title: title.trim(),
+                  body: body.trim(),
+                  mode,
+                  engine: v.manualOnly ? '' : engine,
+                  scheduledAt: v.manualOnly ? null : fromLocalInput(time),
+                  assetIds: media,
+                  manuallyEdited: edited
                 })
-              }
-            >
-              <Check />
-              {t('Create campaign', '创建企划')}
-            </button>
+              )
+              notify(t('Version saved', '版本已保存'))
+            })
           }
         >
-          <div className="form">
-            <label>
-              {t('Campaign title', '企划标题')}
-              <input
-                value={newTitle}
-                placeholder={t('e.g. Q1 Cold-Brew Bottle Launch', '如：Q1 便携冷萃瓶发布')}
-                onChange={(e) => setNewTitle(e.target.value)}
-              />
-            </label>
-            <label>
-              {t('Content pillar', '内容栏目')}
-              <input value={newPillar} onChange={(e) => setNewPillar(e.target.value)} />
-            </label>
-            <label>
-              {t('Master source brief', '主创意简报')}
-              <textarea
-                rows={5}
-                value={newBrief}
-                placeholder={t(
-                  'Core angle, verified proof points, key message…',
-                  '输入核心角度、实测要点与关键信息…'
-                )}
-                onChange={(e) => setNewBrief(e.target.value)}
-              />
-            </label>
-            <label>
-              {t('Target accounts', '目标账号')}
-              <AccountMultiCombobox
-                accounts={accounts}
-                values={selectedAccounts}
-                onChange={setSelectedAccounts}
-                onlineInstances={onlineInstances}
-                isAutomated={accountAutomated}
-                ariaLabel={t('Target accounts in this campaign', '参与本企划的目标账号')}
-              />
-            </label>
-          </div>
-        </Drawer>
-      )}
-
-      {drawer?.kind === 'edit-source' && active && (
-        <Drawer
-          title={t(
-            `Edit source brief (v${active.sourceRevision})`,
-            `编辑主创意简报 (v${active.sourceRevision})`
-          )}
-          size="wide"
-          close={() => setDrawer(null)}
-          actions={
-            <button
-              type="button"
-              className="primary"
-              disabled={!sourceDraft.title.trim()}
-              onClick={() =>
-                run(async () => {
-                  const updated = await call('campaign.updateSource', {
-                    brand: brand(),
-                    id: active.id,
-                    expectedRevision: active.sourceRevision,
-                    title: sourceDraft.title.trim(),
-                    pillar: sourceDraft.pillar.trim(),
-                    sourceBrief: sourceDraft.brief
-                  })
-                  setDrawer(null)
-                  await reload(updated.id)
-                  notify(
-                    t(
-                      `Source updated to v${updated.sourceRevision}. Manual channel edits preserved.`,
-                      `主简报已更新至 v${updated.sourceRevision}，人工修改过的渠道版本已保留。`
-                    )
-                  )
-                })
-              }
-            >
-              <Check />
-              {t('Save source revision', '保存主简报新版本')}
-            </button>
-          }
-        >
-          <div className="form">
-            <label>
-              {t('Title', '标题')}
-              <input
-                value={sourceDraft.title}
-                onChange={(e) => setSourceDraft({ ...sourceDraft, title: e.target.value })}
-              />
-            </label>
-            <label>
-              {t('Content pillar', '内容栏目')}
-              <input
-                value={sourceDraft.pillar}
-                onChange={(e) => setSourceDraft({ ...sourceDraft, pillar: e.target.value })}
-              />
-            </label>
-            <label>
-              {t('Master source brief', '主文案与要点')}
-              <textarea
-                rows={7}
-                value={sourceDraft.brief}
-                onChange={(e) => setSourceDraft({ ...sourceDraft, brief: e.target.value })}
-              />
-            </label>
-          </div>
-        </Drawer>
-      )}
-
-      {drawer?.kind === 'edit-variant' && active && editingVariant && (
-        <Drawer
-          title={t('Edit channel variant', '编辑渠道适配版本')}
-          size="wide"
-          close={() => setDrawer(null)}
-          actions={
-            <>
-              {variantDraft.engine && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    run(async () => {
-                      const adapted = await call('campaign.adapt', {
-                        brand: brand(),
-                        campaignId: active.id,
-                        accountId: editingVariant.accountId,
-                        engine: variantDraft.engine
-                      })
-                      setVariantDraft({
-                        ...variantDraft,
-                        title: adapted.title,
-                        body: adapted.body
-                      })
-                      notify(
-                        t(
-                          'Native adaptation generated — review before saving',
-                          '已生成原生适配文案，请核对后保存'
-                        )
-                      )
-                    })
-                  }
-                >
-                  <Sparkles />
-                  {t('AI Adapt', 'AI 改写')}
-                </button>
-              )}
+          <Check />
+          {t('Save version', '保存版本')}
+        </button>
+      }
+    >
+      <div className="form queueComposer">
+        <div className="row">
+          <VariantAccount v={v} />
+        </div>
+        {v.sourceStale && (
+          <details className="campSource">
+            <summary>{t('Show the updated source brief', '查看更新后的主简报')}</summary>
+            <p className="campCopy scroll">{campaign.sourceBrief}</p>
+          </details>
+        )}
+        {campaign.sourceBrief.trim() && (
+          <Field label={t('Writing engine', '写作引擎')}>
+            <div className="row">
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <EngineCombobox
+                  value={writer}
+                  onChange={setWriter}
+                  ariaLabel={t('Writing engine', '写作引擎')}
+                />
+              </div>
               <button
                 type="button"
-                className="primary"
+                disabled={!engineReady(writer)}
                 onClick={() =>
                   run(async () => {
-                    await call('campaign.saveVariant', {
+                    const next = await call('campaign.adapt', {
                       brand: brand(),
-                      campaignId: active.id,
-                      accountId: editingVariant.accountId,
-                      title: variantDraft.title,
-                      body: variantDraft.body,
-                      mode: variantDraft.mode,
-                      engine: variantDraft.engine,
-                      manuallyEdited: true
+                      campaignId: campaign.id,
+                      accountId: v.accountId,
+                      engine: writer
                     })
-                    setDrawer(null)
-                    await reload(active.id)
-                    notify(t('Channel variant saved', '渠道版本已保存'))
+                    setUndo({ title, body })
+                    setGenerated({ title: next.title, body: next.body })
+                    setTitle(next.title)
+                    setBody(next.body)
                   })
                 }
               >
-                <Check />
-                {t('Save variant', '保存版本')}
+                <Sparkles />
+                {t('Adapt with AI…', 'AI 改写…')}
               </button>
-            </>
-          }
-        >
-          <div className="form">
-            <div className="row">
-              <AccountName
-                account={
-                  accounts.find((a) => a.id === editingVariant.accountId) ?? {
-                    id: editingVariant.accountId,
-                    platform: editingVariant.platform,
-                    label: editingVariant.accountLabel,
-                    handle: editingVariant.accountHandle
-                  }
-                }
-              />
+              {undo && (
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => {
+                    setTitle(undo.title)
+                    setBody(undo.body)
+                    setUndo(null)
+                  }}
+                >
+                  <Undo2 />
+                  {t('Undo', '撤销')}
+                </button>
+              )}
             </div>
-            <label>
-              {t('Channel title (when required)', '渠道标题（按平台要求）')}
-              <input
-                value={variantDraft.title}
-                onChange={(e) => setVariantDraft({ ...variantDraft, title: e.target.value })}
-              />
-            </label>
-            <label>
-              {t('Native channel copy', '渠道原生文案')}
-              <textarea
-                rows={7}
-                value={variantDraft.body}
-                onChange={(e) => setVariantDraft({ ...variantDraft, body: e.target.value })}
-              />
-            </label>
-            {!editingVariant.manualOnly && (
-              <>
-                <label>
-                  {t('Publishing engine', '发布引擎')}
-                  <EngineCombobox
-                    value={variantDraft.engine}
-                    onChange={(eng: string) => setVariantDraft({ ...variantDraft, engine: eng })}
-                  />
-                </label>
-                <label>
-                  {t('Delivery mode', '发布模式')}
-                  <select
-                    value={variantDraft.mode}
-                    onChange={(e) =>
-                      setVariantDraft({ ...variantDraft, mode: e.target.value as 'publish' | 'draft' })
-                    }
-                  >
-                    <option value="publish">{t('Publish publicly', '公开发布')}</option>
-                    <option value="draft">{t('Save as platform draft', '存草稿箱')}</option>
-                  </select>
-                </label>
-              </>
-            )}
-          </div>
-        </Drawer>
-      )}
-
-      {drawer?.kind === 'stage' && active && (
-        <Drawer
-          title={t('Stage compliant channels for DSphere Browser', '送审合规渠道至 DSphere 浏览器')}
-          close={() => setDrawer(null)}
-          actions={
-            <button
-              type="button"
-              className="primary"
-              disabled={!stageAccounts.length}
-              onClick={() =>
-                run(async () => {
-                  const staged = await call('campaign.stageBatch', {
-                    brand: brand(),
-                    campaignId: active.id,
-                    accountIds: stageAccounts,
-                    baseScheduledAt: staggerMinutes > 0 ? Date.now() + 5 * 60_000 : null,
-                    staggerMinutes
-                  })
-                  setDrawer(null)
-                  if (staged.staged.length > 0) {
-                    openQueueComposer({ accounts: staged.staged.map((s) => s.accountId) })
-                    notify(
-                      t(
-                        `Staged ${staged.staged.length} compliant channel(s) for DSphere review.`,
-                        `已备妥 ${staged.staged.length} 个合规渠道，请审核并批准。`
-                      )
-                    )
-                  }
-                })
-              }
-            >
-              <DS />
-              {t('Stage for DSphere review', '送审至 DSphere 队列')}
-            </button>
-          }
-        >
-          <div className="form">
-            <small className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
-              <DS />
-              <span>
-                {t(
-                  'Only compliant automated channels are staged. Final submission requires explicit per-post approval in DSphere Browser.',
-                  '仅合规且支持自动化的渠道会送审。最终发布仍需在 DSphere 浏览器中逐条确认批准。'
-                )}
-              </span>
-            </small>
-            <label>
-              {t('Compliant accounts to stage', '待送审合规账号')}
-              <AccountMultiCombobox
-                accounts={accounts.filter((a) =>
-                  active.variants.some(
-                    (v) => v.accountId === a.id && !v.manualOnly && v.compliance.passed && v.body.trim()
-                  )
-                )}
-                values={stageAccounts}
-                onChange={setStageAccounts}
-                onlineInstances={onlineInstances}
-                isAutomated={accountAutomated}
-                ariaLabel={t('Compliant accounts to stage', '待送审合规账号')}
-              />
-            </label>
-            <label>
-              {t('Matrix stagger interval (minutes)', '矩阵错峰间隔（分钟）')}
-              <input
-                type="number"
-                min={0}
-                max={1440}
-                value={staggerMinutes}
-                onChange={(e) => setStaggerMinutes(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </label>
-          </div>
-        </Drawer>
-      )}
-    </div>
+          </Field>
+        )}
+        {v.rules.title > 0 && (
+          <label>
+            <span className="row">
+              {t('Title', '标题')}
+              <span className="push" />
+              <Counter text={title} limit={v.rules.title} />
+            </span>
+            <input
+              name="variantTitle"
+              maxLength={240}
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+        )}
+        <label>
+          <span className="row">
+            {t('Text', '正文')}
+            <span className="push" />
+            <Counter text={body} limit={v.rules.limit} />
+          </span>
+          <textarea
+            name="variantBody"
+            rows={10}
+            maxLength={30000}
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+          />
+        </label>
+        <MediaPicker ids={media} onChange={setMedia} rules={v.rules} />
+        <div className="opsStack" aria-live="polite">
+          {issues.length ? (
+            <Issues
+              issues={issues}
+              rules={v.rules}
+              onReplace={(i) => {
+                setTitle(replacePhrase(title, i.phrase, i.replacement))
+                setBody(replacePhrase(body, i.phrase, i.replacement))
+              }}
+            />
+          ) : (
+            <div className="opsLintBar ok">{t('All checks passed', '全部检查通过')}</div>
+          )}
+        </div>
+        {!v.manualOnly && (
+          <section className="formSection campDelivery">
+            <ModePicker value={mode} onChange={setMode} draft={v.rules.draft} />
+            <div className="campPair">
+              <Field label={t('Publishing engine', '发布引擎')}>
+                <EngineCombobox
+                  value={engine}
+                  onChange={setEngine}
+                  placement="up"
+                  ariaLabel={t('Publishing engine', '发布引擎')}
+                />
+              </Field>
+              <Field label={t('Planned time (optional)', '计划时间（可选）')}>
+                <TimeInput value={time} onChange={setTime} label={t('Planned time', '计划时间')} />
+              </Field>
+            </div>
+          </section>
+        )}
+      </div>
+    </Drawer>
   )
 }

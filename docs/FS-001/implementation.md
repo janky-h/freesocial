@@ -212,3 +212,9 @@ The integrated build `921502bd5096` passed `pnpm build`, `pnpm lint`, `git diff 
 Implemented end to end across additive SQLite tables (`src/features/operations/schema.ts`), five explicitly registered feature modules (`playbook`, `campaigns`, `assets`, `triage`, `analytics` including posting slots and approval-gated operator playbooks), FAQ-grounded reply context in `src/features/social/replyDraft.ts`, and bilingual Light/Dark desktop views evolved directly on the shipped `ework` shell. See [FS-002 implementation record](../FS-002/implementation.md) and [FS-002 PRD](../FS-002/product.md).
 
 Local checks passed `pnpm typecheck`, `pnpm build`, `pnpm lint`, `git diff --check`, all 178 automated tests (`pnpm test`, including four new `tests/fs002-*.test.ts` suites), and isolated Electron desktop smoke verification (`pnpm smoke`). Live multi-platform DSphere Browser acceptance, Windows x64 execution, independent review and release remain pending.
+
+### FS-002 · Campaign publishing
+
+Queue post and content chat now create a campaign. Each account version carries its own media, passes media and Brand Playbook checks, and is published exactly as reviewed through `campaign.approve`, which shares validation and dispatch with `delivery.approve`. The campaign records each delivery and links to it in Publish Queue. The desktop UI no longer calls `delivery.approveBatch`. Defects, design and gaps are in [campaign publishing](../FS-002/campaign-publishing.md).
+
+Build `3c94184d0ec6` passed `pnpm build`, `pnpm lint`, `git diff --check`, all 189 tests in `pnpm exec tsx --test --test-concurrency=4 tests/*.test.ts` and `pnpm smoke`. Checks used simulated engine and DSphere responses. Live platform drafts and posts, Windows execution, independent review and release remain pending.

@@ -345,3 +345,30 @@ button.danger {
     filter: brightness(0.93);
   }
 }
+
+.confirmCard.reviewed,
+.confirmCard.reviewed + .confirmCard {
+  flex: none;
+}
+.confirmReviewed + .confirmReviewed {
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+}
+.confirmReviewed .confirmDetailRow {
+  grid-template-columns: 110px 1fr;
+  align-items: center;
+  padding: 5px 12px;
+}
+.confirmReviewed .confirmDetailValue .identity img.mark {
+  width: 15px;
+  height: 15px;
+}
+.confirmReviewedContent {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 2px 12px 10px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1014,7 +1014,7 @@ function ContentChatWorkspace({
             onClick={() => openQueueComposer({ sessionId: detail.session.id })}
           >
             <Send />
-            {t('Publish via DSphere…', '去发布…')}
+            {t('Prepare to publish…', '准备发布…')}
           </button>
         )}
       </div>

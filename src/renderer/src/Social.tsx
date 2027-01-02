@@ -331,6 +331,11 @@ export function JobCard({
           }
         />
       )}
+      {j.campaignTitle && (
+        <small>
+          {t('Campaign', '内容企划')} · {j.campaignTitle}
+        </small>
+      )}
       {live?.stage === 'waiting-auth' && (
         <small className="alert">
           {t(

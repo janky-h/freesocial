@@ -1,143 +1,72 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { operation, scope, id } from '../../main/runtime/core/operation'
-import { requireThat, transaction } from '../../main/runtime/core/storage'
-import { channelFor } from '../../shared/channels'
-import { lintContent, playbookContextSummary, readPlaybook, type ComplianceIssue } from '../playbook'
-import { engine } from '../social/engine'
+import { Issue, requireThat, transaction } from '../../main/runtime/core/storage'
+import type { Code } from '../../shared/types'
+import { readPlaybook } from '../playbook'
+import {
+  type PreparedDelivery,
+  prepareDelivery,
+  recordDelivery,
+  reviewTarget,
+  runDelivery
+} from '../social'
+import { engineId } from '../social/engine'
+import { approveAdaptation } from './adapt'
+import { readSource, storeMedia } from './source'
+import {
+  MAX_BODY,
+  MAX_TITLE,
+  PENDING,
+  accountFor,
+  assetRefs,
+  checkVariant,
+  insertCampaign,
+  insertVariant,
+  loadCampaign,
+  loadCampaigns,
+  releaseSnapshots,
+  snapshot,
+  type CampaignVariant
+} from './store'
 
-export type CampaignVariant = {
-  id: string
-  campaignId: string
-  accountId: string
-  platform: string
-  accountLabel: string
-  accountHandle: string
-  manualOnly: boolean
-  sourceRevisionAtEdit: number
-  sourceStale: boolean
-  title: string
-  body: string
-  mode: 'publish' | 'draft'
-  engine: string
-  scheduledAt: number | null
-  staggerMinutes: number
-  assetIds: string[]
-  manuallyEdited: boolean
-  lastDeliveryId: string
-  updatedAt: number
-  compliance: {
-    passed: boolean
-    blocking: number
-    warnings: number
-    issues: ComplianceIssue[]
-  }
+export type { CampaignItem, CampaignVariant } from './store'
+
+const mode = z.enum(['publish', 'draft'])
+const fingerprint = z.string().length(64)
+const assets = z.array(id).max(16)
+const accounts = z
+  .array(id)
+  .max(20)
+  .refine((list) => new Set(list).size === list.length)
+const defaults = {
+  mode: mode.default('publish'),
+  engine: z.string().max(120).default(''),
+  scheduledAt: z.number().int().positive().nullable().default(null)
 }
+const target = z.strictObject({
+  accountId: id,
+  fingerprint,
+  engine: engineId,
+  instance: z.string().min(1).max(180),
+  mode,
+  due: z.number().int().positive().nullable()
+})
 
-export type CampaignItem = {
-  id: string
-  brand: string
-  title: string
-  pillar: string
-  sourceBrief: string
-  sourceRevision: number
-  sourceUrl: string
-  sessionId: string
-  assetIds: string[]
-  createdAt: number
-  updatedAt: number
-  sourceCompliance: {
-    passed: boolean
-    blocking: number
-    warnings: number
-    issues: ComplianceIssue[]
-  }
-  variants: CampaignVariant[]
-}
-
-function parseJson<T>(raw: unknown, fallback: T): T {
-  try {
-    return JSON.parse(String(raw)) as T
-  } catch {
-    return fallback
-  }
-}
-
-function loadCampaigns(db: import('node:sqlite').DatabaseSync, brand: string): CampaignItem[] {
-  const playbook = readPlaybook(db, brand)
-  const camps = db
-    .prepare('SELECT * FROM campaigns WHERE brand=? ORDER BY updated_at DESC')
-    .all(brand) as Array<Record<string, unknown>>
-  const allVariants = db
-    .prepare(
-      `SELECT v.*, a.platform, a.label AS account_label, a.handle AS account_handle
-       FROM campaign_variants v
-       JOIN accounts a ON a.brand=v.brand AND a.id=v.account_id
-       WHERE v.brand=?
-       ORDER BY v.updated_at ASC`
-    )
-    .all(brand) as Array<Record<string, unknown>>
-
-  const byCampaign = new Map<string, Array<Record<string, unknown>>>()
-  for (const row of allVariants) {
-    const cid = String(row.campaign_id)
-    const list = byCampaign.get(cid) ?? []
-    list.push(row)
-    byCampaign.set(cid, list)
-  }
-
-  return camps.map((c) => {
-    const campId = String(c.id)
-    const sourceRevision = Number(c.source_revision)
-    const title = String(c.title)
-    const sourceBrief = String(c.source_brief)
-    const rows = byCampaign.get(campId) ?? []
-    const variants: CampaignVariant[] = rows.map((v) => {
-      const platform = String(v.platform)
-      const ch = channelFor(platform)
-      const manualOnly = !ch || !!ch.manual
-      const vTitle = String(v.title)
-      const vBody = String(v.body)
-      return {
-        id: String(v.id),
-        campaignId: campId,
-        accountId: String(v.account_id),
-        platform,
-        accountLabel: String(v.account_label),
-        accountHandle: String(v.account_handle),
-        manualOnly,
-        sourceRevisionAtEdit: Number(v.source_revision_at_edit),
-        sourceStale: Number(v.source_revision_at_edit) < sourceRevision,
-        title: vTitle,
-        body: vBody,
-        mode: v.mode === 'draft' ? 'draft' : 'publish',
-        engine: String(v.engine),
-        scheduledAt:
-          v.scheduled_at === null || v.scheduled_at === undefined ? null : Number(v.scheduled_at),
-        staggerMinutes: Number(v.stagger_minutes ?? 0),
-        assetIds: parseJson<string[]>(v.asset_ids_json, []),
-        manuallyEdited: Boolean(v.manually_edited),
-        lastDeliveryId: String(v.last_delivery_id ?? ''),
-        updatedAt: Number(v.updated_at),
-        compliance: lintContent(playbook, platform, vTitle, vBody)
-      }
-    })
-    return {
-      id: campId,
-      brand,
-      title,
-      pillar: String(c.pillar),
-      sourceBrief,
-      sourceRevision,
-      sourceUrl: String(c.source_url),
-      sessionId: String(c.session_id),
-      assetIds: parseJson<string[]>(c.asset_ids_json, []),
-      createdAt: Number(c.created_at),
-      updatedAt: Number(c.updated_at),
-      sourceCompliance: lintContent(playbook, '', title, sourceBrief),
-      variants
-    }
-  })
+function approvable(v: CampaignVariant | undefined, t: z.infer<typeof target>) {
+  requireThat(v, 'invalid')
+  requireThat(!v.manualOnly, 'unsupported')
+  requireThat(!v.locked, 'delivery-locked')
+  requireThat(v.fingerprint === t.fingerprint, 'stale')
+  const blocking = v.compliance.issues.filter((i) => i.severity === 'block')
+  requireThat(
+    !blocking.some((i) => i.category !== 'limit' && i.category !== 'media'),
+    'compliance-blocked'
+  )
+  requireThat(!blocking.length)
+  requireThat(!(t.mode === 'draft' && v.alreadyDrafted), 'duplicate')
+  requireThat(t.due === null || t.due > Date.now(), 'schedule-past')
+  return v
 }
 
 export const campaignOps = {
@@ -148,68 +77,119 @@ export const campaignOps = {
       ...scope,
       title: z.string().trim().min(1).max(160),
       pillar: z.string().trim().max(80).default(''),
-      sourceBrief: z.string().max(30000).default(''),
+      sourceBrief: z.string().max(MAX_BODY).default(''),
       sourceUrl: z.string().max(2048).default(''),
       sessionId: z.string().max(64).default(''),
-      assetIds: z.array(id).max(16).default([]),
-      accountIds: z.array(id).max(20).default([])
+      assetIds: assets.default([]),
+      accountIds: accounts.default([]),
+      ...defaults
     }),
     (c, input) => {
-      const now = Date.now()
-      const campId = randomUUID()
-      transaction(c.db, () => {
-        for (const assetId of input.assetIds) {
-          requireThat(
-            c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(input.brand, assetId),
-            'forbidden'
-          )
-        }
-        c.db
-          .prepare(
-            `INSERT INTO campaigns
-            (id, brand, title, pillar, source_brief, source_revision, source_url, session_id, asset_ids_json, created_at, updated_at)
-            VALUES (?,?,?,?,?,1,?,?,?,?,?)`
-          )
-          .run(
-            campId,
-            input.brand,
-            input.title,
-            input.pillar,
-            input.sourceBrief,
-            input.sourceUrl,
-            input.sessionId,
-            JSON.stringify(input.assetIds),
-            now,
-            now
-          )
-        for (const accountId of input.accountIds) {
-          const acc = c.db
-            .prepare('SELECT platform FROM accounts WHERE brand=? AND id=?')
-            .get(input.brand, accountId) as { platform: string } | undefined
-          requireThat(acc, 'forbidden')
-          const ch = channelFor(acc.platform)
-          const initialTitle = ch && ch.title > 0 ? input.title.slice(0, ch.title) : ''
-          const initialBody = input.sourceBrief.slice(0, ch ? ch.limit : 2000)
-          c.db
-            .prepare(
-              `INSERT INTO campaign_variants
-              (id, brand, campaign_id, account_id, source_revision_at_edit, title, body, mode, engine, scheduled_at, stagger_minutes, asset_ids_json, manually_edited, last_delivery_id, updated_at)
-              VALUES (?,?,?,?,1,?,?,'publish','',NULL,0,?,0,'',?)`
-            )
-            .run(
-              randomUUID(),
-              input.brand,
-              campId,
-              accountId,
-              initialTitle,
-              initialBody,
-              JSON.stringify(input.assetIds),
-              now
-            )
-        }
+      const campId = transaction(c.db, () => {
+        const media = assetRefs(c.db, input.brand, input.assetIds)
+        const campaignId = insertCampaign(c.db, input)
+        for (const accountId of input.accountIds)
+          insertVariant(c.db, {
+            ...input,
+            campaignId,
+            accountId,
+            sourceRevision: 1,
+            body: input.sourceBrief,
+            assets: media
+          })
+        return campaignId
       })
       c.changed()
-      return loadCampaigns(c.db, input.brand).find((x) => x.id === campId)!
+      return loadCampaign(c.db, input.brand, campId)
+    }
+  ),
+
+  // Local only: copies chat content into a campaign for review.
+  'campaign.createFromSession': operation(
+    z.strictObject({
+      ...scope,
+      sessionId: id,
+      artifactIds: z.array(z.string().min(1).max(120)).min(1).max(40).optional(),
+      targets: z
+        .array(z.strictObject({ accountId: id, coverId: id.optional() }))
+        .min(1)
+        .max(20)
+        .refine((list) => new Set(list.map((t) => t.accountId)).size === list.length),
+      ...defaults
+    }),
+    async (c, input) => {
+      const { brand } = input
+      for (const t of input.targets) accountFor(c.db, brand, t.accountId)
+      const source = await readSource(
+        c,
+        brand,
+        input.sessionId,
+        input.artifactIds,
+        input.targets.flatMap((t) => (t.coverId ? [t.coverId] : []))
+      )
+      c.signal.throwIfAborted()
+      requireThat(c.active === brand, 'forbidden')
+      const campId = transaction(c.db, () => {
+        const stored = source.media.map((m) => storeMedia(c.db, brand, m))
+        const media = stored.filter((m, i) => stored.findIndex((x) => x.id === m.id) === i)
+        const covers = new Map([...source.covers].map(([k, m]) => [k, storeMedia(c.db, brand, m)]))
+        const campaignId = insertCampaign(c.db, {
+          brand,
+          title: source.title,
+          sourceBrief: source.brief,
+          sessionId: input.sessionId,
+          assetIds: [...new Set([...media, ...covers.values()].map((m) => m.id))].slice(0, 16)
+        })
+        for (const t of input.targets) {
+          const { rules } = accountFor(c.db, brand, t.accountId)
+          insertVariant(c.db, {
+            brand,
+            campaignId,
+            accountId: t.accountId,
+            sourceRevision: 1,
+            title: source.heading || source.title,
+            body: rules.title ? source.body : source.fullBody,
+            assets: media,
+            cover: t.coverId ? covers.get(t.coverId) : undefined,
+            mode: input.mode,
+            engine: input.engine,
+            scheduledAt: input.scheduledAt
+          })
+        }
+        return campaignId
+      })
+      c.changed()
+      return loadCampaign(c.db, brand, campId)
+    }
+  ),
+
+  'campaign.addAccounts': operation(
+    z.strictObject({ ...scope, campaignId: id, accountIds: accounts, engine: defaults.engine }),
+    (c, { brand, campaignId, accountIds, engine }) => {
+      transaction(c.db, () => {
+        const camp = loadCampaign(c.db, brand, campaignId)
+        requireThat(camp.variants.length + accountIds.length <= 20, 'size')
+        const media = assetRefs(c.db, brand, camp.assetIds)
+        for (const accountId of accountIds) {
+          requireThat(!camp.variants.some((v) => v.accountId === accountId), 'duplicate')
+          insertVariant(c.db, {
+            brand,
+            campaignId,
+            accountId,
+            sourceRevision: camp.sourceRevision,
+            title: camp.title,
+            // A chat transcript is source material for adaptation, so it is not prefilled as copy.
+            body: camp.sessionId ? '' : camp.sourceBrief,
+            assets: media,
+            engine
+          })
+        }
+        c.db
+          .prepare('UPDATE campaigns SET updated_at=? WHERE brand=? AND id=?')
+          .run(Date.now(), brand, campaignId)
+      })
+      c.changed()
+      return loadCampaign(c.db, brand, campaignId)
     }
   ),
 
@@ -220,26 +200,15 @@ export const campaignOps = {
       expectedRevision: z.number().int().positive(),
       title: z.string().trim().min(1).max(160),
       pillar: z.string().trim().max(80),
-      sourceBrief: z.string().max(30000),
-      assetIds: z.array(id).max(16).optional()
+      sourceBrief: z.string().max(MAX_BODY),
+      assetIds: assets.optional()
     }),
     (c, input) => {
-      const now = Date.now()
       transaction(c.db, () => {
-        const row = c.db
-          .prepare('SELECT source_revision, asset_ids_json FROM campaigns WHERE brand=? AND id=?')
-          .get(input.brand, input.id) as { source_revision: number; asset_ids_json: string } | undefined
-        requireThat(row, 'forbidden')
-        requireThat(Number(row.source_revision) === input.expectedRevision, 'stale')
-        if (input.assetIds) {
-          for (const assetId of input.assetIds) {
-            requireThat(
-              c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(input.brand, assetId),
-              'forbidden'
-            )
-          }
-        }
-        // Increment source_revision. Never overwrite manually edited child variants!
+        const camp = loadCampaign(c.db, input.brand, input.id)
+        requireThat(camp.sourceRevision === input.expectedRevision, 'stale')
+        if (input.assetIds) assetRefs(c.db, input.brand, input.assetIds)
+        // Versions are never overwritten. They are flagged as based on an older source.
         c.db
           .prepare(
             `UPDATE campaigns
@@ -251,14 +220,35 @@ export const campaignOps = {
             input.title,
             input.pillar,
             input.sourceBrief,
-            input.assetIds ? JSON.stringify(input.assetIds) : row.asset_ids_json,
-            now,
+            JSON.stringify(input.assetIds ?? camp.assetIds),
+            Date.now(),
             input.brand,
             input.id
           )
       })
       c.changed()
-      return loadCampaigns(c.db, input.brand).find((x) => x.id === input.id)!
+      return loadCampaign(c.db, input.brand, input.id)
+    }
+  ),
+
+  'campaign.check': operation(
+    z.strictObject({
+      ...scope,
+      accountId: id,
+      title: z.string().max(MAX_TITLE),
+      body: z.string().max(MAX_BODY),
+      assetIds: assets
+    }),
+    (c, { brand, accountId, title, body, assetIds }) => {
+      const acc = accountFor(c.db, brand, accountId)
+      return checkVariant(
+        readPlaybook(c.db, brand),
+        acc.platform,
+        acc.rules,
+        title,
+        body,
+        assetRefs(c.db, brand, assetIds).map((a) => a.mime)
+      )
     }
   ),
 
@@ -267,197 +257,163 @@ export const campaignOps = {
       ...scope,
       campaignId: id,
       accountId: id,
-      title: z.string().max(240),
-      body: z.string().max(30000),
-      mode: z.enum(['publish', 'draft']).default('publish'),
+      expected: fingerprint.optional(),
+      title: z.string().max(MAX_TITLE),
+      body: z.string().max(MAX_BODY),
+      mode: mode.default('publish'),
       engine: z.string().max(120).default(''),
       scheduledAt: z.number().int().positive().nullable().optional(),
       staggerMinutes: z.number().int().min(0).max(1440).default(0),
-      assetIds: z.array(id).max(16).optional(),
+      assetIds: assets.optional(),
       manuallyEdited: z.boolean().default(true)
     }),
     (c, input) => {
       const now = Date.now()
       transaction(c.db, () => {
-        const camp = c.db
-          .prepare('SELECT source_revision, asset_ids_json FROM campaigns WHERE brand=? AND id=?')
-          .get(input.brand, input.campaignId) as
-          { source_revision: number; asset_ids_json: string } | undefined
-        requireThat(camp, 'forbidden')
-        const acc = c.db
-          .prepare('SELECT id FROM accounts WHERE brand=? AND id=?')
-          .get(input.brand, input.accountId)
-        requireThat(acc, 'forbidden')
-        if (input.assetIds) {
-          for (const assetId of input.assetIds) {
-            requireThat(
-              c.db.prepare('SELECT 1 FROM assets WHERE brand=? AND id=?').get(input.brand, assetId),
-              'forbidden'
-            )
-          }
-        }
-        const existing = c.db
-          .prepare(
-            'SELECT id, asset_ids_json, scheduled_at FROM campaign_variants WHERE brand=? AND campaign_id=? AND account_id=?'
-          )
-          .get(input.brand, input.campaignId, input.accountId) as
-          { id: string; asset_ids_json: string; scheduled_at: number | null } | undefined
-        const assetsJson = input.assetIds
-          ? JSON.stringify(input.assetIds)
-          : existing
-            ? existing.asset_ids_json
-            : camp.asset_ids_json
+        const camp = loadCampaign(c.db, input.brand, input.campaignId)
+        const { rules } = accountFor(c.db, input.brand, input.accountId)
+        const existing = camp.variants.find((v) => v.accountId === input.accountId)
+        if (input.expected) requireThat(existing?.fingerprint === input.expected, 'stale')
+        requireThat(!existing?.locked, 'delivery-locked')
+        const media = assetRefs(
+          c.db,
+          input.brand,
+          input.assetIds ?? existing?.assetIds ?? camp.assetIds
+        ).map((a) => a.id)
         const sched =
-          input.scheduledAt === undefined ? (existing ? existing.scheduled_at : null) : input.scheduledAt
-        if (existing) {
-          c.db
-            .prepare(
-              `UPDATE campaign_variants
-               SET source_revision_at_edit=?, title=?, body=?, mode=?, engine=?,
-                   scheduled_at=?, stagger_minutes=?, asset_ids_json=?, manually_edited=?, updated_at=?
-               WHERE brand=? AND id=?`
-            )
-            .run(
-              Number(camp.source_revision),
-              input.title,
-              input.body,
-              input.mode,
-              input.engine,
-              sched,
-              input.staggerMinutes,
-              assetsJson,
-              Number(input.manuallyEdited),
-              now,
-              input.brand,
-              existing.id
-            )
-        } else {
-          c.db
-            .prepare(
-              `INSERT INTO campaign_variants
-              (id, brand, campaign_id, account_id, source_revision_at_edit, title, body, mode, engine, scheduled_at, stagger_minutes, asset_ids_json, manually_edited, last_delivery_id, updated_at)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'',?)`
-            )
-            .run(
-              randomUUID(),
-              input.brand,
-              input.campaignId,
-              input.accountId,
-              Number(camp.source_revision),
-              input.title,
-              input.body,
-              input.mode,
-              input.engine,
-              sched,
-              input.staggerMinutes,
-              assetsJson,
-              Number(input.manuallyEdited),
-              now
-            )
-        }
+          input.scheduledAt === undefined ? (existing?.scheduledAt ?? null) : input.scheduledAt
+        c.db
+          .prepare(
+            `INSERT INTO campaign_variants
+            (id, brand, campaign_id, account_id, source_revision_at_edit, title, body, mode, engine, scheduled_at, stagger_minutes, asset_ids_json, manually_edited, last_delivery_id, updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'',?)
+            ON CONFLICT(brand, campaign_id, account_id) DO UPDATE SET
+              source_revision_at_edit=excluded.source_revision_at_edit, title=excluded.title,
+              body=excluded.body, mode=excluded.mode, engine=excluded.engine,
+              scheduled_at=excluded.scheduled_at, stagger_minutes=excluded.stagger_minutes,
+              asset_ids_json=excluded.asset_ids_json, manually_edited=excluded.manually_edited,
+              updated_at=excluded.updated_at`
+          )
+          .run(
+            existing?.id ?? randomUUID(),
+            input.brand,
+            input.campaignId,
+            input.accountId,
+            camp.sourceRevision,
+            rules.title ? input.title : '',
+            input.body,
+            input.mode === 'draft' && rules.draft ? 'draft' : 'publish',
+            input.engine,
+            sched,
+            input.staggerMinutes,
+            JSON.stringify(media),
+            Number(input.manuallyEdited),
+            now
+          )
         c.db
           .prepare('UPDATE campaigns SET updated_at=? WHERE brand=? AND id=?')
           .run(now, input.brand, input.campaignId)
       })
       c.changed()
-      return loadCampaigns(c.db, input.brand).find((x) => x.id === input.campaignId)!
+      return loadCampaign(c.db, input.brand, input.campaignId)
     }
   ),
 
   'campaign.delete': operation(z.strictObject({ ...scope, id }), (c, { brand, id: campId }) => {
-    const exists = c.db.prepare('SELECT 1 FROM campaigns WHERE brand=? AND id=?').get(brand, campId)
-    requireThat(exists, 'forbidden')
-    c.db.prepare('DELETE FROM campaigns WHERE brand=? AND id=?').run(brand, campId)
+    transaction(c.db, () => {
+      const camp = loadCampaign(c.db, brand, campId)
+      requireThat(
+        !camp.variants.some((v) => v.delivery && PENDING.includes(v.delivery.state)),
+        'delivery-locked'
+      )
+      releaseSnapshots(c.db, brand, campId)
+      c.db.prepare('DELETE FROM campaigns WHERE brand=? AND id=?').run(brand, campId)
+    })
     c.changed()
     return { deleted: campId }
   }),
 
-  // AI-assisted 1-to-N native adaptation (never opens browser, never publishes, requires approval).
+  // Returns a proposal for the editor. Nothing is saved or published.
   'campaign.adapt': operation(
-    z.strictObject({
-      ...scope,
-      campaignId: id,
-      accountId: id,
-      engine: z.string().min(1).max(120)
-    }),
-    async (c, { brand, campaignId, accountId, engine: engineKey }) => {
-      const camp = loadCampaigns(c.db, brand).find((x) => x.id === campaignId)
-      requireThat(camp, 'forbidden')
-      const acc = c.db
-        .prepare('SELECT id, platform, label, handle FROM accounts WHERE brand=? AND id=?')
-        .get(brand, accountId) as
-        { id: string; platform: string; label: string; handle: string } | undefined
-      requireThat(acc, 'forbidden')
-      const playbook = readPlaybook(c.db, brand)
-      const ch = channelFor(acc.platform)
-      const selected = await engine(c, brand, engineKey)
-      const contextText = playbookContextSummary(playbook)
-
-      requireThat(
-        await c.ports.approve({
-          purpose: 'reply-draft',
-          platform: acc.platform,
-          target: acc.label,
-          engine: selected.destination,
-          engineKey,
-          destination: selected.destination,
-          description: `Adapt campaign "${camp.title}" for ${acc.label} (${acc.platform}) using Brand Playbook v${playbook.revision}`,
-          summary: {
-            source: camp.sourceBrief.slice(0, 600),
-            preview: contextText.slice(0, 600)
-          }
-        }),
-        'canceled'
-      )
-
-      const prompt = [
-        `Adapt the campaign brief below into a native post for platform "${acc.platform}" (account "${acc.label}").`,
-        ch && ch.title > 0
-          ? `Title max ${ch.title} chars. Body max ${ch.limit} chars.`
-          : `No separate title required (return empty title). Body max ${ch ? ch.limit : 1000} chars.`,
-        'Follow the Brand Playbook strictly and never include forbidden terms.',
-        'Return valid JSON only: {"title":"...","body":"..."}. No markdown fences.',
-        JSON.stringify({
-          playbook: contextText,
-          campaignTitle: camp.title,
-          pillar: camp.pillar,
-          sourceBrief: camp.sourceBrief
-        })
-      ].join('\n')
-
-      const raw = (await selected.ask(prompt)).trim()
-      let title = ch && ch.title > 0 ? camp.title.slice(0, ch.title) : ''
-      let body = raw
-      try {
-        const cleaned = raw.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')
-        const parsed = JSON.parse(cleaned) as { title?: unknown; body?: unknown }
-        if (typeof parsed.title === 'string') title = parsed.title.trim()
-        if (typeof parsed.body === 'string' && parsed.body.trim()) body = parsed.body.trim()
-      } catch {
-        // Fallback to plain text body if model returned prose
+    z.strictObject({ ...scope, campaignId: id, accountId: id, engine: engineId }),
+    async (c, { brand, campaignId, accountId, engine }) => {
+      const camp = loadCampaign(c.db, brand, campaignId)
+      const acc = accountFor(c.db, brand, accountId)
+      const existing = camp.variants.find((v) => v.accountId === accountId)
+      requireThat(!existing?.locked, 'delivery-locked')
+      const writer = await approveAdaptation(c, camp, [acc], engine)
+      const { title, body } = await writer.write(acc)
+      const mimes = assetRefs(c.db, brand, existing?.assetIds ?? []).map((a) => a.mime)
+      return {
+        title,
+        body,
+        compliance: checkVariant(readPlaybook(c.db, brand), acc.platform, acc.rules, title, body, mimes)
       }
-      if (ch && ch.title > 0) title = title.slice(0, ch.title)
-      if (ch) body = body.slice(0, ch.limit)
-      const lint = lintContent(playbook, acc.platform, title, body)
-      return { title, body, compliance: lint }
     }
   ),
 
-  // Validates compliance + manual-only exclusion + creates immutable draft revisions ready for
-  // existing `delivery.approveBatch` (enforcing DSphere + selected-engine invariant) OR manual export.
+  // Saves proposals only into versions the operator has not edited.
+  'campaign.adaptAll': operation(
+    z.strictObject({
+      ...scope,
+      campaignId: id,
+      accountIds: accounts.refine((list) => list.length > 0),
+      engine: engineId
+    }),
+    async (c, { brand, campaignId, accountIds, engine }) => {
+      const camp = loadCampaign(c.db, brand, campaignId)
+      const chosen = accountIds.map((accountId) => {
+        const v = camp.variants.find((x) => x.accountId === accountId)
+        requireThat(v, 'invalid')
+        requireThat(!v.locked, 'delivery-locked')
+        requireThat(!v.manuallyEdited, 'stale')
+        return { v, acc: accountFor(c.db, brand, accountId) }
+      })
+      const writer = await approveAdaptation(
+        c,
+        camp,
+        chosen.map((x) => x.acc),
+        engine
+      )
+      const adapted: string[] = []
+      const failed: Array<{ accountId: string; error: Code }> = []
+      for (const { v, acc } of chosen) {
+        try {
+          const copy = await writer.write(acc)
+          transaction(c.db, () => {
+            const now = loadCampaign(c.db, brand, campaignId).variants.find((x) => x.id === v.id)
+            requireThat(
+              now && !now.locked && !now.manuallyEdited && now.fingerprint === v.fingerprint,
+              'stale'
+            )
+            c.db
+              .prepare(
+                'UPDATE campaign_variants SET title=?, body=?, source_revision_at_edit=?, updated_at=? WHERE brand=? AND id=?'
+              )
+              .run(copy.title, copy.body, camp.sourceRevision, Date.now(), brand, v.id)
+          })
+          adapted.push(v.accountId)
+          c.changed()
+        } catch (e) {
+          c.signal.throwIfAborted()
+          failed.push({ accountId: v.accountId, error: e instanceof Issue ? e.code : 'connection' })
+        }
+      }
+      return { adapted, failed, campaign: loadCampaign(c.db, brand, campaignId) }
+    },
+    { timeoutMs: 15 * 60_000 }
+  ),
+
+  // Saves immutable revisions, used for manual export. Never creates a delivery.
   'campaign.stageBatch': operation(
     z.strictObject({
       ...scope,
       campaignId: id,
-      accountIds: z.array(id).min(1).max(20),
+      accountIds: accounts.refine((list) => list.length > 0),
       baseScheduledAt: z.number().int().positive().nullable().default(null),
       staggerMinutes: z.number().int().min(0).max(1440).default(0)
     }),
     (c, { brand, campaignId, accountIds, baseScheduledAt, staggerMinutes }) => {
-      const camp = loadCampaigns(c.db, brand).find((x) => x.id === campaignId)
-      requireThat(camp, 'forbidden')
-      const now = Date.now()
-
       const staged: Array<{
         accountId: string
         platform: string
@@ -471,65 +427,39 @@ export const campaignOps = {
         scheduledAt: number | null
         assetIds: string[]
       }> = []
-
       const blocked: Array<{ accountId: string; platform: string; reason: string }> = []
 
       transaction(c.db, () => {
+        const camp = loadCampaign(c.db, brand, campaignId)
         let automatedIndex = 0
         for (const accountId of accountIds) {
           const variant = camp.variants.find((v) => v.accountId === accountId)
           requireThat(variant, 'invalid')
-
-          // Deterministic pre-flight compliance gate: block approval if forbidden terms/limits fail
+          const { platform } = variant
+          if (variant.locked) {
+            blocked.push({ accountId, platform, reason: 'delivery-locked' })
+            continue
+          }
           if (!variant.compliance.passed) {
-            blocked.push({
-              accountId,
-              platform: variant.platform,
-              reason:
-                variant.compliance.issues.find((i) => i.severity === 'block')?.message || 'compliance'
-            })
+            const first = variant.compliance.issues.find((i) => i.severity === 'block')
+            blocked.push({ accountId, platform, reason: first?.message || 'compliance' })
             continue
           }
-          if (!variant.body.trim()) {
-            blocked.push({ accountId, platform: variant.platform, reason: 'empty' })
-            continue
-          }
-
-          const docId = randomUUID()
-          c.db
-            .prepare('INSERT INTO documents(id, brand, source, account) VALUES(?,?,NULL,?)')
-            .run(docId, brand, accountId)
-          c.db
-            .prepare(
-              'INSERT INTO revisions(brand, id, revision, title, body, updated, attachments, reminder) VALUES(?,?,1,?,?,?,?,?)'
-            )
-            .run(
-              brand,
-              docId,
-              variant.title,
-              variant.body,
-              now,
-              JSON.stringify(variant.assetIds),
-              variant.scheduledAt
-            )
-
-          const computedSchedule = variant.manualOnly
+          const scheduledAt = variant.manualOnly
             ? null
             : (variant.scheduledAt ??
               (baseScheduledAt ? baseScheduledAt + automatedIndex * staggerMinutes * 60_000 : null))
           if (!variant.manualOnly) automatedIndex += 1
-
           staged.push({
             accountId,
-            platform: variant.platform,
+            platform,
             manualOnly: variant.manualOnly,
-            docId,
-            revision: 1,
+            ...snapshot(c.db, brand, variant),
             title: variant.title,
             body: variant.body,
             mode: variant.mode,
             engine: variant.engine,
-            scheduledAt: computedSchedule,
+            scheduledAt,
             assetIds: variant.assetIds
           })
         }
@@ -537,5 +467,90 @@ export const campaignOps = {
       c.changed()
       return { staged, blocked }
     }
+  ),
+
+  'campaign.approve': operation(
+    z.strictObject({
+      ...scope,
+      campaignId: id,
+      audience: z.literal('public'),
+      permitted: z.literal(true),
+      targets: z
+        .array(target)
+        .min(1)
+        .max(20)
+        .refine((list) => new Set(list.map((t) => t.accountId)).size === list.length)
+    }),
+    async (c, { brand, campaignId, targets }) => {
+      const find = (t: z.infer<typeof target>, camp = loadCampaign(c.db, brand, campaignId)) =>
+        approvable(
+          camp.variants.find((v) => v.accountId === t.accountId),
+          t
+        )
+      const camp = loadCampaign(c.db, brand, campaignId)
+      const prepared: Array<{ t: z.infer<typeof target>; d: PreparedDelivery }> = []
+      for (const t of targets) {
+        const v = find(t, camp)
+        prepared.push({
+          t,
+          d: await prepareDelivery(c, brand, {
+            account: t.accountId,
+            engine: t.engine,
+            instance: t.instance,
+            mode: t.mode,
+            due: t.due,
+            title: v.title,
+            body: v.body,
+            attachments: v.assetIds
+          })
+        })
+      }
+      const review = prepared.map(({ d }) => reviewTarget(c, brand, d))
+      requireThat(
+        await c.ports.approve({
+          purpose: targets.every((t) => t.mode === 'draft') ? 'draft' : 'publish',
+          platform: review[0].platform,
+          engine: prepared.map(({ d }) => d.e.destination).join(', '),
+          engineKey: prepared.map(({ d }) => d.e.key).join(', '),
+          target: review.map((r) => r.label).join(', '),
+          destination: prepared.map(({ d }) => d.site.url).join('\n'),
+          description: review.map((r) => `${r.label}\n${r.review!.content}`).join('\n\n'),
+          summary: { source: camp.title, targets: review }
+        }),
+        'canceled'
+      )
+      c.signal.throwIfAborted()
+      requireThat(c.active === brand, 'forbidden')
+      const created = Date.now()
+      const jobs = transaction(c.db, () => {
+        const latest = loadCampaign(c.db, brand, campaignId)
+        const recorded = prepared.map(({ t, d }) => {
+          const v = find(t, latest)
+          const { docId, revision } = snapshot(c.db, brand, v, true)
+          const deliveryId = recordDelivery(c, brand, d, docId, revision, created)
+          c.db
+            .prepare(
+              'UPDATE campaign_variants SET last_delivery_id=?, engine=?, mode=?, scheduled_at=?, updated_at=? WHERE brand=? AND id=?'
+            )
+            .run(deliveryId, t.engine, t.mode, t.due, created, brand, v.id)
+          return { id: deliveryId, account: t.accountId, immediate: t.due === null }
+        })
+        c.db
+          .prepare('UPDATE campaigns SET updated_at=? WHERE brand=? AND id=?')
+          .run(created, brand, campaignId)
+        return recorded
+      })
+      c.changed()
+      const outcomes = await Promise.all(
+        jobs.map((j) =>
+          j.immediate
+            ? runDelivery(c, brand, j.id, true)
+            : { id: j.id, account: j.account, state: 'scheduled' }
+        )
+      )
+      c.changed()
+      return { jobs: outcomes }
+    },
+    { timeoutMs: 30 * 60_000 }
   )
 }

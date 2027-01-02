@@ -107,6 +107,10 @@ export type Code =
   | 'reply-unavailable'
   | 'post-metrics-unavailable'
   | 'agent-unavailable'
+  | 'compliance-blocked'
+  | 'adapt-invalid'
+  | 'delivery-locked'
+  | 'schedule-past'
   | 'denied'
   | 'needs-auth'
   | 'unsupported'
@@ -142,12 +146,15 @@ export type ConfirmDetail = {
   tool?: string
   model?: string
   provider?: string
+  browser?: boolean
 }
 export type ConfirmTarget = {
   label: string
   platform: string
   badge?: string
   meta?: string
+  content?: string
+  details?: ConfirmDetail[]
 }
 export type ConfirmPrompt = {
   title: string

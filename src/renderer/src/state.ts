@@ -48,6 +48,19 @@ const messages: Record<Code, [string, string]> = {
     'The local agent did not return a reply. Check its installation, sign-in and key requirements in Agents & models.',
     '本地智能体未返回回复。请在“智能体与模型”中查看安装、登录及密钥要求。'
   ],
+  'compliance-blocked': [
+    'A Brand Playbook rule blocks this copy. Edit the flagged wording and try again.',
+    '品牌大脑规则阻止了这段文案。请修改被标记的内容后重试。'
+  ],
+  'adapt-invalid': [
+    'The engine did not return usable copy. Your text is unchanged. Try again or edit it yourself.',
+    '引擎未返回可用文案，原有内容未改动。请重试或手动编辑。'
+  ],
+  'delivery-locked': [
+    'This post is already queued, unconfirmed or published. Check it in Publish Queue.',
+    '这条内容已在队列中、结果待核实或已发布。请在发布队列中查看。'
+  ],
+  'schedule-past': ['Choose a time in the future.', '请选择将来的时间。'],
   'listing-open-unknown': [
     'DSphere lost the account listing while opening it. No new count was saved. Check for an open listing tab and retry when DSphere is stable.',
     '打开账号作品列表时 DSphere 连接中断。未保存新数据。请检查已打开的列表标签页，待连接稳定后重试。'
@@ -134,6 +147,8 @@ export const state = create<{
   page: Page
   contentTab: ContentTab
   campaignPrefill: CampaignPrefill | null
+  campaignFocus: string
+  jobFocus: string
   accountCenterId: string
   selectedPost?: { account: string; key: string }
   engineTab: 'local' | 'providers'
@@ -155,6 +170,8 @@ export const state = create<{
   page: 'dashboard',
   contentTab: 'chats',
   campaignPrefill: null,
+  campaignFocus: '',
+  jobFocus: '',
   accountCenterId: '',
   engineTab: 'local',
   busy: false,
@@ -268,6 +285,19 @@ export function openCampaignFromIdea(prefill: CampaignPrefill) {
     selectedPost: undefined
   })
 }
+export function openCampaign(id: string) {
+  set({
+    page: 'content',
+    contentTab: 'campaigns',
+    campaignFocus: id,
+    queueDraft: emptyQueueDraft(),
+    accountCenterId: '',
+    selectedPost: undefined
+  })
+}
+export function openJob(id: string) {
+  set({ page: 'queue', jobFocus: id, accountCenterId: '', selectedPost: undefined })
+}
 export function openAccountCenter(id: string) {
   set({ page: 'accounts', accountCenterId: id })
 }
@@ -312,6 +342,8 @@ export function changeBrand(
       selectedPost: undefined,
       profile: data.automationBinding?.engine || '',
       queueDraft: emptyQueueDraft(),
+      campaignFocus: '',
+      jobFocus: '',
       socialTick: get().socialTick + 1
     })
   })

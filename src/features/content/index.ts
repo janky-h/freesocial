@@ -771,6 +771,22 @@ export async function stageSessionMedia(
   return assetIds
 }
 
+// Reads one session file or cover for reuse in the workspace library.
+export async function readSessionMedia(file: { path: string; mime: string; name: string }) {
+  if (!PUBLISHABLE_MEDIA_MIMES.has(file.mime)) return null
+  const info = await stat(file.path).catch(() => null)
+  if (!info?.isFile() || info.size <= 0 || info.size > MAX_FILE_BYTES) return null
+  const bytes = await readFile(file.path).catch(() => null)
+  return bytes && bytes.length === info.size ? { name: file.name, mime: file.mime, bytes } : null
+}
+
+export async function readSessionCopy(file: SessionFile) {
+  if (!/\.(?:md|markdown|mdx|txt)$/i.test(file.name)) return ''
+  const info = await stat(file.path).catch(() => null)
+  if (!info?.isFile() || info.size > MAX_TEXT_PREVIEW_BYTES) return ''
+  return ((await readFile(file.path, 'utf8').catch(() => '')) || '').trim()
+}
+
 async function ensureSessionRow(
   c: Context,
   brand: string,

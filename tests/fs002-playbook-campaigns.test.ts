@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fixture } from './support'
@@ -126,10 +126,15 @@ test('FS-002 Campaigns 1-to-N preserves manual edits on source update, blocks no
     engine: 'codex',
     manuallyEdited: true
   })
+  const clip = join(f.dir, 'clip.mp4')
+  writeFileSync(clip, Buffer.from('00000018667479706d70343200000000', 'hex'))
+  f.ports.selectMedia = async () => clip
+  const video = (await f.call('media.import', { brand }))!
   await f.call('campaign.saveVariant', {
     brand,
     campaignId: created.id,
     accountId: douyin.id,
+    assetIds: [video.id],
     title: '',
     body: '38秒码头实测12小时保冷',
     mode: 'publish',

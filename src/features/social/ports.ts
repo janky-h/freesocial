@@ -41,12 +41,20 @@ export type ApprovalTarget = {
   platform: string
   mode?: 'publish' | 'draft'
   schedule?: string
+  review?: {
+    content: string
+    media: string[]
+    engine: string
+    engineKey: string
+    model?: { model: string; provider: string }
+    instance: string
+  }
 }
 export type Approval = {
   commentAuthor?: string
   postSource?: 'published' | 'listing' | 'excerpt'
   model?: { model: string; provider: string }
-  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply' | 'reply-draft'
+  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply' | 'reply-draft' | 'adapt'
   target: string
   destination: string
   description: string

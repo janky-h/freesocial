@@ -817,3 +817,152 @@ button.bpRuleAddChip {
   max-height: 360px;
   overflow: auto;
 }
+
+/* Campaign publishing */
+.campWrap {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.campSelect {
+  width: 260px;
+  max-width: 100%;
+}
+.campGrid {
+  align-items: start;
+}
+.campGrid .opsVariantCard {
+  min-width: 0;
+}
+.campHeading {
+  margin: 4px 0 2px;
+  font-size: 14px;
+}
+.campActions {
+  margin-top: auto;
+}
+.campCopy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 21px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.campCopy.clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 8;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.campCopy.scroll {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.campField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.campField > .row:first-child {
+  flex-wrap: wrap;
+}
+.campField small,
+.campField .combobox {
+  font-weight: 400;
+}
+small.campOver {
+  color: var(--dsw-alias-state-error-primary);
+  font-weight: 600;
+}
+.campPair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 12px;
+}
+.campTime input {
+  flex: 1;
+  min-width: 0;
+}
+.campDelivery {
+  padding-top: 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+.form label.campInline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.campInline input {
+  width: 84px;
+}
+.campReview.off {
+  background: var(--dsw-alias-bg-layer-3);
+}
+.campSource summary {
+  cursor: pointer;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.campMedia {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.campMedia li {
+  position: relative;
+  width: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.campMedia li > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.campThumb {
+  width: 84px;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--dsw-radius-sm);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-tertiary);
+}
+.campThumb img {
+  width: 84px;
+  height: 84px;
+  max-width: none;
+  object-fit: cover;
+}
+.campMediaActions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: flex;
+  gap: 2px;
+}
+.campMediaActions button.ghost {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1, #fff);
+  box-shadow: var(--dsw-shadow-lv1);
+}
+.campHead > div:first-child > small {
+  display: block;
+  margin-top: 2px;
+}

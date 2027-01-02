@@ -17,6 +17,8 @@ import { briefKey, id, operation, scope, type Context } from '../../main/runtime
 import { Issue, pref, requireThat, setPref, transaction } from '../../main/runtime/core/storage'
 import { traceDeliveryStep } from '../../main/runtime/core/trace'
 import { current } from '../studio'
+import { assertCompliant } from '../playbook'
+import { campaignOwned } from '../campaigns/links'
 import { listAccounts } from '../workspaces'
 import {
   buildSessionPublishTranscript,
@@ -32,7 +34,7 @@ import { checkWorkAccess, openAccount } from './openAccount'
 import type { QueueMeta } from '../../main/runtime/core/queue'
 import { engine, engineId, planner, type Engine } from './engine'
 import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
-import type { Invoke } from './ports'
+import type { ApprovalTarget, Invoke } from './ports'
 import {
   centerAddress,
   captureProfile,
@@ -578,13 +580,22 @@ function summary(c: Context, brand: string) {
   const jobs = (
     c.db
       .prepare(
-        `SELECT d.*, r.title AS docTitle, r.body AS docBody, r.attachments AS docAttachments
+        `SELECT d.*, r.title AS docTitle, r.body AS docBody, r.attachments AS docAttachments,
+                k.id AS campaignId, k.title AS campaignTitle
          FROM deliveries d
          LEFT JOIN revisions r ON r.brand=d.brand AND r.id=d.doc AND r.revision=d.revision
+         LEFT JOIN campaign_variants v ON v.brand=d.brand AND v.id=d.doc
+         LEFT JOIN campaigns k ON k.brand=v.brand AND k.id=v.campaign_id
          WHERE d.brand=? ORDER BY d.created DESC LIMIT 100`
       )
       .all(brand) as Array<
-      Job & { docTitle?: string | null; docBody?: string | null; docAttachments?: string | null }
+      Job & {
+        docTitle?: string | null
+        docBody?: string | null
+        docAttachments?: string | null
+        campaignId?: string | null
+        campaignTitle?: string | null
+      }
     >
   ).map((row) => {
     let progress: JobStep[] = []
@@ -677,6 +688,144 @@ function validatePayloadForAccount(
     )
   }
 }
+type DeliveryRequest = {
+  account: string
+  engine: string
+  instance: string
+  mode: 'publish' | 'draft'
+  due: number | null
+  title: string
+  body: string
+  attachments: string[]
+}
+export type PreparedDelivery = DeliveryRequest & { l: Link; site: Site; e: Engine }
+
+function assertDeliverable(c: Context, brand: string, l: Link, r: DeliveryRequest) {
+  const channel = channelFor(l.platform)
+  requireThat(r.body.trim())
+  if (r.mode === 'draft') requireThat(channel?.draft, 'unsupported')
+  validatePayloadForAccount(c, brand, l.platform, r.title, r.body, r.attachments)
+  assertCompliant(c.db, brand, l.platform, channel?.title ? r.title : '', r.body)
+}
+
+// Shared by every operation that approves one exact revision.
+export async function prepareDelivery(
+  c: Context,
+  brand: string,
+  r: DeliveryRequest
+): Promise<PreparedDelivery> {
+  const l = link(c, brand, r.account)
+  const site = c.ports.site(l)
+  requireThat(!site.readOnly, 'unsupported')
+  requireThat(r.instance === l.instance)
+  assertDeliverable(c, brand, l, r)
+  const e = await engine(c, brand, r.engine)
+  return {
+    account: r.account,
+    engine: r.engine,
+    instance: r.instance,
+    mode: r.mode,
+    due: r.due,
+    title: r.title,
+    body: r.body,
+    attachments: r.attachments,
+    l,
+    site,
+    e
+  }
+}
+
+export function reviewTarget(c: Context, brand: string, p: PreparedDelivery): ApprovalTarget {
+  const channel = channelFor(p.l.platform)
+  const profile = c.db
+    .prepare('SELECT model,provider FROM profiles WHERE brand=? AND id=?')
+    .get(brand, p.engine)
+  return {
+    label: p.l.label || p.l.handle,
+    platform: p.l.platform,
+    mode: p.mode,
+    schedule: p.due ? new Date(p.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '立即',
+    review: {
+      content: channel?.title ? p.title + '\n\n' + p.body : p.body,
+      media: p.attachments.map((asset) =>
+        String(c.db.prepare('SELECT name FROM assets WHERE brand=? AND id=?').get(brand, asset)?.name)
+      ),
+      engine: p.e.destination,
+      engineKey: p.e.key,
+      ...(profile
+        ? { model: { model: String(profile.model), provider: String(profile.provider) } }
+        : {}),
+      instance: p.l.instance
+    }
+  }
+}
+
+// Rechecks everything that may have changed while the operator was confirming.
+export function recordDelivery(
+  c: Context,
+  brand: string,
+  p: PreparedDelivery,
+  doc: string,
+  revision: number,
+  created: number
+) {
+  requireThat(sum(link(c, brand, p.account)) === sum(p.l), 'stale')
+  assertDeliverable(c, brand, p.l, p)
+  c.signal.throwIfAborted()
+  const deliveryId = randomUUID()
+  requireThat(
+    c.db
+      .prepare(
+        `INSERT OR IGNORE INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,mode) VALUES(?,?,?,?,?,?,?,?,?,?,'scheduled',?,?)`
+      )
+      .run(
+        deliveryId,
+        brand,
+        doc,
+        revision,
+        p.account,
+        sum(p.l),
+        p.engine,
+        sum(p.e.signature),
+        p.l.instance,
+        p.due ?? created,
+        created,
+        p.mode
+      ).changes,
+    'duplicate'
+  )
+  return deliveryId
+}
+
+export async function runDelivery(c: Context, brand: string, id: string, reviewed: boolean) {
+  const j = job(c, brand, id)
+  try {
+    await enqueue(
+      c,
+      {
+        id,
+        brand,
+        kind: j.mode === 'draft' ? 'draft' : 'publish',
+        account: j.account,
+        instance: j.instance
+      },
+      (scoped) => deliver(scoped, job(scoped, brand, id), reviewed)
+    )
+  } catch (err) {
+    if (!reviewed) throw err
+    // A job stopped while waiting in the queue must not be picked up later by the scheduler.
+    const code = err instanceof Issue ? err.code : 'connection'
+    c.db
+      .prepare(
+        "UPDATE deliveries SET state='blocked',error=? WHERE brand=? AND id=? AND state='scheduled'"
+      )
+      .run(code, brand, id)
+    c.changed()
+    return { id, account: j.account, state: job(c, brand, id).state, error: code as string }
+  }
+  return { id, account: j.account, state: job(c, brand, id).state }
+}
+
 async function adaptSessionForPlatform(
   e: Engine,
   detail: ContentSessionDetail,
@@ -1413,15 +1562,14 @@ export const social = {
       mode: deliveryMode.optional().default('publish')
     }),
     async (c, a) => {
-      const l = link(c, a.brand, a.account),
-        site = c.ports.site(l)
-      requireThat(!site.readOnly, 'unsupported')
+      requireThat(!campaignOwned(c.db, a.brand, a.id), 'forbidden')
+      const l = link(c, a.brand, a.account)
+      requireThat(!c.ports.site(l).readOnly, 'unsupported')
       const draft = current(c.db, a.brand, a.id, a.revision)
+      requireThat(draft.account === a.account)
+      const prepared = await prepareDelivery(c, a.brand, { ...draft, ...a })
+      const { e, site } = prepared
       const channel = channelFor(l.platform)
-      requireThat(draft.account === a.account && a.instance === l.instance && draft.body.trim())
-      if (a.mode === 'draft') requireThat(channel?.draft, 'unsupported')
-      validatePayloadForAccount(c, a.brand, l.platform, draft.title, draft.body, draft.attachments)
-      const e = await engine(c, a.brand, a.engine)
       const when = a.due ? new Date(a.due).toLocaleString(c.locale) : c.locale === 'en' ? 'Now' : '现在'
       const description = [
         when,
@@ -1440,42 +1588,8 @@ export const social = {
       const created = Date.now()
       requireThat(a.due === null || a.due > created, 'stale')
       current(c.db, a.brand, a.id, a.revision)
-      requireThat(sum(link(c, a.brand, a.account)) === sum(l), 'stale')
-      c.signal.throwIfAborted()
-      const deliveryId = randomUUID()
-      requireThat(
-        c.db
-          .prepare(
-            `INSERT OR IGNORE INTO deliveries(id,brand,doc,revision,account,binding,engine,identity,instance,due,state,created,mode) VALUES(?,?,?,?,?,?,?,?,?,?,'scheduled',?,?)`
-          )
-          .run(
-            deliveryId,
-            a.brand,
-            a.id,
-            a.revision,
-            a.account,
-            sum(l),
-            a.engine,
-            sum(e.signature),
-            l.instance,
-            a.due ?? created,
-            created,
-            a.mode
-          ).changes,
-        'duplicate'
-      )
-      if (!a.due)
-        await enqueue(
-          c,
-          {
-            id: deliveryId,
-            brand: a.brand,
-            kind: a.mode,
-            account: a.account,
-            instance: l.instance
-          },
-          (scoped) => deliver(scoped, job(scoped, a.brand, deliveryId))
-        )
+      const deliveryId = recordDelivery(c, a.brand, prepared, a.id, a.revision, created)
+      if (!a.due) await runDelivery(c, a.brand, deliveryId, false)
       c.changed()
       return deliveryId
     }
@@ -1571,9 +1685,10 @@ export const social = {
             )
           }
         }
-        if (!chatSession)
+        if (!chatSession) {
           validatePayloadForAccount(c, a.brand, l.platform, title, body, targetAttachments)
-        else if (channel && targetAttachments.length > 0) {
+          assertCompliant(c.db, a.brand, l.platform, channel?.title ? title : '', body)
+        } else if (channel && targetAttachments.length > 0) {
           const files = targetAttachments.map((assetId) =>
             String(
               c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)?.mime
@@ -1678,6 +1793,13 @@ export const social = {
         for (const p of prepared) {
           requireThat(p.t.due === null || p.t.due > created, 'stale')
           requireThat(sum(link(c, a.brand, p.t.account)) === sum(p.l), 'stale')
+          assertCompliant(
+            c.db,
+            a.brand,
+            p.l.platform,
+            channelFor(p.l.platform)?.title ? p.title : '',
+            p.body
+          )
           const docId = randomUUID()
           c.db
             .prepare('INSERT INTO documents VALUES(?,?,?,?)')

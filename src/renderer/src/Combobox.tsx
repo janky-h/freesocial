@@ -690,7 +690,10 @@ export function MediaMultiCombobox({
 
   function toggle(id: string) {
     if (selectedSet.has(id)) onChange(values.filter((x) => x !== id))
-    else if (values.length < max) onChange([...values, id])
+    else if (max === 1) {
+      onChange([id])
+      setOpen(false)
+    } else if (values.length < max) onChange([...values, id])
   }
 
   return (
@@ -767,7 +770,7 @@ export function MediaMultiCombobox({
                   role="option"
                   className="comboboxOption"
                   aria-selected={picked}
-                  disabled={!picked && values.length >= max}
+                  disabled={!picked && max > 1 && values.length >= max}
                   onClick={() => toggle(m.id)}
                 >
                   <span className="comboboxCheckOption">
@@ -1710,6 +1713,88 @@ export function PlatformCombobox({
             {!filtered.length && (
               <div className="comboboxEmpty">
                 <small>{t('No matching platforms', '没有匹配的平台')}</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function OptionCombobox({
+  options,
+  value,
+  onChange,
+  ariaLabel
+}: {
+  options: Array<{ id: string; label: string; meta?: string }>
+  value: string
+  onChange: (id: string) => void
+  ariaLabel: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const listboxId = useId()
+  const q = query.trim().toLowerCase()
+  const filtered = options.filter((o) => o.label.toLowerCase().includes(q))
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger"
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => {
+          setQuery('')
+          setOpen((v) => !v)
+        }}
+      >
+        <span className="comboboxValue">{options.find((o) => o.id === value)?.label}</span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          {options.length > 5 && (
+            <label className="search comboboxSearch">
+              <Search />
+              <input
+                type="search"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('Filter…', '搜索…')}
+                aria-label={t('Filter options', '搜索选项')}
+              />
+            </label>
+          )}
+          <div className="comboboxList">
+            {filtered.map((o) => (
+              <button
+                type="button"
+                key={o.id}
+                role="option"
+                className="comboboxOption"
+                aria-selected={o.id === value}
+                onClick={() => {
+                  onChange(o.id)
+                  setOpen(false)
+                }}
+              >
+                <span>{o.label}</span>
+                <span className="comboboxMeta">
+                  {o.meta && <small>{o.meta}</small>}
+                  {o.id === value && <Check className="comboboxCheck" aria-hidden />}
+                </span>
+              </button>
+            ))}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matches', '没有匹配项')}</small>
               </div>
             )}
           </div>

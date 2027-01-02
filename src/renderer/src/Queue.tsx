@@ -4,23 +4,24 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  Layers,
   Loader2,
   Play,
   Plus,
   RefreshCw,
-  Send,
+  ArrowRight,
   Square,
   Trash2
 } from 'lucide-react'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
+import { Field, ModePicker, TimeInput, fromLocalInput, mediaRule } from './campaignParts'
 import { AccountMultiCombobox, ArtifactMultiCombobox, ContentCombobox, CoverCombobox } from './Combobox'
 import { buildSessionArtifacts, defaultPublishArtifactIds } from './artifacts'
-import { Engines, Identity, JobCard, accountAutomated, useEngineReady } from './Social'
-import { useBrowserStatus, browserLabel } from './browser'
-import { channelFor, channelProblem } from '../../shared/channels'
+import { Engines, Identity, JobCard, accountAutomated } from './Social'
+import { useBrowserStatus } from './browser'
+import { fitMedia, mediaProblem, publishRules } from '../../shared/publishing'
+import type { Account } from '../../shared/types'
 import {
   bestCoverForPlatform,
   coverPresetFor,
@@ -34,6 +35,8 @@ import {
   closeQueueComposer,
   go,
   notify,
+  openCampaign,
+  openCampaignFromIdea,
   openQueueComposer,
   refresh,
   run,
@@ -47,27 +50,7 @@ type Summary = Output<'social.list'>
 type ChatList = Output<'content.chatList'>
 type ChatDetail = Output<'content.chatRead'>
 
-const PUBLISHABLE_MEDIA_MIMES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'video/mp4',
-  'video/quicktime',
-  'video/webm'
-])
-
-function mediaRequirement(media: string) {
-  switch (media) {
-    case 'video':
-      return t('Requires 1 MP4 or MOV video', '需要 1 个 MP4 或 MOV 视频')
-    case 'cover':
-      return t('Requires 1 JPEG or PNG cover', '需要 1 张 JPEG 或 PNG 封面')
-    case 'photos':
-      return t('Requires 1–9 JPEG or PNG images', '需要 1–9 张 JPEG 或 PNG 图片')
-    default:
-      return t('Optional: ≤4 images or 1 video', '可选：≤4 张图片或 1 个视频')
-  }
-}
+type Campaigns = Output<'campaign.list'>
 
 export function PrepareModal() {
   const { data, queueDraft, profile } = state()
@@ -83,7 +66,7 @@ export function PrepareModal() {
   const [mode, setMode] = useState<'publish' | 'draft'>('publish')
   const [engine, pickEngine] = useState(profile || data?.automationBinding?.engine || '')
   const [due, setDue] = useState('')
-  const [permitted, setPermitted] = useState(false)
+  const [campaigns, setCampaigns] = useState<Campaigns>([])
 
   useEffect(() => {
     if (!queueDraft.open || !data?.active) return
@@ -136,16 +119,15 @@ export function PrepareModal() {
   }, [queueDraft.open, data?.active, sessionId])
 
   useEffect(() => {
-    setPermitted(false)
-  }, [
-    selectedAccounts.join(','),
-    selectedArtifacts.join(','),
-    JSON.stringify(accountCovers),
-    engine,
-    due,
-    mode,
-    sessionId
-  ])
+    if (!queueDraft.open || !data?.active) return
+    let active = true
+    void call('campaign.list', { brand: data.active })
+      .then((rows) => active && setCampaigns(rows))
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [queueDraft.open, data?.active])
 
   const sessionArtifacts = useMemo(
     () => buildSessionArtifacts(selectedChat, data?.locale || 'en', t),
@@ -175,146 +157,76 @@ export function PrepareModal() {
 
   if (!queueDraft.open || !data) return null
   const localeKey: 'en' | 'zh-CN' = data.locale === 'zh-CN' ? 'zh-CN' : 'en'
-  const readyEngine = useEngineReady(engine)
   const selectedArtifactSet = new Set(selectedArtifacts)
   const chosenArtifacts = sessionArtifacts.filter((a) => selectedArtifactSet.has(a.id))
-  const sessionMediaMimes = chosenArtifacts
-    .map((a) => a.file)
-    .filter((f): f is NonNullable<typeof f> => !!f && PUBLISHABLE_MEDIA_MIMES.has(f.mime))
-    .map((f) => f.mime)
+  const sessionMedia: Array<{ id: string; mime: string }> = chosenArtifacts.flatMap((a) =>
+    a.file && /^(image\/(png|jpeg|webp)|video\/(mp4|quicktime|webm))$/.test(a.file.mime) ? [a.file] : []
+  )
   const sessionCovers = selectedChat?.covers ?? []
+  const existing = campaigns.find((c) => sessionId && c.sessionId === sessionId)
 
   const chosenAccounts = data.accounts.filter((a) => selectedAccounts.includes(a.id))
-  const automatedTargets = chosenAccounts.filter((a) => accountAutomated(a))
-  const manualTargets = chosenAccounts.filter((a) => !accountAutomated(a))
-
-  const effectiveMimesForAccount = (accountId: string, platform: string) => {
-    const ch = channelFor(platform)
-    const cover = sessionCovers.find((c) => c.id === accountCovers[accountId])
-    if (cover && PUBLISHABLE_MEDIA_MIMES.has(cover.mime)) {
-      if (ch?.media === 'cover') return [cover.mime]
-      if (ch?.media === 'video') {
-        const videos = sessionMediaMimes.filter((m) => m.startsWith('video/'))
-        return videos.length ? videos : []
-      }
-      return [cover.mime, ...sessionMediaMimes]
-    }
-    return sessionMediaMimes
-  }
-
-  const validationIssues = automatedTargets.flatMap((a) => {
-    const ch = channelFor(a.platform)
-    const mimes = effectiveMimesForAccount(a.id, a.platform)
-    if (!ch) {
-      if (mimes.length > 4) return [{ account: a, issue: t('Max 4 attachments', '最多 4 个附件') }]
-      return []
-    }
-    if (mode === 'draft' && !ch.draft)
-      return [{ account: a, issue: t('Platform draft save unsupported', '该平台不支持保存草稿') }]
-    if (!mimes.length) return []
-    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', mimes)
-    if (!problem) return []
-    return [{ account: a, issue: mediaRequirement(ch.media) }]
-  })
+  const rulesFor = (a: Account) => publishRules(a.platform, a.handle || a.label)
+  const automatedTargets = chosenAccounts.filter((a) => rulesFor(a).automated)
+  const manualTargets = chosenAccounts.filter((a) => !rulesFor(a).automated)
+  const coverTargets = automatedTargets.filter((a) => rulesFor(a).media !== 'video')
 
   const mediaHints = automatedTargets.flatMap((a) => {
-    const ch = channelFor(a.platform)
-    const mimes = effectiveMimesForAccount(a.id, a.platform)
-    if (!ch || mimes.length > 0) return []
-    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', [])
-    if (!problem) return []
-    return [{ account: a, hint: mediaRequirement(ch.media) }]
+    const rules = rulesFor(a)
+    const cover = sessionCovers.find((c) => c.id === accountCovers[a.id])
+    const fitted = fitMedia(rules, sessionMedia, cover)
+    return mediaProblem(
+      a.platform,
+      rules,
+      fitted.map((m) => m.mime)
+    )
+      ? [{ account: a, hint: mediaRule(rules.media, rules.maxFiles) }]
+      : []
   })
+  const noDraft = mode === 'draft' ? automatedTargets.filter((a) => !rulesFor(a).draft) : []
 
-  const missingBrowser = automatedTargets.filter(
-    (a) => !browser?.instances.some((inst) => inst.id === a.instance)
-  )
+  const scheduledAt = fromLocalInput(due)
+  const pastDue = scheduledAt !== null && scheduledAt <= Date.now()
   const contentReady =
     !docError &&
     !!sessionId &&
     !!selectedChat &&
+    selectedChat.session.id === sessionId &&
     (selectedChat.messages.length > 0 || selectedChat.files.length > 0) &&
     (sessionArtifacts.length === 0 || selectedArtifacts.length > 0)
+  const canContinue = contentReady && chosenAccounts.length > 0 && !pastDue
 
-  const canSubmitAutomated =
-    automatedTargets.length > 0 &&
-    !validationIssues.length &&
-    !missingBrowser.length &&
-    readyEngine &&
-    permitted &&
-    contentReady
-
-  async function approveBatch() {
-    if (!sessionId) return
-    const targets = automatedTargets.map((a) => ({
-      account: a.id,
-      engine,
-      instance: a.instance!,
-      mode,
-      due: due ? new Date(due).getTime() : null,
-      ...(accountCovers[a.id] ? { coverId: accountCovers[a.id] } : {})
-    }))
-    const snapshotDraft = {
-      sessionId,
-      artifactIds: selectedArtifacts,
-      accounts: selectedAccounts
-    }
-    closeQueueComposer()
-    await runBackground(async () => {
-      try {
-        const result = await call('delivery.approveBatch', {
-          brand: brand(),
-          sessionId,
-          ...(selectedArtifacts.length ? { artifactIds: selectedArtifacts } : {}),
-          attachments: [],
-          audience: 'public',
-          permitted: true,
-          targets
-        })
-        await refresh()
-        const okCount = result.jobs.filter((j) =>
-          ['verified', 'drafted', 'scheduled'].includes(j.state)
-        ).length
-        const authCount = result.jobs.filter((j) => j.state === 'needs_user').length
-        if (authCount > 0) {
-          notify(
-            t(
-              `${authCount} job(s) paused for DSphere Browser sign-in.`,
-              `${authCount} 个任务等待在 DSphere 浏览器中登录或验证。`
-            ),
-            true
-          )
-        } else {
-          notify(
-            t(
-              `Batch processed: ${okCount}/${result.jobs.length} succeeded or scheduled.`,
-              `批量任务已处理：${okCount}/${result.jobs.length} 成功或已计划。`
-            )
-          )
-        }
-      } catch (e) {
-        openQueueComposer(snapshotDraft)
-        throw e
-      }
+  const start = () =>
+    run(async () => {
+      const created = await call('campaign.createFromSession', {
+        brand: brand(),
+        sessionId,
+        ...(selectedArtifacts.length ? { artifactIds: selectedArtifacts.slice(0, 40) } : {}),
+        targets: chosenAccounts.map((a) => ({
+          accountId: a.id,
+          ...(coverTargets.includes(a) && accountCovers[a.id] ? { coverId: accountCovers[a.id] } : {})
+        })),
+        mode,
+        engine,
+        scheduledAt
+      })
+      await refresh()
+      openCampaign(created.id)
+      notify(
+        t('Campaign created. Review each version before publishing.', '企划已创建，请逐条审核后再发布。')
+      )
     })
-  }
 
   return (
     <Drawer
       size="wide"
-      title={t('Prepare & queue post', '准备并加入发布队列')}
+      title={t('Prepare post', '准备发布内容')}
       close={closeQueueComposer}
       focus="button[role=combobox]"
       actions={
-        <button type="button" className="primary" disabled={!canSubmitAutomated} onClick={approveBatch}>
-          <Send />
-          {mode === 'draft'
-            ? due
-              ? t('Schedule platform draft…', '定时保存平台草稿…')
-              : t('Save draft via DSphere…', '通过 DSphere 保存草稿…')
-            : due
-              ? t('Schedule batch…', '批准批量定时发布…')
-              : t('Publish via DSphere…', '通过 DSphere 立即发布…')}
+        <button type="button" className="primary" disabled={!canContinue} onClick={start}>
+          <ArrowRight />
+          {t('Continue to review', '继续审核')}
         </button>
       }
     >
@@ -359,7 +271,7 @@ export function PrepareModal() {
                   {sessionCovers.length > 0 ? ` · ${sessionCovers.length} ${t('covers', '张封面')}` : ''}
                 </small>
               </div>
-              {sessionCovers.length > 0 && automatedTargets.length === 0 && (
+              {sessionCovers.length > 0 && coverTargets.length === 0 && (
                 <div
                   className="queueCoverStrip"
                   aria-label={t('Session covers preview', '会话封面预览')}
@@ -387,17 +299,39 @@ export function PrepareModal() {
               {selectedChat.session.excerpt && <p>{selectedChat.session.excerpt}</p>}
               <small>
                 {t(
-                  'Selected conversation artifacts and media will be sent to your linked publishing agent to adapt for each selected platform.',
-                  '所选会话产物与媒体文件将传给发布智能体，按各平台规则自动适配并发布。'
+                  'Selected conversation artifacts become a campaign with one version per account. Nothing is sent or published until you review and approve it.',
+                  '所选会话产物将生成一个企划，每个账号一个版本。审核并批准之前不会发送或发布任何内容。'
                 )}
               </small>
             </div>
           )}
-          {!chatList.some((c) => c.messageCount > 0 || c.fileCount > 0) && (
-            <small>
-              {t('Start a chat session in Content first.', '请先在“内容库”中新建对话内容。')}
-            </small>
+          {existing && (
+            <div className="row campWrap">
+              <small>
+                {t('This chat already has a campaign: ', '该会话已有企划：')}
+                {existing.title}
+              </small>
+              <button type="button" className="sm" onClick={() => openCampaign(existing.id)}>
+                {t('Open existing campaign', '打开已有企划')}
+              </button>
+            </div>
           )}
+          <div className="row campWrap">
+            {!chatList.some((c) => c.messageCount > 0 || c.fileCount > 0) && (
+              <small>{t('No chat sessions with content yet.', '暂无包含内容的对话会话。')}</small>
+            )}
+            <button
+              type="button"
+              className="sm ghost"
+              onClick={() => {
+                closeQueueComposer()
+                openCampaignFromIdea({ title: '', brief: '' })
+              }}
+            >
+              <Plus />
+              {t('Start a blank campaign', '新建空白企划')}
+            </button>
+          </div>
         </section>
 
         <section className="formSection">
@@ -426,30 +360,25 @@ export function PrepareModal() {
             <AccountMultiCombobox
               accounts={data.accounts}
               values={selectedAccounts}
-              onChange={setSelectedAccounts}
+              onChange={(ids) => setSelectedAccounts(ids.slice(0, 20))}
               onlineInstances={(browser?.instances ?? []).map((inst) => inst.id)}
               isAutomated={accountAutomated}
             />
           )}
-          {validationIssues.map(({ account, issue }) => (
-            <strong key={account.id} className="alert" role="alert">
-              {account.label}: {issue}
-            </strong>
-          ))}
-          {mediaHints.map(({ account, hint }) => (
-            <small key={account.id}>
-              {account.label}: {hint} ·{' '}
-              {t(
-                'no local media in Markdown — linked agent / platform editor will handle it',
-                '文档中无本地图片，将由智能体或平台编辑器处理'
-              )}
-            </small>
-          ))}
           {selectedChat &&
-            automatedTargets.length > 0 &&
+            mediaHints.map(({ account, hint }) => (
+              <div key={account.id} className="row campWrap">
+                <AccountName account={account} />
+                <small>
+                  {hint} · {t('you can attach it in the next step', '可在下一步添加')}
+                </small>
+              </div>
+            ))}
+          {selectedChat &&
+            coverTargets.length > 0 &&
+            sessionCovers.length > 0 &&
             (() => {
-              const activeAccount =
-                automatedTargets.find((a) => a.id === activeCoverTab) ?? automatedTargets[0]
+              const activeAccount = coverTargets.find((a) => a.id === activeCoverTab) ?? coverTargets[0]
               const targetPreset = primaryCoverPreset(activeAccount.platform)
               const chosenId = accountCovers[activeAccount.id] || ''
               const chosenCover = sessionCovers.find((c) => c.id === chosenId) || null
@@ -479,7 +408,7 @@ export function PrepareModal() {
                       role="tablist"
                       aria-label={t('Selected target account previews', '已选目标账号封面预览')}
                     >
-                      {automatedTargets.map((a) => {
+                      {coverTargets.map((a) => {
                         const aPreset = primaryCoverPreset(a.platform)
                         const aCover = sessionCovers.find((c) => c.id === (accountCovers[a.id] || ''))
                         const aOk = aCover
@@ -561,35 +490,30 @@ export function PrepareModal() {
                 </div>
               )
             })()}
-          {missingBrowser.length > 0 && (
-            <small className="alert">
-              <DS />{' '}
-              {t('Linked DSphere Browser instance is offline.', '关联的 DSphere 浏览器实例未连接。')} (
-              {browserLabel(browser)})
-            </small>
-          )}
           {manualTargets.length > 0 && (
             <small>
               {t(
-                'Manual-only and unbound accounts won’t be included in this delivery.',
-                '本次任务不包含仅支持手动发布或未绑定 DSphere 的账号。'
+                'Accounts on platforms without automated publishing are prepared for manual export.',
+                '不支持自动发布的平台账号将用于手动导出。'
               )}
             </small>
           )}
         </section>
 
         <section className="formSection">
-          <h3>{t('3 · Delivery mode, engine & schedule', '3 · 执行方式、发布引擎与定时')}</h3>
-          <div className="segmented" role="group">
-            <button type="button" aria-pressed={mode === 'publish'} onClick={() => setMode('publish')}>
-              <Send />
-              {t('Publish publicly', '公开发布')}
-            </button>
-            <button type="button" aria-pressed={mode === 'draft'} onClick={() => setMode('draft')}>
-              <Layers />
-              {t('Save as platform draft', '保存为平台草稿')}
-            </button>
-          </div>
+          <h3>{t('3 · Defaults for each account', '3 · 各账号的默认设置')}</h3>
+          <ModePicker value={mode} onChange={setMode} />
+          {noDraft.map((a) => (
+            <div key={a.id} className="row campWrap">
+              <AccountName account={a} />
+              <small>
+                {t(
+                  'Platform drafts are unsupported here. This account will be set to public.',
+                  '该平台不支持保存草稿，此账号将设为公开发布。'
+                )}
+              </small>
+            </div>
+          ))}
           <b>{t('Publishing engine', '发布引擎')}</b>
           <Engines
             id={engine}
@@ -598,32 +522,24 @@ export function PrepareModal() {
               set({ profile: id })
             }}
           />
-          <label>
-            {t('Schedule time (leave blank to run now)', '定时发布时间（留空则立即执行）')}
-            <input
-              type="datetime-local"
-              name="queueSchedule"
-              value={due}
-              onChange={(e) => setDue(e.target.value)}
-              onClick={(e) => {
-                const input = e.currentTarget
-                if (!input.showPicker || navigator.userActivation?.isActive === false) return
-                e.preventDefault()
-                input.showPicker()
-              }}
-            />
-          </label>
-          <label className="consent">
-            <input
-              type="checkbox"
-              checked={permitted}
-              onChange={(e) => setPermitted(e.target.checked)}
-            />
-            {t(
-              'I have permission to automate the selected accounts and destinations through DSphere Browser.',
-              '我已获准通过 DSphere 浏览器对所选账号和平台执行自动化操作。'
+          <Field
+            label={t(
+              'Planned time (leave blank to run when approved)',
+              '计划时间（留空则批准后立即执行）'
             )}
-          </label>
+          >
+            <TimeInput
+              name="queueSchedule"
+              label={t('Planned time', '计划时间')}
+              value={due}
+              onChange={setDue}
+            />
+          </Field>
+          {pastDue && (
+            <strong className="alert" role="alert">
+              {t('Choose a time in the future.', '请选择将来的时间。')}
+            </strong>
+          )}
         </section>
       </div>
     </Drawer>
@@ -825,6 +741,17 @@ function JobProgressDrawer({
           </small>
         </div>
 
+        {job.campaignId && (
+          <div className="row">
+            <small>{t('Campaign', '内容企划')}</small>
+            <b>{job.campaignTitle}</b>
+            <span className="push" />
+            <button type="button" className="sm" onClick={() => openCampaign(job.campaignId!)}>
+              {t('Open campaign', '打开企划')}
+            </button>
+          </div>
+        )}
+
         {(live?.stage === 'waiting-auth' || job.state === 'needs_user') && (
           <div className="authWaitBanner" role="status">
             <div className="row">
@@ -980,10 +907,15 @@ function JobProgressDrawer({
 }
 
 export function PublishQueue() {
-  const { data, activeJobs, socialTick } = state()
+  const { data, activeJobs, socialTick, jobFocus } = state()
   const [summary, setSummary] = useState<Summary>({ jobs: [], watches: [] })
   const [filter, setFilter] = useState<'all' | 'active' | 'attention' | 'done'>('all')
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(jobFocus || null)
+  useEffect(() => {
+    if (!jobFocus) return
+    setSelectedJobId(jobFocus)
+    set({ jobFocus: '' })
+  }, [jobFocus])
 
   async function reload() {
     const active = brand()
@@ -1119,8 +1051,8 @@ export function PublishQueue() {
             <h2>{t('No delivery jobs in this view', '当前筛选下暂无发布任务')}</h2>
             <p>
               {t(
-                'Pick a content chat session to dispatch across Xiaohongshu, Douyin, Weixin Official Accounts and other connected DSphere accounts.',
-                '从“内容库”选择对话内容，即可通过已绑定的智能体批量分发至小红书、抖音、微信公众号等已连接的 DSphere 账号。'
+                'Pick a content chat or start a campaign, review each account’s version, then approve it for publishing.',
+                '选择对话内容或新建企划，审核各账号版本后批准发布。'
               )}
             </p>
             <button className="primary" onClick={() => openQueueComposer()}>

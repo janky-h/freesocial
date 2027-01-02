@@ -211,23 +211,24 @@ test('queue drawer selects markdown from content library, opens native picker, a
   assert(!doc.querySelector('dialog[open] button[role="combobox"][aria-label="Media attachments"]'))
   assert(q('dialog[open] button[role="combobox"][aria-label="Content source"]'))
   const actions = () => Array.from(doc.querySelectorAll('.drawerActions button'), (b) => b.textContent)
-  assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
+  assert.deepEqual(actions(), ['Cancel', 'Continue to review'])
   const selector = 'dialog[open] input[type="datetime-local"]'
   const schedule = q(selector)
   let opened = 0
   Object.defineProperty(schedule, 'showPicker', { value: () => opened++ })
   schedule.click()
   assert.equal(opened, 1)
-  await enter(selector, '2030-06-12T10:30')
-  assert.deepEqual(actions(), ['Cancel', 'Schedule batch…'])
+  await enter(selector, '2020-06-12T10:30')
+  assert.match(q('dialog[open]').textContent!, /Choose a time in the future/)
   await enter(selector, '')
-  assert.deepEqual(actions(), ['Cancel', 'Publish via DSphere…'])
+  assert.doesNotMatch(q('dialog[open]').textContent!, /Choose a time in the future/)
+  assert.deepEqual(actions(), ['Cancel', 'Continue to review'])
   await click('Cancel')
   await click('Settings')
   await click('简体中文')
   await click('新建发布任务')
   assert(q('dialog[open] button[role="combobox"][aria-label="待发内容"]'))
-  assert.deepEqual(actions(), ['取消', '通过 DSphere 立即发布…'])
+  assert.deepEqual(actions(), ['取消', '继续审核'])
 })
 test('operations-first UI omits saved payloads, binds DSphere accounts, configures tray and trends', async (t) => {
   const { doc, q, ready, enter, click, f } = await desktop(t, async (f) => {
@@ -880,7 +881,7 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   assert(out)
   assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Designed a poster/)
   // Hand off to Publish Queue and verify conversation artifact multi-select combobox + cover preview strip
-  await click('Publish via DSphere…')
+  await click('Prepare to publish…')
   assert.match(
     q('dialog[open] button[role="combobox"][aria-label="Content source"]').textContent!,
     /Launch Story/

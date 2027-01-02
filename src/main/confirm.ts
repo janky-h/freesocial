@@ -136,6 +136,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         start: '确认提交这条公开内容？',
         agent: '发送文稿给本地智能体？',
         'reply-draft': '生成回复草稿？',
+        adapt: '用 AI 改写这条内容？',
         reply: '批准通过 DSphere 发送评论回复？'
       }
     : {
@@ -146,6 +147,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         start: 'Submit this public post now?',
         agent: 'Send text to the local agent?',
         'reply-draft': 'Generate a reply draft?',
+        adapt: 'Adapt this content with AI?',
         reply: 'Approve sending this reply via DSphere?'
       }
 
@@ -166,7 +168,32 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
               ? '公开'
               : 'Public'
             : undefined,
-      meta: item.schedule
+      meta: item.schedule,
+      ...(item.review
+        ? {
+            content: item.review.content,
+            details: [
+              ...[
+                item.review.model
+                  ? {
+                      label: zh ? '模型' : 'Model',
+                      value: item.review.model.model,
+                      ...item.review.model
+                    }
+                  : resolveEngineDetail(item.review.engine, item.review.engineKey, zh)
+              ].filter((d): d is ConfirmDetail => !!d),
+              {
+                label: zh ? 'DSphere 浏览器' : 'DSphere Browser',
+                value: item.review.instance,
+                browser: true
+              },
+              {
+                label: zh ? '素材' : 'Media',
+                value: item.review.media.length ? item.review.media.join('\n') : zh ? '无' : 'None'
+              }
+            ]
+          }
+        : {})
     }))
   } else if (a.target) {
     details.push({
@@ -181,12 +208,14 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     if (a.summary?.source) details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
   }
   const drafting = a.purpose === 'reply-draft'
+  const adapting = a.purpose === 'adapt'
+  const reviewed = !!a.summary?.targets?.some((item) => item.review)
   if (drafting && a.summary?.source)
     details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
   const engineDetail = a.model
     ? { label: zh ? '模型' : 'Model', value: a.model.model, ...a.model }
     : resolveEngineDetail(a.engine, a.engineKey, zh)
-  if (engineDetail) details.push(engineDetail)
+  if (engineDetail && !reviewed) details.push(engineDetail)
 
   const destinations = Array.from(
     new Set(
@@ -198,15 +227,17 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
   )
   if (destinations.length) {
     details.push({
-      label: drafting ? (zh ? '服务地址' : 'Provider host') : zh ? '目标页面' : 'Destination',
+      label:
+        drafting || adapting ? (zh ? '服务地址' : 'Provider host') : zh ? '目标页面' : 'Destination',
       value: destinations.join('\n'),
       mono: true
     })
   }
 
   const rawPreview = a.summary?.preview ?? a.description
-  const preview =
-    drafting || a.purpose === 'reply'
+  const preview = reviewed
+    ? undefined
+    : drafting || adapting || a.purpose === 'reply'
       ? rawPreview
       : rawPreview
         ? stripMarkdown(rawPreview).slice(0, 600)
@@ -221,23 +252,41 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     title: titles[a.purpose],
     message: drafting
       ? draftSource(a.postSource, zh)
-      : a.commentAuthor
-        ? undefined
-        : a.summary?.source || undefined,
+      : adapting
+        ? zh
+          ? '以下内容将发送给所选引擎，用于生成各账号的文案。'
+          : 'The content below is sent to the selected engine to write copy for each account.'
+        : a.commentAuthor
+          ? undefined
+          : a.summary?.source || undefined,
     ...(targets?.length ? { targets } : {}),
     ...(details.length ? { details } : {}),
     ...(preview ? { preview } : {}),
-    note: drafting
+    note: adapting
       ? zh
-        ? '所选引擎将收到上面的内容，可能产生费用。草稿仅供编辑，发送前仍需你确认。'
-        : 'The selected engine will receive this content. Charges may apply. You can edit the draft before approving a reply.'
-      : zh
-        ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
-        : 'The selected engine receives necessary page controls and target details. Charges may apply.',
+        ? '可能产生费用。生成的文案仅保存在本地供你审核，不会发布。'
+        : 'Charges may apply. Generated copy stays local for your review and is not published.'
+      : drafting
+        ? zh
+          ? '所选引擎将收到上面的内容，可能产生费用。草稿仅供编辑，发送前仍需你确认。'
+          : 'The selected engine will receive this content. Charges may apply. You can edit the draft before approving a reply.'
+        : zh
+          ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
+          : 'The selected engine receives necessary page controls and target details. Charges may apply.',
     ...(uniquePlatforms.length === 1 ? { platform: uniquePlatforms[0] } : {}),
     ...(uniquePlatforms.length === 0 && engineDetail?.tool ? { tool: engineDetail.tool } : {}),
     tone: 'primary',
-    confirmLabel: drafting ? (zh ? '生成草稿' : 'Generate draft') : zh ? '批准' : 'Approve',
+    confirmLabel: adapting
+      ? zh
+        ? '生成文案'
+        : 'Generate copy'
+      : drafting
+        ? zh
+          ? '生成草稿'
+          : 'Generate draft'
+        : zh
+          ? '批准'
+          : 'Approve',
     cancelLabel: zh ? '取消' : 'Cancel'
   }
 }
