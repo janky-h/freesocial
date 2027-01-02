@@ -42,6 +42,7 @@ export type Ports = {
   confirm: (action: 'generate' | 'test', host: string, model: string) => Promise<boolean>
 }
 export type Context = {
+  schedulesPaused?: () => boolean
   db: DatabaseSync
   active: string
   locale: Locale

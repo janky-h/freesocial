@@ -51,10 +51,22 @@ export type ApprovalTarget = {
   }
 }
 export type Approval = {
+  images?: import('../../shared/video').ReferenceImage[]
   commentAuthor?: string
   postSource?: 'published' | 'listing' | 'excerpt'
   model?: { model: string; provider: string }
-  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply' | 'reply-draft' | 'adapt'
+  purpose:
+    | 'publish'
+    | 'draft'
+    | 'watch'
+    | 'sync'
+    | 'start'
+    | 'agent'
+    | 'reply'
+    | 'reply-draft'
+    | 'adapt'
+    | 'storyboard'
+    | 'video-take'
   target: string
   destination: string
   description: string

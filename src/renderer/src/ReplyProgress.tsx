@@ -66,7 +66,7 @@ export function useReplyProgress(
     update((p) => p && { ...p, stopping: true })
     window.social.cancel(current.jobId)
   }
-  async function start(text?: string) {
+  async function start(text?: string, verifyOnly = false) {
     if (active.current || progress) return
     const drafting = text === undefined
     const { account } = target
@@ -110,7 +110,7 @@ export function useReplyProgress(
         const draft = await call('comment.generateReply', request)
         if (active.current?.jobId === jobId) back(draft)
       } else {
-        await call('comment.reply', { ...request, text: text.trim(), permitted: true })
+        await call('comment.reply', { ...request, text: text.trim(), permitted: true, verifyOnly })
         if (active.current?.jobId !== jobId) return
         update({ drafting, step: 'save', sent: true })
         refresh()

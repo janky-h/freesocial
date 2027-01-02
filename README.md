@@ -54,6 +54,13 @@ Open **Dashboard → Account growth** and select an account to compare followers
 - [Trends](docs/FS-001/desktop/0.6/trends.png) shows ranked topics. Choose **Queue post** beside a topic to start a post with its source.
 - [Comments Inbox](docs/FS-001/desktop/0.6/inbox.png) groups comments from monitored posts. Read the original comment and review a reply before approving it.
 
+## Daily operations preview
+
+- **Dashboard → Morning briefing** lets you select accounts and an engine for a read-only run. Enable tray mode for a daily schedule. Read the approval for each account. Browser reads can incur model fees. A partial run can resume incomplete steps. **Summarize saved data** uses local rules and saved comments.
+- **Posts → Checkpoints** is off by default. When enabled for an account, FreeSocial checks verified posts after 2 hours, 24 hours, 72 hours and 7 days. **Analytics & Benchmarks** shows actual observation times, campaign versions and same-account comparisons. Timing starts at verification. Older posts without a verified time retain latest readings only.
+- If a reply is unconfirmed, reopen that comment and choose **Verify only**. This checks the same thread without sending another reply.
+- **Settings → Export or restore** creates an unencrypted workspace copy. Keep it private. Restore creates a separate profile with unlinked accounts and read-only post history. No credentials, scheduled tasks or approvals transfer. See [scope and recovery instructions](docs/FS-003/implementation.md).
+
 ## Platform support
 
 [Workflow guide and evidence](docs/FS-001/channels.md)

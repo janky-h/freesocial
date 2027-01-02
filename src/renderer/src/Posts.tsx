@@ -1,3 +1,4 @@
+import { Checkpoints } from './Checkpoints'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, ChevronRight, Copy, Newspaper, RefreshCw, Search } from 'lucide-react'
 import type { Output } from '../../shared/api'
@@ -256,6 +257,7 @@ export function Posts() {
   const [limits, expand] = useState<Record<string, number>>({})
   const list = useRef<HTMLElement>(null)
   const previous = useRef<{ account: string; key: string; top: number } | null>(null)
+  const [timed, toggleTimed] = useState(false)
   const [syncTarget, showSync] = useState<string>()
   const [refreshing, refreshPost] = useState(false)
   const sequence = useRef(0)
@@ -343,15 +345,28 @@ export function Posts() {
               )}
             </small>
           </div>
-          {eligible ? (
-            <button className="primary" onClick={() => showSync(targetAccount?.id ?? '')}>
-              <DS />
-              {t('Sync posts', '同步作品')}
-            </button>
-          ) : (
-            <button onClick={() => go('accounts')}>{t('Manage accounts', '管理账号')}</button>
-          )}
+          <div className="row">
+            {accounts.length > 0 && (
+              <button onClick={() => toggleTimed(true)}>{t('Checkpoints', '定时采集')}</button>
+            )}
+            {eligible ? (
+              <button className="primary" onClick={() => showSync(targetAccount?.id ?? '')}>
+                <DS />
+                {t('Sync posts', '同步作品')}
+              </button>
+            ) : (
+              <button onClick={() => go('accounts')}>{t('Manage accounts', '管理账号')}</button>
+            )}
+          </div>
         </div>
+        {timed && (
+          <Checkpoints
+            key={active}
+            accounts={accounts}
+            initial={targetAccount?.id}
+            close={() => toggleTimed(false)}
+          />
+        )}
         <div className="postsFilter">
           <AccountCombobox
             accounts={accounts}

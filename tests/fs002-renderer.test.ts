@@ -111,7 +111,9 @@ test('FS-002 renderer uses right-side Drawers for all creation/edit flows and pa
   pbRow.click()
   await new Promise((r) => setTimeout(r, 40))
   assert(doc.querySelector('dialog.drawer[open]'), 'Clicking playbook row must open Drawer')
-  await click('Run now')
+  assert(doc.querySelector('dialog [role=combobox]'))
+  assert.match(doc.querySelector('dialog')!.textContent!, /Run once/)
+  await click('Summarize saved data')
   assert.match(doc.body.textContent!, /Awaiting Approval/)
 
   // 6. Switch to Simplified Chinese via Settings

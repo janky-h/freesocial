@@ -1,3 +1,4 @@
+import { portable } from './portable'
 import { services } from '../setup/service'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -85,6 +86,7 @@ function saveCenter(c: Context, brand: string, id: string, platform: string, val
   }
 }
 export const workspaces = {
+  ...portable,
   'workspace.list': operation(z.strictObject({}), snapshot),
   'workspace.create': operation(z.strictObject({ name: label }), (c, { name }) => {
     const key = randomUUID()

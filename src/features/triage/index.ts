@@ -1,3 +1,4 @@
+import { commentRef, readCitation } from './citations'
 import { z } from 'zod'
 import { operation, scope } from '../../main/runtime/core/operation'
 import { requireThat, transaction } from '../../main/runtime/core/storage'
@@ -170,6 +171,10 @@ export function runLocalTriageForBrand(
 }
 
 export const triageOps = {
+  'triage.sources': operation(
+    z.strictObject({ ...scope, items: z.array(commentRef).min(1).max(5) }),
+    (c, a) => a.items.map((item) => readCitation(c.db, a.brand, item))
+  ),
   'triage.list': operation(z.strictObject(scope), (c, { brand }) => {
     const triages = (
       c.db

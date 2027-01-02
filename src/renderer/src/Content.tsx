@@ -43,6 +43,7 @@ import { LocalModel } from './Identity'
 import { coverPresetFor, coverRatioMatches, inferCoverPreset } from '../../shared/covers'
 import { Identity, useEngineReady } from './Social'
 import { Campaigns } from './Campaigns'
+import { VideoStudio } from './VideoStudio'
 import { AssetsHub } from './AssetsHub'
 import { brand, call, errorText, notify, openQueueComposer, refresh, run, set, state, t } from './state'
 
@@ -124,11 +125,20 @@ export function ContentLibrary() {
             >
               {t('Assets & Packagers', '素材与原生排版')}
             </button>
+            <button
+              type="button"
+              aria-pressed={contentTab === 'video'}
+              onClick={() => set({ contentTab: 'video' })}
+            >
+              {t('Video Studio', '视频创作')}
+            </button>
           </div>
         </div>
 
         {contentTab === 'campaigns' ? (
           <Campaigns />
+        ) : contentTab === 'video' ? (
+          <VideoStudio key={data?.active} />
         ) : contentTab === 'assets' ? (
           <AssetsHub />
         ) : (

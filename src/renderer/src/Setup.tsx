@@ -1,3 +1,4 @@
+import { VideoProviders } from './VideoProvider'
 import { useBrowserStatus, browserGuidance, browserLabel } from './browser'
 import type { Profile } from '../../shared/types'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -14,6 +15,7 @@ import {
   Trash2,
   Pencil,
   Terminal,
+  Film,
   Layers,
   Link2,
   ShieldCheck,
@@ -61,7 +63,8 @@ export function EngineSettings() {
   const current = state((s) => s.engineTab)
   const tabs = [
     { key: 'local', name: t('Local agents', '本地智能体'), Icon: Terminal, Panel: LocalAgents },
-    { key: 'providers', name: t('LLM providers', '模型提供商'), Icon: Layers, Panel: Providers }
+    { key: 'providers', name: t('LLM providers', '模型提供商'), Icon: Layers, Panel: Providers },
+    { key: 'video', name: t('Video models', '视频模型'), Icon: Film, Panel: VideoProviders }
   ] as const
   return (
     <>
@@ -85,7 +88,14 @@ export function EngineSettings() {
               onKeyDown={(e) => {
                 if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
                 e.preventDefault()
-                const next = tabs[e.key === 'Home' ? 0 : e.key === 'End' ? 1 : 1 - i].key
+                const next =
+                  tabs[
+                    e.key === 'Home'
+                      ? 0
+                      : e.key === 'End'
+                        ? tabs.length - 1
+                        : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+                  ].key
                 set({ engineTab: next })
                 document.getElementById('engine-tab-' + next)?.focus()
               }}

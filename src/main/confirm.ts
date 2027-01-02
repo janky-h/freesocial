@@ -1,3 +1,4 @@
+import { referenceLabel } from '../shared/video'
 import { basename } from 'node:path'
 import { platforms, providers, tools } from '../shared/catalog'
 import { agentFor } from '../shared/agents'
@@ -136,6 +137,8 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         start: '确认提交这条公开内容？',
         agent: '发送文稿给本地智能体？',
         'reply-draft': '生成回复草稿？',
+        'video-take': '生成一个付费视频片段？',
+        storyboard: '生成视频分镜？',
         adapt: '用 AI 改写这条内容？',
         reply: '批准通过 DSphere 发送评论回复？'
       }
@@ -147,6 +150,8 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
         start: 'Submit this public post now?',
         agent: 'Send text to the local agent?',
         'reply-draft': 'Generate a reply draft?',
+        'video-take': 'Generate one paid video take?',
+        storyboard: 'Plan a video storyboard?',
         adapt: 'Adapt this content with AI?',
         reply: 'Approve sending this reply via DSphere?'
       }
@@ -208,7 +213,9 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     if (a.summary?.source) details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
   }
   const drafting = a.purpose === 'reply-draft'
-  const adapting = a.purpose === 'adapt'
+  const generating = a.purpose === 'video-take'
+  const planning = a.purpose === 'storyboard'
+  const adapting = a.purpose === 'adapt' || planning || generating
   const reviewed = !!a.summary?.targets?.some((item) => item.review)
   if (drafting && a.summary?.source)
     details.push({ label: zh ? '原评论' : 'Comment', value: a.summary.source })
@@ -234,6 +241,22 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     })
   }
 
+  if (generating)
+    a.images?.forEach((image, index) =>
+      details.push({
+        label: referenceLabel(image.role, index, zh),
+        imageId: image.id,
+        value:
+          image.name +
+          ' · ' +
+          image.width +
+          ' × ' +
+          image.height +
+          ' · ' +
+          (image.size / 1e6).toFixed(2) +
+          ' MB'
+      })
+    )
   const rawPreview = a.summary?.preview ?? a.description
   const preview = reviewed
     ? undefined
@@ -250,43 +273,71 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
 
   return {
     title: titles[a.purpose],
-    message: drafting
-      ? draftSource(a.postSource, zh)
-      : adapting
+    message: generating
+      ? a.images?.length
         ? zh
-          ? '以下内容将发送给所选引擎，用于生成各账号的文案。'
-          : 'The content below is sent to the selected engine to write copy for each account.'
-        : a.commentAuthor
-          ? undefined
-          : a.summary?.source || undefined,
+          ? '将上传下列原始图片（包含文件元数据）、镜头描述和生成参数。请确认你有权分享这些图片。'
+          : 'The listed original images, including embedded metadata, will be uploaded with this direction and settings. Confirm you can share them.'
+        : zh
+          ? '仅发送以下镜头描述和参数。'
+          : 'Only this direction and these settings will be sent.'
+      : planning
+        ? zh
+          ? '所选引擎将收到以下画幅和脚本。'
+          : 'The selected engine will receive this frame shape and script.'
+        : drafting
+          ? draftSource(a.postSource, zh)
+          : adapting
+            ? zh
+              ? '以下内容将发送给所选引擎，用于生成各账号的文案。'
+              : 'The content below is sent to the selected engine to write copy for each account.'
+            : a.commentAuthor
+              ? undefined
+              : a.summary?.source || undefined,
     ...(targets?.length ? { targets } : {}),
     ...(details.length ? { details } : {}),
     ...(preview ? { preview } : {}),
-    note: adapting
+    note: generating
       ? zh
-        ? '可能产生费用。生成的文案仅保存在本地供你审核，不会发布。'
-        : 'Charges may apply. Generated copy stays local for your review and is not published.'
-      : drafting
+        ? '费用未知，按服务商价格计费。关闭窗口或停止查询不会取消远程任务。'
+        : 'The price is unknown. Provider rates apply. Closing this window or stopping checks will not cancel the remote job.'
+      : planning
         ? zh
-          ? '所选引擎将收到上面的内容，可能产生费用。草稿仅供编辑，发送前仍需你确认。'
-          : 'The selected engine will receive this content. Charges may apply. You can edit the draft before approving a reply.'
-        : zh
-          ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
-          : 'The selected engine receives necessary page controls and target details. Charges may apply.',
+          ? '可能产生费用。仅生成供审核的文字分镜，不会上传素材或发布。'
+          : 'Charges may apply. Only a text storyboard is proposed. No media is sent or published.'
+        : adapting
+          ? zh
+            ? '可能产生费用。生成的文案仅保存在本地供你审核，不会发布。'
+            : 'Charges may apply. Generated copy stays local for your review and is not published.'
+          : drafting
+            ? zh
+              ? '所选引擎将收到上面的内容，可能产生费用。草稿仅供编辑，发送前仍需你确认。'
+              : 'The selected engine will receive this content. Charges may apply. You can edit the draft before approving a reply.'
+            : zh
+              ? '所选引擎将接收操作所需的网页控件和目标信息，可能产生费用。'
+              : 'The selected engine receives necessary page controls and target details. Charges may apply.',
     ...(uniquePlatforms.length === 1 ? { platform: uniquePlatforms[0] } : {}),
     ...(uniquePlatforms.length === 0 && engineDetail?.tool ? { tool: engineDetail.tool } : {}),
     tone: 'primary',
-    confirmLabel: adapting
+    confirmLabel: generating
       ? zh
-        ? '生成文案'
-        : 'Generate copy'
-      : drafting
+        ? '同意计费并生成'
+        : 'Accept charges and generate'
+      : planning
         ? zh
-          ? '生成草稿'
-          : 'Generate draft'
-        : zh
-          ? '批准'
-          : 'Approve',
+          ? '生成分镜'
+          : 'Plan storyboard'
+        : adapting
+          ? zh
+            ? '生成文案'
+            : 'Generate copy'
+          : drafting
+            ? zh
+              ? '生成草稿'
+              : 'Generate draft'
+            : zh
+              ? '批准'
+              : 'Approve',
     cancelLabel: zh ? '取消' : 'Cancel'
   }
 }

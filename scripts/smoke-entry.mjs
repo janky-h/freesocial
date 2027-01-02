@@ -1,4 +1,4 @@
-import { app, dialog, Menu, ipcMain } from 'electron'
+import { app, dialog, ipcMain } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
@@ -27,14 +27,6 @@ if (verifyBrowser) {
       return result
     })
 }
-function command(accelerator) {
-  const item = Menu.getApplicationMenu()
-    .items.flatMap((m) => m.submenu?.items ?? [])
-    .find((x) => x.accelerator === accelerator)
-  assert(item)
-  item.click()
-}
-
 app.on('browser-window-created', (_e, win) => {
   const wc = win.webContents
   let errors = 0
@@ -61,53 +53,39 @@ app.on('browser-window-created', (_e, win) => {
       else assert.equal(id, (await import('node:fs')).readFileSync(join(dir, 'id.txt'), 'utf8'))
       db.close()
       if (process.env.FREESOCIAL_INTERACTION) {
-        const [w] = win.getContentSize()
-        const click = async (x, y) => {
-          for (const type of ['mouseDown', 'mouseUp'])
-            wc.sendInputEvent({
-              type,
-              x: Math.round((w * x) / 1150),
-              y: Math.round((y * 1440) / 1150),
-              button: 'left',
-              clickCount: 1
-            })
-          await wait(250)
-        }
-        const key = async (keyCode) => {
-          wc.sendInputEvent({ type: 'keyDown', keyCode })
-          wc.sendInputEvent({ type: 'keyUp', keyCode })
-          await wait(100)
-        }
-        if (pass === 'first') {
-          command('CmdOrCtrl+N')
-          await wait(450)
-          await wc.insertText('Coastal field notes')
-          await key('Tab')
-          await wc.insertText('第一班渡轮 · The first ferry')
-          command('CmdOrCtrl+S')
-          await wait(500)
-          await key('Escape')
-          await click(51, 184)
-          await wait(230)
-          await click(925, 120)
-          await wait(200)
-          // The media sheet focuses Headline, followed by Subtitle, ratios and palettes.
-          for (let n = 0; n < 8; n++) await key('Tab')
-          await key('Enter')
-          await wait(700)
-          // Reopen to start with a known focus after the asynchronous media write.
-          await key('Escape')
-          await click(925, 120)
-          for (let n = 0; n < 9; n++) await key('Tab')
-          await key('Enter')
-          await wait(6200)
-          await key('Escape')
-          command('CmdOrCtrl+S')
-          await wait(450)
-        }
+        // Exercise the shipped preload and validated IPC instead of pixel coordinates
+        // and menu commands that no longer open the former Studio editor.
+        const result = await wc.executeJavaScript(`(async()=>{
+          const call=async(op,data)=>{const reply=await window.social.call(op,data);if(!reply.ok)throw new Error(op+' '+reply.error);return reply.result}
+          const {active:brand,drafts}=await call('workspace.list',{})
+          if(${JSON.stringify(pass)}==='restart'){
+            const draft=drafts.find(d=>d.title==='Coastal field notes')
+            return call('export.prepare',{brand,id:draft.id,revision:draft.revision})
+          }
+          const canvas=document.createElement('canvas')
+          const ctx=canvas.getContext('2d')
+          ctx.fillRect(0,0,100,100)
+          const cover=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))
+          const stream=canvas.captureStream(10)
+          const recorder=new MediaRecorder(stream,{mimeType:'video/webm'})
+          const video=new Promise(resolve=>recorder.ondataavailable=e=>resolve(e.data))
+          recorder.start()
+          for(let n=0;n<5;n++){
+            ctx.clearRect(n*10,0,10,10)
+            await new Promise(resolve=>setTimeout(resolve,120))
+          }
+          recorder.stop()
+          const clip=await video
+          stream.getTracks().forEach(track=>track.stop())
+          const attachments=[]
+          for(const [kind,blob] of [['png',cover],['webm',clip]]){
+            const asset=await call('media.create',{brand,kind,bytes:new Uint8Array(await blob.arrayBuffer())})
+            attachments.push(asset.id)
+          }
+          return call('brief.save',{brand,id:crypto.randomUUID(),revision:0,title:'Coastal field notes',body:'第一班渡轮 · The first ferry',source:null,account:null,attachments,reminder:null})
+        })()`)
+        assert(result)
         if (pass === 'restart') {
-          command('CmdOrCtrl+Shift+E')
-          await wait(450)
           const folder = readdirSync(dir).find((f) => f.startsWith('FreeSocial-'))
           assert(folder, 'Missing export')
           assert.equal(
@@ -132,7 +110,7 @@ app.on('browser-window-created', (_e, win) => {
             '1a45dfa3'
           )
           console.log('PASS cover and video files persisted')
-          console.log('PASS native edit, save, close, restart and exported UTF-8 file')
+          console.log('PASS renderer IPC save, restart and exported UTF-8 file')
           if (verifyBrowser) {
             for (let i = 0; !browserReport && i < 130; i++) await wait(100)
             assert.equal(browserReport?.status, 'online')

@@ -227,3 +227,15 @@ Setup owns this repair. Defects and design are in [FS-001-T09](FS-001-T09.md). O
 - Build `11664eb55f2a` passed `pnpm build`, `pnpm lint`, `git diff --check`, all 195 tests in `pnpm exec tsx --test --test-concurrency=4 tests/*.test.ts` and `pnpm smoke`.
 - The same build, started in an isolated Electron profile with a private `TMPDIR`, found one live DSphere instance through the production connector and logged `browser.online`. The disconnected screens were reviewed in that window with a simulated status.
 - Gaps: the fallback 2.1.11 connector does not report these states and keeps the earlier behavior. A browser started with its own custom `TMPDIR` is not found. The older `FREESOCIAL_INTERACTION=1` smoke path already failed with "Missing export" before this change. Windows execution, independent review and release are pending.
+
+### FS-003 · Daily operations pilot
+
+The [implementation record](../FS-003/implementation.md) follows the [pilot plan](../FS-003/plan.md) from baseline `8d06ffb`. The Electron desktop adds scoped checkpoint readings, reply recovery, single-profile ownership, opt-in briefings, exact issue links and a workspace copy. Schema 6 adds a write compatibility boundary. The pilot remains local and unreleased.
+
+### FS-004 · Video Studio and generated takes
+
+The Electron desktop now includes [Video Studio](../FS-004/product.md) under Content and Video models under Agents & models. This is separate from the offline design study. The [implementation and verification record](../FS-004/verification.md) covers storyboard approval, local rendering, regional key setup, take generation, export and the campaign handoff. Provider access was simulated. No paid work, publication, merge or release was performed.
+
+#### FS-004 · Image-to-video 1.2
+
+Video Studio now saves ordered library images on each shot for Seedance 2.0. Choose visual references or first and last frames. The existing per-take approval shows the original images before upload. The [integrated verification](../FS-004/verification.md#image-to-video-verification--12) covers regional request fixtures, native review and cancellation, asset isolation and offline rendering. No live generation was run.

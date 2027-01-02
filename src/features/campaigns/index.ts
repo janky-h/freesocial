@@ -1,3 +1,4 @@
+import { citation, attachCitations, checkCitations } from '../triage/citations'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { operation, scope, id } from '../../main/runtime/core/operation'
@@ -79,6 +80,7 @@ export const campaignOps = {
       pillar: z.string().trim().max(80).default(''),
       sourceBrief: z.string().max(MAX_BODY).default(''),
       sourceUrl: z.string().max(2048).default(''),
+      citations: z.array(citation).max(5).default([]),
       sessionId: z.string().max(64).default(''),
       assetIds: assets.default([]),
       accountIds: accounts.default([]),
@@ -88,6 +90,7 @@ export const campaignOps = {
       const campId = transaction(c.db, () => {
         const media = assetRefs(c.db, input.brand, input.assetIds)
         const campaignId = insertCampaign(c.db, input)
+        attachCitations(c.db, input.brand, campaignId, input.citations)
         for (const accountId of input.accountIds)
           insertVariant(c.db, {
             ...input,
@@ -488,6 +491,7 @@ export const campaignOps = {
           t
         )
       const camp = loadCampaign(c.db, brand, campaignId)
+      checkCitations(c.db, brand, campaignId)
       const prepared: Array<{ t: z.infer<typeof target>; d: PreparedDelivery }> = []
       for (const t of targets) {
         const v = find(t, camp)
@@ -523,6 +527,7 @@ export const campaignOps = {
       requireThat(c.active === brand, 'forbidden')
       const created = Date.now()
       const jobs = transaction(c.db, () => {
+        checkCitations(c.db, brand, campaignId)
         const latest = loadCampaign(c.db, brand, campaignId)
         const recorded = prepared.map(({ t, d }) => {
           const v = find(t, latest)

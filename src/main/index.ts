@@ -1,3 +1,4 @@
+import { recoverInterrupted } from '../features/operations/pilot'
 import { startDiagnostics } from './diagnostics'
 import { traceEvent, traceError, traceSpan } from './runtime/core/trace'
 import { agentPaths } from '../features/setup'
@@ -20,7 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
-import { openDb, pref, Issue } from './runtime/core/storage'
+import { openDb, pref, Issue, transaction } from './runtime/core/storage'
 import { Runtime } from './runtime/core/dispatch'
 import { Scheduler } from './runtime/core/scheduler'
 import {
@@ -41,6 +42,7 @@ let runtime: Runtime
 let scheduler: Scheduler
 let dirty = false
 let quitting = false
+let quitAfterSave = false
 const pendingConfirms = new Map<string, (accepted: boolean) => void>()
 function cancelPendingConfirms() {
   for (const resolve of pendingConfirms.values()) resolve(false)
@@ -181,22 +183,27 @@ function trusted(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
     ? url.origin === new URL(dev).origin
     : url.protocol === 'file:' && fileURLToPath(url) === page
 }
+const started = Date.now()
+const owner = app.requestSingleInstanceLock()
+if (!owner) app.exit(0)
 app
   .whenReady()
   .then(() => {
+    if (!owner) return
     if (process.platform === 'darwin' && app.dock) {
       const dockIcon = nativeImage.createFromPath(appIconPath)
       if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon)
     }
     const dir = app.getPath('userData')
     const stopDiagnostics = startDiagnostics(dir, app.isPackaged, __BUILD__)
+    traceEvent('app.owner', Date.now() - started)
     app.once('quit', () => {
       traceEvent('app.quit')
-      void closeConnector()
       stopDiagnostics()
     })
     mkdirSync(join(dir, 'vault'), { recursive: true, mode: 0o700 })
     const db = openDb(join(dir, 'workspace.sqlite'))
+    transaction(db, () => recoverInterrupted(db))
     traceEvent('database.open')
     const keyFile = (id: string) => join(dir, 'vault', id + '.bin')
     function create() {
@@ -288,6 +295,7 @@ app
         const res = await runtime.dispatchForBrand(brand, 'social.due', { brand })
         return res.ok && res.result === true
       })
+      runtime.state.schedulesPaused = () => scheduler.isPaused()
       scheduler.start()
       syncTray()
       menu()
@@ -308,10 +316,13 @@ app
           defaultId: 1,
           cancelId: 0
         })
+        quitAfterSave = quitting && answer === 1
+        if (answer !== 2) quitting = false
         if (answer === 1) send({ type: 'menu', command: 'close' })
         if (answer === 2) {
           dirty = false
-          w.close()
+          if (quitting) setImmediate(() => app.quit())
+          else w.close()
         }
       })
       w.once('closed', () => {
@@ -368,25 +379,53 @@ app
       if (trusted(e)) dirty = flag === true
     })
     ipcMain.on('social:close', (e) => {
-      if (trusted(e) && !dirty) win?.close()
+      if (trusted(e) && !dirty) {
+        if (quitAfterSave) app.quit()
+        else win?.close()
+      }
     })
+    let draining = false
     app.on('before-quit', () => {
       quitting = true
+    })
+    app.on('will-quit', (event) => {
+      event.preventDefault()
+      if (draining) return
+      draining = true
+      const start = Date.now()
+      scheduler.stop()
       cancelPendingConfirms()
-      scheduler?.stop()
-      runtime?.dispose()
-    })
-    app.on('will-quit', () => {
-      if (tray) {
-        tray.destroy()
-        tray = null
+      runtime.dispose()
+      tray?.destroy()
+      tray = null
+      let finished = false
+      const finish = () => {
+        if (finished) return
+        finished = true
+        traceEvent('app.drain', Date.now() - start)
+        try {
+          db.close()
+        } finally {
+          app.exit(0)
+        }
       }
-      db.close()
+      const timeout = setTimeout(finish, 3500)
+      void Promise.allSettled([runtime.drain(), closeConnector()]).then(() => {
+        clearTimeout(timeout)
+        finish()
+      })
     })
-    app.on('activate', () => {
+    const focusOwner = () => {
+      if (quitting) return
       if (!win) create()
-      else win.show()
-    })
+      else {
+        if (win.isMinimized()) win.restore()
+        win.show()
+        win.focus()
+      }
+    }
+    app.on('second-instance', focusOwner)
+    app.on('activate', focusOwner)
     create()
   })
   .catch((error) => {
@@ -398,5 +437,5 @@ app
     app.quit()
   })
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !trayEnabled()) app.quit()
+  if (!quitting && runtime && process.platform !== 'darwin' && !trayEnabled()) app.quit()
 })

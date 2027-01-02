@@ -68,6 +68,12 @@ test('approved half-hour profile sync survives restart, respects pause, preserve
   await scheduler.tick()
   assert.equal((await f.call('account.syncSchedule', key))?.due, null)
   assert.equal((await f.call('account.center', key))?.details.followers, '46')
+  const attention = async () => (await f.call('analytics.overview', { brand, days: 7 })).needsYou
+  assert.deepEqual(
+    (await attention()).map((item) => item.target),
+    [{ type: 'account', id }]
+  )
   await f.call('account.setSyncSchedule', { ...setup, revision: schedule.revision, minutes: 0 })
   assert.equal(await f.call('account.syncSchedule', key), null)
+  assert.deepEqual(await attention(), [])
 })

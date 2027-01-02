@@ -1,3 +1,5 @@
+import { dueBriefings } from '../../../features/social/briefing'
+import { pendingReads } from '../../../features/social/checkpoints'
 import { traceError } from './trace'
 import type { DatabaseSync } from 'node:sqlite'
 
@@ -37,16 +39,25 @@ export class Scheduler {
   dueBrands(now = Date.now()): string[] {
     const rows = this.db
       .prepare(
-        `SELECT DISTINCT brand FROM deliveries WHERE state='scheduled' AND due<=?
-         UNION
-         SELECT DISTINCT brand FROM watches WHERE due<=? AND interval>0
+        `SELECT DISTINCT brand FROM watches WHERE due<=? AND interval>0
          UNION
          SELECT DISTINCT brand FROM account_sync_schedules WHERE due<=?
          UNION
-         SELECT DISTINCT brand FROM platform_trends WHERE enabled=1 AND interval_minutes>0 AND due<=?`
+         SELECT DISTINCT brand FROM platform_trends WHERE enabled=1 AND interval_minutes>0 AND due<=? UNION SELECT brand FROM (${pendingReads}) WHERE due<=?`
       )
       .all(now, now, now, now) as Array<{ brand: string }>
-    return rows.map((r) => String(r.brand))
+    const deliveries = this.db
+      .prepare(
+        "SELECT brand FROM deliveries WHERE state='scheduled' AND due<=? GROUP BY brand ORDER BY MIN(due)"
+      )
+      .all(now)
+    return [
+      ...new Set([
+        ...deliveries.map((row) => String(row.brand)),
+        ...rows.map((r) => String(r.brand)),
+        ...dueBriefings(this.db, now).map((p) => p.brand)
+      ])
+    ]
   }
 
   async tick(now = Date.now()): Promise<number> {

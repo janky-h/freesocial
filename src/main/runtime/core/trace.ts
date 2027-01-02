@@ -30,6 +30,8 @@ const deliverySteps = [
 ] as const
 type Event =
   | `delivery.${(typeof deliverySteps)[number]}.${JobStepStatus}`
+  | 'app.owner'
+  | 'app.drain'
   | 'app.quit'
   | 'app.startup-failed'
   | 'database.open'

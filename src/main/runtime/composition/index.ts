@@ -1,3 +1,4 @@
+import { video } from '../../../features/video'
 import { social } from '../../../features/social'
 import { agentOps } from '../../../features/social/engine'
 import { work } from '../../../features/work'
@@ -33,6 +34,7 @@ export const commands = register(
   studio,
   delivery,
   media,
+  video,
   content,
   setup,
   modelOps,

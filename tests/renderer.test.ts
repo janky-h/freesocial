@@ -477,7 +477,7 @@ test('user can bind a configured engine to DSphere Browser from the DSphere Brow
   assert.equal(snap.automationBinding?.status, 'bound')
 })
 
-test('one configuration page keeps both tab selections and edits a model through its drawer', async (t) => {
+test('one configuration page keeps tab selections and edits a model through its drawer', async (t) => {
   const { doc, q, enter, click, f } = await desktop(t, async (f) => {
     const brand = (await f.call('workspace.create', { name: 'Setup' })).active
     await f.call('profile.save', {
@@ -491,7 +491,7 @@ test('one configuration page keeps both tab selections and edits a model through
     })
   })
   await click('Agents & models')
-  assert.equal(doc.querySelectorAll('[role=tab]').length, 2)
+  assert.equal(doc.querySelectorAll('[role=tab]').length, 3)
   await enter('[role=tabpanel]:not([hidden]) input', 'agent')
   await click('LLM providers')
   await click('Edit')
@@ -1504,4 +1504,63 @@ test('reply panel tracks generation, one thread and verified delivery without to
   assert.match(q('.replyProgress .attention').textContent!, /回复已发送 · 未能更新已读状态/)
   assert.doesNotMatch(q('.replyProgress .openingActions').textContent!, /重试|返回编辑/)
   await click('完成')
+})
+
+test('video setup and script editing use branded drawers and preserve bilingual content', async (t) => {
+  const { click, enter, doc, q, f } = await desktop(t)
+  await click('Agents & models')
+  await click('Video models')
+  assert(q('#engine-panel-video .identity svg.mark'))
+  await click('Set up key')
+  await enter('dialog.drawer input[type=password]', 'fixture-secret')
+  await click('Save key')
+  assert(!doc.body.textContent?.includes('fixture-secret'))
+  await click('Manage key')
+  assert.equal((q('dialog input[type=password]') as HTMLInputElement).value, '')
+  await click('Cancel')
+  await click('Content')
+  await click('Video Studio')
+  await click('New video')
+  // Native playback and canvas output are exercised by scripts/video-smoke.mjs.
+  Object.defineProperty(doc.defaultView!.HTMLCanvasElement.prototype, 'getContext', {
+    value: () => null
+  })
+  await enter('dialog.drawer input', 'Morning')
+  await enter('dialog.drawer textarea', 'Dawn\n日出')
+  await click('Split by line')
+  assert.match(q('dialog').textContent!, /日出/)
+  await click('Use storyboard')
+  assert(q('dialog .identity svg.mark'))
+  await click('Later')
+  await click('Save project')
+  const orig = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = orig
+  })
+  let submissions = 0
+  f.ports.approve = async (a) => a.purpose === 'video-take' && a.description.startsWith('Dawn')
+  globalThis.fetch = async (_, options) => {
+    if (options?.method === 'POST') {
+      submissions++
+      return Response.json({ id: 'cgt-test' })
+    }
+    return Response.json({ id: 'cgt-test', model: 'doubao-seedance-2-0-260128', status: 'running' })
+  }
+  await click('Save & generate take')
+  assert.match(q('dialog .cutTask').textContent!, /Queued/)
+  await click('Stop checks')
+  await click('Check task')
+  for (let i = 0; i < 50 && !q('dialog .cutTask').textContent?.includes('Generating'); i++)
+    await delay(10)
+  assert.match(q('dialog .cutTask').textContent!, /Generating/)
+  assert.equal(submissions, 1)
+  await click('Cancel')
+  const brand = (await f.call('workspace.list', {})).active
+  assert.equal((await f.call('video.list', { brand })).projects[0].cut.shots[0].caption, '日出')
+  await click('Settings')
+  await click('简体中文')
+  await click('内容库')
+  if (!doc.body.textContent?.includes('新建视频')) await click('视频创作')
+  await click('新建视频')
+  assert.match(q('dialog.drawer').textContent!, /按行分镜/)
 })

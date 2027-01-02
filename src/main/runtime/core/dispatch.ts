@@ -49,11 +49,15 @@ export class Runtime {
       changed: () => this.onChanged(this.state.active)
     }
   }
+  async drain() {
+    while (this.running.size) await new Promise((resolve) => setTimeout(resolve, 25))
+  }
   dispose() {
     this.queue.cancelAll()
     this.lifetime.abort()
   }
   async dispatchForBrand<K extends Key>(brand: string, op: K, data: unknown): Promise<Reply<unknown>> {
+    if (this.lifetime.signal.aborted) return { ok: false, error: 'canceled' }
     const task = new AbortController()
     this.running.add(task)
     try {
@@ -88,6 +92,7 @@ export class Runtime {
     }
   }
   async dispatch(raw: unknown): Promise<Reply<unknown>> {
+    if (this.lifetime.signal.aborted) return { ok: false, error: 'canceled' }
     const task = new AbortController()
     this.running.add(task)
     try {

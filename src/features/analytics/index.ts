@@ -1,3 +1,6 @@
+import { activeBinding } from '../social/binding'
+import type { Context } from '../../main/runtime/core/operation'
+import { checkpointOverview, count } from './checkpoints'
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -16,13 +19,12 @@ export type PlatformMetricRollup = {
   lastObservedAt: number | null
 }
 
-export type VelocityPoint = {
-  checkpoint: '+2h' | '+24h' | '+72h' | '+7d'
-  postValue: number | null
-  medianValue: number | null
-}
-
 export type NeedsYouItem = {
+  brand: string
+  target:
+    | { type: 'account'; id: string }
+    | { type: 'delivery'; id: string; state: string }
+    | { type: 'comment'; watch: string; key: string }
   id: string
   severity: 'critical' | 'warn' | 'lead'
   kind: 'risk-comment' | 'auth-wall' | 'uncertain-delivery' | 'lead-comments' | 'stale-session'
@@ -55,19 +57,13 @@ function parseJson<T>(raw: unknown, fallback: T): T {
   }
 }
 
-function numericMetric(metrics: Record<string, unknown>, key: string): number | null {
-  const val = metrics[key]
-  return typeof val === 'number' && Number.isFinite(val) ? val : null
-}
-
-function median(values: number[]): number | null {
-  if (!values.length) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2)
-}
-
-function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, days: number) {
+function buildOverview(c: Context, brand: string, days: number) {
+  const db = c.db
+  const bindings = new Map<string, string | null>()
+  const binding = (id: string) => {
+    if (!bindings.has(id)) bindings.set(id, activeBinding(c, brand, id))
+    return bindings.get(id)
+  }
   const now = Date.now()
   const cutoff = now - days * 86_400_000
   const playbook = readPlaybook(db, brand)
@@ -76,25 +72,33 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
   const postWatches = db
     .prepare(
       `SELECT w.id, w.account, w.url, a.platform, a.label AS account_label,
-              s.at AS observed_at, s.metrics, s.partial
+              s.at AS observed_at, s.metrics, s.partial,b.binding AS captured_binding
        FROM watches w
        JOIN accounts a ON a.brand = w.brand AND a.id = w.account
        LEFT JOIN samples s ON s.id = (
-         SELECT s2.id FROM samples s2 WHERE s2.watch = w.id ORDER BY s2.at DESC LIMIT 1
+         SELECT s2.id FROM samples s2 WHERE s2.watch = w.id AND s2.source='dsphere-agent' AND s2.at<=? AND s2.url=w.url ORDER BY s2.at DESC,s2.id LIMIT 1
        )
+       LEFT JOIN sample_scope b ON b.sample=s.id
        WHERE w.brand = ? AND w.kind = 'post'`
     )
-    .all(brand) as Array<{
+    .all(now, brand) as Array<{
     id: string
     account: string
     url: string
     platform: string
     account_label: string
+    captured_binding: string | null
     observed_at: number | null
     metrics: string | null
     partial: number | null
   }>
 
+  for (const row of postWatches) {
+    if (row.captured_binding && row.captured_binding !== binding(row.account)) {
+      row.metrics = null
+      row.observed_at = null
+    }
+  }
   // Keep incompatible platform metric types strictly separate (never sum views + reads!)
   const metricSpec: Record<string, PlatformMetricRollup['metricKey']> = {
     douyin: 'views',
@@ -116,8 +120,7 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
       missingPosts: 0,
       lastObservedAt: null
     }
-    const parsed = row.metrics ? parseJson<Record<string, unknown>>(row.metrics, {}) : {}
-    const val = numericMetric(parsed, metricKey)
+    const val = count(row.metrics, metricKey)
     if (val === null) {
       current.missingPosts += 1
     } else {
@@ -153,94 +156,15 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
     pillarCounts.set(key, entry)
   }
 
-  // Golden-Window Velocity (+2h, +24h, +72h, +7d) computed purely from real SQLite samples
-  const allSamples = db
-    .prepare(
-      `SELECT s.watch, s.at, s.metrics, w.url, a.platform, a.label AS account_label
-       FROM samples s
-       JOIN watches w ON w.id = s.watch
-       JOIN accounts a ON a.brand = w.brand AND a.id = w.account
-       WHERE w.brand = ? AND w.kind = 'post'
-       ORDER BY s.watch, s.at ASC`
-    )
-    .all(brand) as Array<{
-    watch: string
-    at: number
-    metrics: string
-    url: string
-    platform: string
-    account_label: string
-  }>
-
-  const byWatch = new Map<string, typeof allSamples>()
-  for (const s of allSamples) {
-    const list = byWatch.get(s.watch) ?? []
-    list.push(s)
-    byWatch.set(s.watch, list)
-  }
-
-  const checkpoints: Array<['+2h' | '+24h' | '+72h' | '+7d', number]> = [
-    ['+2h', 2 * 3600_000],
-    ['+24h', 24 * 3600_000],
-    ['+72h', 72 * 3600_000],
-    ['+7d', 168 * 3600_000]
-  ]
-
-  let featuredWatch: { url: string; platform: string; accountLabel: string; metricKey: string } | null =
-    null
-  const watchTrajectories: Array<{
-    watch: string
-    url: string
-    platform: string
-    accountLabel: string
-    metricKey: string
-    values: Array<number | null>
-    latestAt: number
-  }> = []
-
-  for (const [watchId, list] of byWatch) {
-    if (!list.length) continue
-    const firstAt = list[0].at
-    const mKey = metricSpec[list[0].platform] ?? 'likes'
-    const vals = checkpoints.map(([, offset], idx) => {
-      const target = firstAt + offset
-      const candidates = list.filter((s) => s.at <= target + 6 * 3600_000)
-      const pick = idx === 0 ? list[0] : candidates[candidates.length - 1]
-      if (!pick) return null
-      return numericMetric(parseJson<Record<string, unknown>>(pick.metrics, {}), mKey)
-    })
-    watchTrajectories.push({
-      watch: watchId,
-      url: list[0].url,
-      platform: list[0].platform,
-      accountLabel: list[0].account_label,
-      metricKey: mKey,
-      values: vals,
-      latestAt: list[list.length - 1].at
-    })
-  }
-  watchTrajectories.sort((a, b) => b.latestAt - a.latestAt)
-  const latestTraj = watchTrajectories[0]
-  const velocity: VelocityPoint[] = checkpoints.map(([checkpoint], idx) => {
-    const peerVals = watchTrajectories
-      .filter((t) => !latestTraj || t.platform === latestTraj.platform)
-      .map((t) => t.values[idx])
-      .filter((v): v is number => v !== null)
-    return {
-      checkpoint,
-      postValue: latestTraj ? latestTraj.values[idx] : null,
-      medianValue: median(peerVals)
-    }
-  })
-  if (latestTraj) {
-    featuredWatch = {
-      url: latestTraj.url,
-      platform: latestTraj.platform,
-      accountLabel: latestTraj.accountLabel,
-      metricKey: latestTraj.metricKey
-    }
-  }
-
+  const { featuredWatch, velocity, results } = checkpointOverview(
+    db,
+    brand,
+    now,
+    cutoff,
+    metricSpec,
+    postWatches,
+    binding
+  )
   // Needs You priority stack for Today Command Center
   const needsYou: NeedsYouItem[] = []
   const blockedDeliveries = db
@@ -265,6 +189,8 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
 
   for (const d of blockedDeliveries) {
     needsYou.push({
+      brand,
+      target: { type: 'delivery', id: d.id, state: d.state },
       id: `delivery:${d.id}`,
       severity: d.state === 'uncertain' ? 'critical' : 'warn',
       kind: d.state === 'uncertain' ? 'uncertain-delivery' : 'auth-wall',
@@ -283,6 +209,29 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
     })
   }
 
+  for (const row of db
+    .prepare(
+      `SELECT s.id,s.last_attempt,a.platform,a.label FROM account_sync_schedules s
+      JOIN accounts a ON a.brand=s.brand AND a.id=s.id
+      WHERE s.brand=? AND s.due IS NULL AND s.error IS NOT NULL ORDER BY s.last_attempt DESC`
+    )
+    .all(brand)) {
+    const id = String(row.id)
+    needsYou.push({
+      brand,
+      target: { type: 'account', id },
+      id: 'account:' + id,
+      severity: 'warn',
+      kind: 'stale-session',
+      accountId: id,
+      platform: String(row.platform),
+      accountLabel: String(row.label),
+      title: 'Profile sync paused',
+      detail: 'Review the account and resume sync in Account Center.',
+      actionPage: 'accounts',
+      at: Number(row.last_attempt)
+    })
+  }
   const urgentComments = db
     .prepare(
       `SELECT c.watch, c.key, c.author, c.body, c.firstSeen, t.category,
@@ -309,6 +258,8 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
 
   for (const cm of urgentComments) {
     needsYou.push({
+      brand,
+      target: { type: 'comment', watch: cm.watch, key: cm.key },
       id: `comment:${cm.watch}:${cm.key}`,
       severity: cm.category === 'risk' ? 'critical' : 'lead',
       kind: cm.category === 'risk' ? 'risk-comment' : 'lead-comments',
@@ -325,7 +276,7 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
   // Due Today deliveries
   const startOfDay = new Date()
   startOfDay.setHours(0, 0, 0, 0)
-  const endOfDay = startOfDay.getTime() + 86_400_000
+  const endOfDay = new Date(startOfDay).setDate(startOfDay.getDate() + 1)
   const dueToday = (
     db
       .prepare(
@@ -366,17 +317,7 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
     triageCounts[r.category] = { total: Number(r.cnt), repliedOrRead: Number(r.seen_cnt) }
   }
 
-  // Verified publications in range
-  const verifiedPubs = Number(
-    (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM deliveries
-           WHERE brand=? AND mode='publish' AND state='verified' AND created >= ?`
-        )
-        .get(brand, cutoff) as { n: number }
-    ).n
-  )
+  const verifiedPubs = results.length
 
   return {
     days,
@@ -385,6 +326,7 @@ function buildOverview(db: import('node:sqlite').DatabaseSync, brand: string, da
     pillarAttribution: Array.from(pillarCounts.values()),
     featuredWatch,
     velocity,
+    results,
     needsYou,
     dueToday,
     triageCounts,
@@ -458,19 +400,19 @@ function ensurePlaybooksSeeded(db: import('node:sqlite').DatabaseSync, brand: st
 export const analyticsOps = {
   'analytics.overview': operation(
     z.strictObject({ ...scope, days: z.number().int().min(1).max(365).default(30) }),
-    (c, { brand, days }) => buildOverview(c.db, brand, days)
+    (c, { brand, days }) => buildOverview(c, brand, days)
   ),
 
   'analytics.benchmarks': operation(z.strictObject(scope), (c, { brand }) => {
     const accounts = c.db
-      .prepare('SELECT * FROM benchmark_accounts WHERE brand=? ORDER BY created_at DESC')
-      .all(brand) as Array<Record<string, unknown>>
-    const posts = c.db
-      .prepare('SELECT * FROM benchmark_posts WHERE brand=? ORDER BY observed_at DESC LIMIT 60')
+      .prepare(
+        'SELECT a.*, (SELECT COUNT(*) FROM benchmark_posts p WHERE p.brand=a.brand AND p.benchmark_id=a.id) AS unverified FROM benchmark_accounts a WHERE a.brand=? ORDER BY created_at DESC'
+      )
       .all(brand) as Array<Record<string, unknown>>
     return {
       accounts: accounts.map((a) => ({
         id: String(a.id),
+        unverifiedCount: Number(a.unverified),
         platform: String(a.platform),
         label: String(a.label),
         handle: String(a.handle),
@@ -478,16 +420,8 @@ export const analyticsOps = {
         notes: String(a.notes),
         createdAt: Number(a.created_at)
       })),
-      posts: posts.map((p) => ({
-        id: String(p.id),
-        benchmarkId: String(p.benchmark_id),
-        title: String(p.title),
-        url: String(p.url),
-        metrics: parseJson<Record<string, number | string | null>>(p.metrics_json, {}),
-        hookTag: String(p.hook_tag),
-        observedAt: Number(p.observed_at),
-        source: String(p.source)
-      }))
+      // No legacy row carries a collector receipt.
+      posts: [] as { benchmarkId: string; title: string; hookTag: string; url: string }[]
     }
   }),
 
@@ -535,45 +469,6 @@ export const analyticsOps = {
     }
   ),
 
-  // Strictly requires dsphere-agent provenance; kept isolated from owned account totals.
-  'analytics.recordBenchmarkPost': operation(
-    z.strictObject({
-      ...scope,
-      benchmarkId: id,
-      title: z.string().trim().min(1).max(240),
-      url: z.string().trim().max(2048).default(''),
-      metrics: z.record(z.string(), z.union([z.number(), z.string(), z.null()])).default({}),
-      hookTag: z.string().trim().max(60).default(''),
-      source: z.literal('dsphere-agent')
-    }),
-    (c, input) => {
-      const exists = c.db
-        .prepare('SELECT 1 FROM benchmark_accounts WHERE brand=? AND id=?')
-        .get(input.brand, input.benchmarkId)
-      requireThat(exists, 'forbidden')
-      const postId = randomUUID()
-      const now = Date.now()
-      c.db
-        .prepare(
-          `INSERT INTO benchmark_posts(id, brand, benchmark_id, title, url, metrics_json, hook_tag, observed_at, source)
-           VALUES (?,?,?,?,?,?,?,?,?)`
-        )
-        .run(
-          postId,
-          input.brand,
-          input.benchmarkId,
-          input.title,
-          input.url,
-          JSON.stringify(input.metrics),
-          input.hookTag,
-          now,
-          input.source
-        )
-      c.changed()
-      return { id: postId, observedAt: now }
-    }
-  ),
-
   'analytics.exportReport': operation(
     z.strictObject({
       ...scope,
@@ -585,7 +480,7 @@ export const analyticsOps = {
       const brandRow = c.db.prepare('SELECT name FROM brands WHERE id=?').get(brand) as
         { name: string } | undefined
       requireThat(brandRow, 'forbidden')
-      const overview = buildOverview(c.db, brand, days)
+      const overview = buildOverview(c, brand, days)
       const zh = locale === 'zh-CN'
       const lines: string[] = [
         zh
@@ -601,7 +496,9 @@ export const analyticsOps = {
         `- ${zh ? '活跃内容企划数' : 'Active campaigns'}: **${overview.totalCampaigns}**`,
         `- ${zh ? '待处理事项（Needs You）' : 'Open Needs You items'}: **${overview.needsYou.length}**`,
         '',
-        zh ? `## 2. 分平台实采指标（口径隔离）` : `## 2. Platform Metrics (Separated by Definition)`,
+        zh
+          ? `## 2. 期间最近一次采集的累计值（按平台）`
+          : `## 2. Latest lifetime counts observed in the period`,
         ''
       ]
       if (overview.platformRollups.length === 0) {
@@ -642,6 +539,23 @@ export const analyticsOps = {
         }
       }
 
+      lines.push('', zh ? '## 5. 核实发布后的采集结果' : '## 5. Checkpoints since verification', '')
+      const stamp = (n: number | null) => (n === null ? '—' : new Date(n).toISOString())
+      for (const r of overview.results) {
+        lines.push(
+          `- ${r.title || (zh ? '未关联企划' : 'Unattributed')} · ${r.pillar || '—'} · ${r.platform} · ${r.accountLabel} · ${r.doc} v${r.revision} · ${r.format || '—'} · ${stamp(r.verifiedAt)} · ${r.url}`
+        )
+        for (const p of r.points)
+          lines.push(
+            `  - ${p.checkpoint} · ${r.metricKey} ${p.postValue ?? '—'} · ${stamp(p.at)} · ${zh ? '中位数' : 'Median'} ${p.medianValue ?? (zh ? '历史数据不足' : 'Insufficient history')} (n=${p.peerCount})`
+          )
+      }
+      if (!overview.results.length && overview.featuredWatch) {
+        const r = overview.featuredWatch
+        lines.push(
+          `- ${zh ? '仅最近一次采集' : 'Latest only'} · ${r.metricKey} ${r.value ?? '—'} · ${stamp(r.at)}`
+        )
+      }
       const markdown = lines.join('\n')
       let savedPath = ''
       if (saveToFolder) {
@@ -816,6 +730,10 @@ export const analyticsOps = {
       engine: z.string().max(120).default('')
     }),
     (c, { brand, id: pbId, enabled, scheduleHhmm, engine: engineKey }) => {
+      requireThat(
+        !c.db.prepare('SELECT 1 FROM briefing_plans WHERE brand=? AND playbook=?').get(brand, pbId),
+        'stale'
+      )
       const exists = c.db
         .prepare('SELECT 1 FROM operator_playbooks WHERE brand=? AND id=?')
         .get(brand, pbId)
@@ -852,15 +770,15 @@ export const analyticsOps = {
         detail: `${browser.instances.length} online instance(s) · read-only`,
         at: Date.now()
       })
-      const triage = runLocalTriageForBrand(c.db, brand, String(pb.engine || 'local-rules'))
+      const triage = runLocalTriageForBrand(c.db, brand, 'local-rules')
       steps.push({
         key: 'triage',
-        label: 'Local AI intent & risk triage',
+        label: 'Local rules for intent and risk',
         status: 'done',
         detail: `Classified ${triage.triaged} SQLite comments (0 browser writes)`,
         at: Date.now()
       })
-      const overview = buildOverview(c.db, brand, 7)
+      const overview = buildOverview(c, brand, 7)
       steps.push({
         key: 'gate',
         label: 'Human Approval Gate',
@@ -876,13 +794,7 @@ export const analyticsOps = {
           }
         ).n
       )
-      const benchmarks = Number(
-        (
-          c.db.prepare('SELECT COUNT(*) AS n FROM benchmark_posts WHERE brand=?').get(brand) as {
-            n: number
-          }
-        ).n
-      )
+      const benchmarks = 0
       const playbook = readPlaybook(c.db, brand)
       steps.push({
         key: 'sources',
@@ -906,7 +818,7 @@ export const analyticsOps = {
         at: Date.now()
       })
     } else {
-      const overview = buildOverview(c.db, brand, 7)
+      const overview = buildOverview(c, brand, 7)
       steps.push({
         key: 'velocity',
         label: 'Compute Golden-Window velocity from SQLite',

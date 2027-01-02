@@ -89,6 +89,15 @@ export function verifyScheduledProfile(
   session: SessionStatus
 ) {
   assertCurrent(c, row)
+  verifyReference(c, row, details, observedIdentity, session)
+}
+export function verifyReference(
+  c: Context,
+  row: Pick<Schedule, 'brand' | 'id' | 'reference'>,
+  details: z.infer<typeof profileDetails>,
+  observedIdentity: boolean,
+  session: SessionStatus
+) {
   const stored = c.db
     .prepare(`SELECT details FROM account_profiles WHERE brand=? AND id=? AND sample=? AND accepted=1`)
     .get(row.brand, row.id, row.reference)

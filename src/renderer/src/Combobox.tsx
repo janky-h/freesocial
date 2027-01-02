@@ -659,11 +659,13 @@ export function MediaMultiCombobox({
   assets,
   values,
   onChange,
+  imagesOnly = false,
   max = 12
 }: {
   assets: Asset[]
   values: string[]
   onChange: (ids: string[]) => void
+  imagesOnly?: boolean
   max?: number
 }) {
   const [open, setOpen] = useState(false)
@@ -679,8 +681,11 @@ export function MediaMultiCombobox({
 
   const selectedSet = useMemo(() => new Set(values), [values])
   const selectedAssets = useMemo(
-    () => assets.filter((m) => selectedSet.has(m.id)),
-    [assets, selectedSet]
+    () =>
+      imagesOnly
+        ? values.flatMap((id) => assets.filter((m) => m.id === id))
+        : assets.filter((m) => selectedSet.has(m.id)),
+    [assets, selectedSet, imagesOnly, values]
   )
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -702,7 +707,7 @@ export function MediaMultiCombobox({
         type="button"
         className="comboboxTrigger comboboxMultiTrigger"
         role="combobox"
-        aria-label={t('Attached media', '已附加素材')}
+        aria-label={imagesOnly ? t('Reference images', '参考图片') : t('Attached media', '已附加素材')}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={listboxId}
@@ -736,9 +741,16 @@ export function MediaMultiCombobox({
             </span>
           ) : (
             <span className="comboboxPlaceholder">
-              {assets.length
-                ? t('Select media from workspace library…', '从素材库选择一个或多个文件…')
-                : t('No workspace media yet · click Import media', '暂无素材 · 请先点击导入素材')}
+              {imagesOnly
+                ? assets.length
+                  ? t('Choose images from Assets…', '从素材库选择图片…')
+                  : t(
+                      'Import a PNG, JPEG or WebP in Assets or with Import take.',
+                      '请从素材库或「导入片段」导入 PNG、JPEG 或 WebP。'
+                    )
+                : assets.length
+                  ? t('Select media from workspace library…', '从素材库选择一个或多个文件…')
+                  : t('No workspace media yet · click Import media', '暂无素材 · 请先点击导入素材')}
             </span>
           )}
         </span>
@@ -747,8 +759,13 @@ export function MediaMultiCombobox({
       </button>
 
       {open && (
-        <div className="comboboxMenu" role="listbox" aria-multiselectable="true" id={listboxId}>
-          {assets.length > 3 && (
+        <div
+          className={imagesOnly ? 'comboboxMenu upward' : 'comboboxMenu'}
+          role="listbox"
+          aria-multiselectable="true"
+          id={listboxId}
+        >
+          {(imagesOnly || assets.length > 3) && (
             <label className="search comboboxSearch">
               <Search />
               <input
@@ -756,11 +773,18 @@ export function MediaMultiCombobox({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={t('Filter media files…', '搜索素材文件…')}
+                placeholder={
+                  imagesOnly
+                    ? t('Search images…', '搜索图片…')
+                    : t('Filter media files…', '搜索素材文件…')
+                }
               />
             </label>
           )}
           <div className="comboboxList">
+            {imagesOnly && !filtered.length && (
+              <small>{t('No matching images', '没有匹配的图片')}</small>
+            )}
             {filtered.map((m) => {
               const picked = selectedSet.has(m.id)
               return (

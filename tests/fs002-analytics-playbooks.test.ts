@@ -120,16 +120,7 @@ test('FS-002 Analytics separates platform metric definitions, preserves missing 
       source: 'csv-import'
     }
   })
-  assert.deepEqual(badProvenance, { ok: false, error: 'invalid' })
-
-  await f.call('analytics.recordBenchmarkPost', {
-    brand,
-    benchmarkId: bench.id,
-    title: 'Rival Breakout Video',
-    metrics: { views: 999999 },
-    hookTag: 'Pain-Point Hook',
-    source: 'dsphere-agent'
-  })
+  assert.deepEqual(badProvenance, { ok: false, error: 'forbidden' })
   const ovAfterBench = await f.call('analytics.overview', { brand, days: 30 })
   assert.equal(ovAfterBench.platformRollups.find((r) => r.platform === 'douyin')?.total, 4800)
 

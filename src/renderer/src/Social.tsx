@@ -1,3 +1,4 @@
+import { useThread } from './thread'
 import { ReplyProgress, useReplyProgress } from './ReplyProgress'
 import { agentFor, canUseAgent } from '../../shared/agents'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -1012,6 +1013,37 @@ export function CommentReply({
   const ready = useEngineReady(engine)
   const [previous, remember] = useState('')
   const [suggested, setSuggested] = useState(false)
+  const [faq, match] = useState<Output<'playbook.matchFaq'>[number]>()
+  useEffect(() => {
+    let active = true
+    void call('playbook.matchFaq', { brand: data!.active, text: target.body.slice(0, 4000) })
+      .then((matches) => {
+        if (active) match(matches[0])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [data!.active, target.body])
+  const [pending, setPending] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    void call('comment.pending', {
+      brand: data!.active,
+      id: target.watchId,
+      commentKey: target.commentKey
+    })
+      .then((value) => {
+        if (current && value) {
+          setPending(value)
+          edit(value)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      current = false
+    }
+  }, [data!.active, target.watchId, target.commentKey])
   const editor = useRef<HTMLTextAreaElement>(null)
   const focusDraft = useRef(false)
   const { progress, start, dismiss, dismissDisabled } = useReplyProgress(
@@ -1054,11 +1086,11 @@ export function CommentReply({
         !progress && (
           <button
             className="primary"
-            disabled={busy || !text.trim() || !ready || !permitted}
-            onClick={() => void start(text)}
+            disabled={busy || !text.trim() || !ready || (!pending && !permitted)}
+            onClick={() => void start(text, !!pending)}
           >
             <Send />
-            {t('Review reply…', '审核回复…')}
+            {pending ? t('Verify only', '仅核对回复') : t('Review reply…', '审核回复…')}
           </button>
         )
       }
@@ -1072,6 +1104,14 @@ export function CommentReply({
           dismiss={dismiss}
         />
       )}
+      {pending && !progress && (
+        <p role="status">
+          {t(
+            'An earlier reply is unconfirmed. Check the original thread without sending again.',
+            '上次回复结果未知。仅核对原评论下的回复，不会再次发送。'
+          )}
+        </p>
+      )}
       <div className="form commentReply" hidden={!!progress}>
         <div className="row">
           <small>{t('Reply as', '回复账号')}</small>
@@ -1082,6 +1122,24 @@ export function CommentReply({
           <AccountName account={{ ...account, label: target.author }} />
           <p dir="auto">{target.body}</p>
         </div>
+        {faq && !pending && (
+          <section className="opsStack">
+            <b>
+              {t('Matched FAQ', '匹配的常见问题')} · {faq.title}
+            </b>
+            <p>{faq.answer}</p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                remember(text)
+                changeText(faq.answer)
+              }}
+            >
+              {t('Use as editable draft', '作为可编辑草稿')}
+            </button>
+          </section>
+        )}
         <b>{t('Reply engine', '回复引擎')}</b>
         <div className="replyEngineRow">
           <EngineCombobox
@@ -1092,7 +1150,12 @@ export function CommentReply({
             }}
             ariaLabel={t('Reply engine', '回复引擎')}
           />
-          <button type="button" disabled={busy || !ready} onClick={() => void start()}>
+          <button
+            type="button"
+            disabled={busy || !ready}
+            hidden={!!pending}
+            onClick={() => void start()}
+          >
             <Sparkles aria-hidden />
             {suggested && text ? t('Regenerate', '重新生成') : t('Generate reply', '生成回复')}
           </button>
@@ -1113,6 +1176,7 @@ export function CommentReply({
             <small className="push">{text.length} / 1000</small>
           </span>
           <textarea
+            readOnly={!!pending}
             ref={editor}
             rows={5}
             maxLength={1000}
@@ -1136,7 +1200,7 @@ export function CommentReply({
             {t('Restore previous text', '恢复之前的内容')}
           </button>
         )}
-        <Permit value={permitted} onChange={permit} />
+        {!pending && <Permit value={permitted} onChange={permit} />}
         <small>{target.url}</small>
       </div>
     </Drawer>
@@ -1144,6 +1208,14 @@ export function CommentReply({
 }
 
 export function Inbox() {
+  const target = useThread((s) => s.target)
+  const [loaded, finish] = useState(false)
+  const focus = useRef<HTMLDivElement>(null)
+  const clear = () => useThread.setState({ target: undefined })
+  useEffect(() => () => clear(), [])
+  useEffect(() => {
+    if (loaded && target) focus.current?.focus()
+  }, [loaded, target])
   const { data, socialTick } = state()
   const locale = data!.locale
   const [summary, update] = useState<Summary>({ jobs: [], watches: [] })
@@ -1170,6 +1242,7 @@ export function Inbox() {
     if (brand() !== active) return
     update(list)
     setTriageData(triages)
+    finish(true)
     const titles = new Map<string, string>()
     for (const p of posts) {
       if (p.url && p.title) titles.set(p.account + '\0' + p.url, p.title)
@@ -1194,7 +1267,7 @@ export function Inbox() {
         platforms.find((p) => p.id === account.platform)?.name[locale] ?? account.platform
       const postTitle = postTitles.get(account.id + '\0' + w.url) || ''
       return w.comments
-        .filter((c) => !unreadOnly || !c.seen)
+        .filter((c) => target || !unreadOnly || !c.seen)
         .map((c) => ({
           watch: w,
           account,
@@ -1206,8 +1279,17 @@ export function Inbox() {
     })
     .sort((a, b) => b.comment.firstSeen - a.comment.firstSeen)
 
-  const items =
-    categoryFilter === 'all' ? allItems : allItems.filter((x) => x.triage?.category === categoryFilter)
+  const items = target
+    ? allItems.filter(
+        (x) =>
+          data?.active === target.brand &&
+          x.account.id === target.account &&
+          x.watch.id === target.watch &&
+          x.comment.key === target.key
+      )
+    : categoryFilter === 'all'
+      ? allItems
+      : allItems.filter((x) => x.triage?.category === categoryFilter)
 
   const categoryLabels: Record<string, [string, string, string]> = {
     risk: ['Risk', '负面/客诉', 'danger'],
@@ -1260,7 +1342,10 @@ export function Inbox() {
             disabled={!items.some((x) => !x.comment.seen)}
             onClick={() =>
               run(async () => {
-                if (accountFilter) {
+                if (target) {
+                  if (items.length !== 1) return
+                  await call('comment.seen', { brand: brand(), id: target.watch, key: target.key })
+                } else if (accountFilter) {
                   const watchIds = Array.from(
                     new Set(items.filter((x) => !x.comment.seen).map((x) => x.watch.id))
                   )
@@ -1276,7 +1361,7 @@ export function Inbox() {
             }
           >
             <Check />
-            {t('Mark all read', '全部标为已读')}
+            {target ? t('Mark read', '标为已读') : t('Mark all read', '全部标为已读')}
           </button>
         </div>
         <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -1310,7 +1395,16 @@ export function Inbox() {
             />
           )}
         </div>
-        {triageData.clusters.length > 0 && (
+        {target && (
+          <div className="row">
+            <button onClick={() => go('dashboard')}>{t('Back to Dashboard', '返回总览')}</button>
+            <button onClick={clear}>{t('All comments', '查看全部评论')}</button>
+            {loaded && !items.length && (
+              <span role="alert">{t('This comment is no longer available.', '该评论已不可用。')}</span>
+            )}
+          </div>
+        )}
+        {!target && triageData.clusters.length > 0 && (
           <div className="opsFlywheelBanner">
             <div>
               <strong>
@@ -1327,13 +1421,27 @@ export function Inbox() {
               type="button"
               className="primary sm"
               onClick={() => {
-                const top = triageData.clusters[0]
-                openCampaignFromIdea({
-                  title: top.topic,
-                  pillar: 'How-To & Tutorial',
-                  brief:
-                    `Audience asked (${top.count} comments):\n` +
-                    top.sampleComments.map((c) => `- ${c.author}: ${c.body}`).join('\n')
+                void run(async () => {
+                  const top = triageData.clusters[0]
+                  const active = brand()
+                  const sources = await call('triage.sources', {
+                    brand: active,
+                    items: top.sampleComments.map(({ watchId, commentKey, body }) => ({
+                      watchId,
+                      commentKey,
+                      body
+                    }))
+                  })
+                  if (brand() !== active) return
+                  openCampaignFromIdea({
+                    title: top.topic,
+                    sourceUrl: sources[0].url,
+                    citations: sources,
+                    brief:
+                      t('Audience questions', '受众问题') +
+                      '\n' +
+                      sources.map((x) => '- ' + x.body + '\n  ' + x.url).join('\n')
+                  })
                 })
               }}
             >
@@ -1348,7 +1456,12 @@ export function Inbox() {
             account.handle.trim().toLowerCase() !== account.label.trim().toLowerCase()
           const catMeta = triage ? categoryLabels[triage.category] : undefined
           return (
-            <div key={watch.id + ':' + comment.key} className="watch inboxCommentCard">
+            <div
+              key={watch.id + ':' + comment.key}
+              className="watch inboxCommentCard"
+              ref={target ? focus : undefined}
+              tabIndex={-1}
+            >
               <div className="row">
                 <AccountName account={{ ...account, label: comment.author || t('Unknown', '未知') }} />
                 {catMeta && <span className={'opsPill ' + catMeta[2]}>{t(catMeta[0], catMeta[1])}</span>}
@@ -1441,7 +1554,7 @@ export function Inbox() {
             </div>
           )
         })}
-        {!items.length && (
+        {!target && !items.length && (
           <div className="empty">
             <MessageSquare />
             <h2>

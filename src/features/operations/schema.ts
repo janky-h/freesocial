@@ -1,8 +1,10 @@
+import { videoSchema } from '../video/schema'
 import type { DatabaseSync } from 'node:sqlite'
 
 // Additive, idempotent FS-002 tables. Keeps PRAGMA user_version=5 compatible with
 // existing workspace profiles while enforcing strict workspace isolation via FKs.
 export const operationsSchema = `
+${videoSchema}
 CREATE TABLE IF NOT EXISTS brand_playbooks (
   brand TEXT PRIMARY KEY REFERENCES brands(id) ON DELETE CASCADE,
   revision INTEGER NOT NULL DEFAULT 1 CHECK(revision > 0),

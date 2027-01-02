@@ -18,7 +18,7 @@ export type WorkspaceAssetItem = {
   packagerKind: string
   createdAt: number
   usageCount: number
-  usedBy: Array<{ kind: 'draft' | 'campaign' | 'variant'; id: string; title: string }>
+  usedBy: Array<{ kind: 'draft' | 'campaign' | 'variant' | 'video'; id: string; title: string }>
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -75,6 +75,15 @@ export function findAssetUsages(
       usedBy.push({ kind: 'variant', id: v.id, title: v.title || v.camp_title })
   }
 
+  const videos = db
+    .prepare(
+      `SELECT v.id, json_extract(v.cut,'$.title') AS title
+    FROM video_sources s JOIN video_projects v ON v.brand=s.brand AND v.id=s.project
+    WHERE s.brand=? AND s.asset=?`
+    )
+    .all(brand, assetId)
+  for (const video of videos)
+    usedBy.push({ kind: 'video', id: String(video.id), title: String(video.title) })
   return usedBy
 }
 

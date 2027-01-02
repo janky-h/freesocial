@@ -89,6 +89,7 @@ export const launchHeld = (browser: BrowserStatus | null | undefined) =>
   (browser.status === 'browser-running-disconnected' || browser.status === 'browser-state-unknown')
 export type Code =
   | 'invalid'
+  | 'citation-stale'
   | 'stale'
   | 'forbidden'
   | 'duplicate'
@@ -114,6 +115,14 @@ export type Code =
   | 'agent-unavailable'
   | 'compliance-blocked'
   | 'adapt-invalid'
+  | 'video-image'
+  | 'video-image-size'
+  | 'video-access'
+  | 'video-response'
+  | 'video-plan'
+  | 'video-render'
+  | 'video-tools'
+  | 'video-trim'
   | 'delivery-locked'
   | 'schedule-past'
   | 'denied'
@@ -144,6 +153,7 @@ export type AccountSyncPreviewEvent = Omit<AccountOpenEvent, 'type' | 'progress'
 }
 export type ConfirmTone = 'primary' | 'danger' | 'warn'
 export type ConfirmDetail = {
+  imageId?: string
   label: string
   value: string
   mono?: boolean

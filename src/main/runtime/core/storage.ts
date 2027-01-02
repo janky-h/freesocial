@@ -1,3 +1,6 @@
+import { chmodSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { ensurePilotSchema } from '../../../features/operations/pilot'
 import { upgradeProfiles } from '../../../features/providers/schema'
 import { agentInventorySchema } from '../../../features/setup/schema'
 import {
@@ -37,7 +40,12 @@ export function openDb(file: string) {
     'PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;'
   )
   const v = db.prepare('PRAGMA user_version').get()!.user_version
-  requireThat(v === 0 || v === 1 || v === 2 || v === 3 || v === 4 || v === 5, 'unsupported')
+  requireThat(v === 0 || v === 1 || v === 2 || v === 3 || v === 4 || v === 5 || v === 6, 'unsupported')
+  if (v === 5 && file !== ':memory:') {
+    const backup = file + '.before-v6-' + randomUUID()
+    db.prepare('VACUUM INTO ?').run(backup)
+    chmodSync(backup, 0o600)
+  }
   if (v === 0)
     transaction(db, () =>
       db.exec(`
@@ -60,7 +68,7 @@ export function openDb(file: string) {
     )
   if (v === 0 || v === 1 || v === 2) transaction(db, () => db.exec(upgrade))
   if (v === 0 || v === 1 || v === 2 || v === 3) transaction(db, () => db.exec(upgradeProfiles))
-  if (v !== 5) transaction(db, () => applyUpgradeV5(db))
+  if (Number(v) < 5) transaction(db, () => applyUpgradeV5(db))
   ensureDeliveryProgress(db)
   db.exec(accountSessionSchema)
   db.exec(platformTrendSchema)
@@ -69,6 +77,7 @@ export function openDb(file: string) {
   db.exec(contentSchema)
   ensureContentSessionModel(db)
   ensureOperationsSchema(db)
+  transaction(db, () => ensurePilotSchema(db))
   return db
 }
 export function pref(db: DatabaseSync, k: string) {

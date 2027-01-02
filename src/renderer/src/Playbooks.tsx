@@ -1,3 +1,4 @@
+import { Briefing, routineLabel } from './Briefing'
 import { useEffect, useState } from 'react'
 import { BarChart3, Check, ChevronRight, Clock, History, Play, TrendingUp, Zap } from 'lucide-react'
 import type { Output } from '../../shared/api'
@@ -28,7 +29,10 @@ function playbookMeta(templateKey: string) {
         },
         { label: t('Read confirmed SQLite profile snapshots', '汇总已确认的账号主页快照'), gate: false },
         {
-          label: t('Run local AI intent & risk triage on unread comments', '本地 AI 意向与客诉分诊'),
+          label: t(
+            'Run local rule-based intent & risk triage on unread comments',
+            '本地规则意向与客诉分诊'
+          ),
           gate: false
         },
         {
@@ -83,6 +87,7 @@ function playbookMeta(templateKey: string) {
 export function Playbooks() {
   const { data, socialTick, profile } = state()
   const [list, setList] = useState<PlaybooksData>({ playbooks: [], runs: [] })
+  const [briefing, showBriefing] = useState(false)
   const [tab, setTab] = useState<'playbooks' | 'history'>('playbooks')
   const [selected, setSelected] = useState<PlaybookItem | null>(null)
   const [inspectRun, setInspectRun] = useState<PlaybookRun | null>(null)
@@ -104,6 +109,7 @@ export function Playbooks() {
   const locale = data?.locale === 'zh-CN' ? 'zh-CN' : 'en'
 
   function openPlaybook(pb: PlaybookItem) {
+    if (pb.templateKey === 'morning-briefing') return showBriefing(true)
     setSelected(pb)
     setEnabledDraft(pb.enabled)
     setTimeDraft(pb.scheduleHhmm || '08:30')
@@ -175,7 +181,7 @@ export function Playbooks() {
                       {pb.lastRunAt && (
                         <small>
                           {t('Last run', '上次运行')} · {new Date(pb.lastRunAt).toLocaleString(locale)} ·{' '}
-                          {t('Awaiting Approval', '待人工审批')}
+                          {routineLabel(pb.lastStatus)}
                         </small>
                       )}
                     </div>
@@ -204,7 +210,7 @@ export function Playbooks() {
                       <strong>{meta?.title ?? pb?.name ?? r.playbookId}</strong>
                       <p>{r.summary}</p>
                     </div>
-                    <span className="opsPill warn">{t('Awaiting Approval', '待人工审批')}</span>
+                    <span className="opsPill warn">{routineLabel(r.status)}</span>
                     <small className="quietMono">{new Date(r.startedAt).toLocaleString(locale)}</small>
                     <ChevronRight className="quietChevron" />
                   </button>
@@ -225,6 +231,15 @@ export function Playbooks() {
           </section>
         )}
 
+        {briefing && (
+          <Briefing
+            key={data!.active}
+            close={() => {
+              showBriefing(false)
+              void reload().catch(() => {})
+            }}
+          />
+        )}
         {/* Right-side Drawer: Inspect, Configure & Run Playbook */}
         {selected && (
           <Drawer
@@ -314,7 +329,7 @@ export function Playbooks() {
           >
             <div className="opsStack" style={{ gap: 10 }}>
               <div className="row" style={{ justifyContent: 'space-between' }}>
-                <span className="opsPill warn">{t('Awaiting Approval', '待人工审批')}</span>
+                <span className="opsPill warn">{routineLabel(inspectRun.status)}</span>
                 <small>{new Date(inspectRun.startedAt).toLocaleString(locale)}</small>
               </div>
               {inspectRun.steps.map((st, idx) => (

@@ -28,3 +28,7 @@ All schema additions use `CREATE TABLE IF NOT EXISTS ... STRICT;` without alteri
 - Automated local gates run from project root: `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` (178/178 tests), `pnpm smoke`, and `git diff --check`.
 - Campaign publishing build `3c94184d0ec6` passed `pnpm build`, `pnpm lint`, 189 tests and `pnpm smoke`. Evidence and gaps are in [campaign publishing](campaign-publishing.md#verification).
 - Remaining gates before public release: live multi-platform DSphere Browser acceptance against real Xiaohongshu/Douyin/Weixin/TikTok accounts, Windows x64 runtime execution, independent code review, and signed/notarized packaging.
+
+## Next phase
+
+The [FS-003 pilot plan](../FS-003/plan.md) prioritizes accurate post measurements, safe restart, campaign attribution and a daily briefing. See the [acceptance ledger](../FS-003/acceptance.md) for proposed checks and outstanding verification.

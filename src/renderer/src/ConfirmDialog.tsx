@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { AlertTriangle, Info, ShieldCheck, X } from 'lucide-react'
 import { platforms, toolMarks, tools } from '../../shared/catalog'
 import type { ConfirmDetail, ConfirmPrompt } from '../../shared/types'
+import { AssetThumbnail } from './AssetThumbnail'
 import { DS, Logo, Model, Tool } from './Identity'
 import { get, state, t } from './state'
 
@@ -37,6 +38,8 @@ export function ConfirmDialog({
   const locale = state((s) => s.data?.locale ?? 'en')
   const [submitting, setSubmitting] = useState(false)
 
+  const [loaded, markLoaded] = useState<string[]>([])
+  const awaitingImages = details?.some((row) => row.imageId && !loaded.includes(row.imageId))
   const disabled = submitting || (!allowWhileBusy && busy)
   const rich = Boolean(targets?.length || details?.length || preview || note)
   const matchedPlatform = platform ? platforms.find((p) => p.id === platform) : undefined
@@ -60,7 +63,7 @@ export function ConfirmDialog({
   }
 
   async function confirmAction() {
-    if (disabled) return
+    if (disabled || awaitingImages) return
     setSubmitting(true)
     try {
       await onConfirm()
@@ -189,7 +192,11 @@ export function ConfirmDialog({
           {details && details.length > 0 && (
             <div className="confirmCard confirmDetails">
               {details.map((row, index) => (
-                <DetailRow key={`${row.label}:${index}`} row={row} />
+                <DetailRow
+                  key={`${row.label}:${index}`}
+                  row={row}
+                  onReady={(id) => markLoaded((old) => (old.includes(id) ? old : [...old, id]))}
+                />
               ))}
             </div>
           )}
@@ -217,7 +224,7 @@ export function ConfirmDialog({
         <button
           type="button"
           className={tone === 'danger' ? 'danger' : 'primary'}
-          disabled={disabled}
+          disabled={disabled || awaitingImages}
           onClick={() => void confirmAction()}
         >
           {confirmLabel}
@@ -228,7 +235,7 @@ export function ConfirmDialog({
   )
 }
 
-function DetailRow({ row }: { row: ConfirmDetail }) {
+function DetailRow({ row, onReady }: { row: ConfirmDetail; onReady?: (id: string) => void }) {
   const locale = state((s) => s.data?.locale ?? 'en')
   const instance = state((s) => s.browser?.instances.find((i) => i.id === row.value)?.name)
   const rowPlatform = row.platform ? platforms.find((entry) => entry.id === row.platform) : undefined
@@ -237,6 +244,7 @@ function DetailRow({ row }: { row: ConfirmDetail }) {
     <div className="confirmDetailRow">
       <span className="confirmDetailLabel">{row.label}</span>
       <span className={'confirmDetailValue' + (row.mono ? ' mono' : '')}>
+        {row.imageId && <AssetThumbnail key={row.imageId} id={row.imageId} onReady={onReady} />}
         {rowTool ? (
           <Tool item={rowTool} />
         ) : row.model ? (

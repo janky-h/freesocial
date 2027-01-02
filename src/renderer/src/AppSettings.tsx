@@ -1,3 +1,4 @@
+import { WorkspaceCopy } from './WorkspaceCopy'
 import { useEffect, useState } from 'react'
 import { AppWindow, Languages, Monitor, Moon, Palette, Sun } from 'lucide-react'
 import { call, locale, notify, refresh, run, state, t } from './state'
@@ -40,6 +41,7 @@ export function useAppearance() {
 
 export function AppSettings({ theme, chooseTheme }: ReturnType<typeof useAppearance>) {
   const { data } = state()
+  const [copy, showCopy] = useState(false)
   if (!data) return null
   const trayOn = data.trayMode
   const themes = [
@@ -123,6 +125,15 @@ export function AppSettings({ theme, chooseTheme }: ReturnType<typeof useAppeara
             </button>
           </div>
         </section>
+        <section className="card">
+          <h2>{t('Workspace data', '工作区数据')}</h2>
+          <div className="preferenceRow">
+            <AppWindow />
+            <h3>{t('Portable workspace copy', '便携工作区副本')}</h3>
+            <button onClick={() => showCopy(true)}>{t('Export or restore…', '导出或恢复…')}</button>
+          </div>
+        </section>
+        {copy && <WorkspaceCopy key={data.active} close={() => showCopy(false)} />}
       </div>
     </section>
   )

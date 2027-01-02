@@ -10,7 +10,7 @@ type Thread = { author: string; body: string; remoteId: string; sender: string }
 
 // Only DSphere can resolve inert DOM nodes to controls. Re-identify the row
 // from a fresh copy on every step. Never select a page-wide composer.
-const program = `
+const threadLookup = `
 const doc = await page.dom()
 ${commentTextProgram}
 const one = nodes => nodes.length === 1 ? nodes[0] : null
@@ -44,6 +44,9 @@ const exists = replies.some(el=>{
   const x=identity(el)
   return x.body===input.text && x.author===input.sender
 })
+`
+const verification = threadLookup + "return exists ? 'verified':'waiting'"
+const program = `${threadLookup}
 if(input.stage==='verify')return exists ? 'verified':'waiting'
 if(exists) return 'duplicate'
 if(input.stage==='open'){
@@ -81,7 +84,8 @@ export async function replyToPost(
   text: string,
   commit: () => Promise<string>,
   thread: Thread,
-  report?: ReportReply
+  report?: ReportReply,
+  verifyOnly = false
 ) {
   const { site, decide, run, signal } = p
   requireThat(!site.readOnly, 'unsupported')
@@ -90,7 +94,7 @@ export async function replyToPost(
   requireThat(video !== undefined, 'reply-unavailable')
   let submitted = false
   try {
-    return await task(p, 'reply', async (pageContextId, read) => {
+    return await task(p, verifyOnly ? 'post' : 'reply', async (pageContextId, read) => {
       const step = async (stage: 'open' | 'input' | 'send' | 'verify', key?: string) => {
         signal?.throwIfAborted()
         const v = await read()
@@ -113,7 +117,7 @@ export async function replyToPost(
             'page.script',
             {
               pageContextId,
-              source: program,
+              source: verifyOnly ? verification : program,
               input,
               description: 'Approved comment reply in the selected thread · ' + stage
             },
@@ -122,6 +126,12 @@ export async function replyToPost(
         )
         requireThat(result.success && result.data.final.url === site.url, 'reply-unavailable')
         return result.data
+      }
+      if (verifyOnly) {
+        report?.('verify')
+        const result = await step('verify')
+        requireThat(result.value === 'verified', 'reply-unconfirmed')
+        return result.final
       }
       report?.('thread')
       const evidence = { url: site.url, account: site.handle }

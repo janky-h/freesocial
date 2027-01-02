@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { openThread } from './thread'
+import { Briefing } from './Briefing'
+import { useEffect, useMemo, useState, useRef, useLayoutEffect } from 'react'
 import { AlertTriangle, CalendarDays, Plus, RefreshCw, Users, Zap } from 'lucide-react'
 import { useBrowserStatus, browserGuidance, browserLabel } from './browser'
 import { AccountName, DS, Logo } from './Identity'
@@ -15,6 +17,7 @@ import {
   go,
   notify,
   openAccountCenter,
+  openJob,
   openCampaignFromIdea,
   openQueueComposer,
   run,
@@ -181,7 +184,22 @@ function PlatformAccountCard({
   )
 }
 
+let returnPoint: { brand: string; id: string; top: number } | undefined
+function attentionDetail(item: Output<'analytics.overview'>['needsYou'][number]) {
+  if (item.target.type === 'comment') return item.detail
+  if (item.target.type === 'account')
+    return t(
+      'Profile sync paused. Review the account in Account Center.',
+      '资料同步已暂停，请到账号中心核对账号。'
+    )
+  if (item.target.state === 'uncertain')
+    return t('Verify the result before retrying.', '请先核实结果，再决定是否重试。')
+  if (item.target.state === 'needs_user')
+    return t('Check sign-in in DSphere Browser.', '请在 DSphere 浏览器中核对登录状态。')
+  return t('Check the account or engine before sending.', '发送前请检查账号或引擎。')
+}
 export function Dashboard() {
+  const view = useRef<HTMLElement>(null)
   const { data, activeJobs, socialTick } = state()
   const browser = useBrowserStatus()
   const locale: Locale = data?.locale === 'zh-CN' ? 'zh-CN' : 'en'
@@ -191,7 +209,19 @@ export function Dashboard() {
     watches: [],
     profiles: []
   })
+  const [briefing, showBriefing] = useState(false)
   const [today, setToday] = useState<Output<'analytics.overview'> | null>(null)
+  useLayoutEffect(() => {
+    if (!today || !returnPoint || !view.current) return
+    const prior = returnPoint
+    returnPoint = undefined
+    if (prior.brand !== brand()) return
+    view.current.scrollTop = prior.top
+    const origin = Array.from(
+      view.current.querySelectorAll<HTMLButtonElement>('button[data-resolve]')
+    ).find((b) => b.dataset.resolve === prior.id)
+    ;(origin ?? view.current).focus({ preventScroll: true })
+  }, [today])
   const [nowDate, setNowDate] = useState(() => new Date())
   const [refreshing, setRefreshing] = useState(false)
 
@@ -274,7 +304,7 @@ export function Dashboard() {
   const clock = formatClock(nowDate, locale)
 
   return (
-    <section className="view dashView">
+    <section className="view dashView" ref={view} tabIndex={-1}>
       <div className="dashViewInner">
         {/* Top status strip */}
         <div className="dashTopBar">
@@ -374,9 +404,9 @@ export function Dashboard() {
             >
               <RefreshCw className={refreshing ? 'spin' : ''} />
             </button>
-            <button type="button" className="sm" onClick={() => go('playbooks')}>
+            <button type="button" className="sm" onClick={() => showBriefing(true)}>
               <Zap />
-              {t('Playbooks', '剧本')}
+              {t('Morning briefing', '早间简报')}
             </button>
             <button
               type="button"
@@ -393,6 +423,7 @@ export function Dashboard() {
           </div>
         </div>
 
+        {briefing && <Briefing key={data?.active} close={() => showBriefing(false)} />}
         {/* Today Command Center: Needs You + Due Today (SQLite-backed) */}
         {today && (today.needsYou.length > 0 || today.dueToday.length > 0) && (
           <div className="opsMainSide">
@@ -441,11 +472,42 @@ export function Dashboard() {
                                 : t('Needs attention', '需处理')}
                         </span>
                       </div>
-                      <span className="opsRowDesc" title={item.detail}>
-                        {item.title}: {item.detail}
+                      <span className="opsRowDesc" title={attentionDetail(item)}>
+                        {item.target.type === 'comment' ? (
+                          <AccountName
+                            account={{
+                              id: item.accountId,
+                              platform: item.platform,
+                              label: item.title,
+                              handle: ''
+                            }}
+                          />
+                        ) : item.target.type === 'delivery' && item.title !== item.accountLabel ? (
+                          item.title
+                        ) : null}
+                        {item.target.type === 'comment' ||
+                        (item.target.type === 'delivery' && item.title !== item.accountLabel)
+                          ? ' · '
+                          : ''}
+                        {attentionDetail(item)}
                       </span>
                     </div>
-                    <button type="button" className="sm" onClick={() => go(item.actionPage)}>
+                    <button
+                      type="button"
+                      className="sm"
+                      data-resolve={item.id}
+                      onClick={() => {
+                        if (item.brand !== brand()) return
+                        returnPoint = {
+                          brand: item.brand,
+                          id: item.id,
+                          top: view.current?.scrollTop ?? 0
+                        }
+                        if (item.target.type === 'account') openAccountCenter(item.target.id)
+                        else if (item.target.type === 'delivery') openJob(item.target.id)
+                        else openThread(item.brand, item.accountId, item.target.watch, item.target.key)
+                      }}
+                    >
                       {t('Resolve', '去处理')}
                     </button>
                   </div>

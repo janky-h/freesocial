@@ -35,11 +35,20 @@ import { AccountMultiCombobox, EngineCombobox, OptionCombobox } from './Combobox
 import { ConfirmDialog, Drawer } from './Drawer'
 import { DS } from './Identity'
 import { Engines, Identity, accountAutomated } from './Social'
+import type { CampaignPrefill } from './state'
 import { brand, call, errorMessage, go, notify, openJob, run, set, state, t } from './state'
 
 type Sheet =
   | null
-  | { kind: 'create'; title: string; pillar: string; brief: string; sourceUrl: string }
+  | {
+      kind: 'create'
+      title: string
+      pillar: string
+      brief: string
+      sourceUrl: string
+      citations?: CampaignPrefill['citations']
+      assetIds?: string[]
+    }
   | { kind: 'source' }
   | { kind: 'accounts' }
   | { kind: 'adapt' }
@@ -98,7 +107,9 @@ export function Campaigns() {
       title: campaignPrefill.title.slice(0, 160),
       pillar: campaignPrefill.pillar || '',
       brief: campaignPrefill.brief.slice(0, 30000),
-      sourceUrl: campaignPrefill.sourceUrl || ''
+      citations: campaignPrefill.citations,
+      sourceUrl: campaignPrefill.sourceUrl || '',
+      assetIds: campaignPrefill.assetIds
     })
     set({ campaignPrefill: null })
   }, [campaignPrefill])
@@ -514,13 +525,13 @@ function CreateSheet({
   close,
   saved
 }: SheetProps & {
-  initial: { title: string; pillar: string; brief: string; sourceUrl: string }
+  initial: Extract<Sheet, { kind: 'create' }>
   engine: string
 }) {
   const accounts = state((s) => s.data?.accounts) ?? []
   const browser = useBrowserStatus()
   const [form, setForm] = useState(initial)
-  const [media, setMedia] = useState<string[]>([])
+  const [media, setMedia] = useState<string[]>(initial.assetIds ?? [])
   const [picked, setPicked] = useState(() => accounts.slice(0, 4).map((a) => a.id))
   return (
     <Drawer
@@ -541,6 +552,7 @@ function CreateSheet({
                   pillar: form.pillar.trim(),
                   sourceBrief: form.brief,
                   sourceUrl: form.sourceUrl,
+                  citations: form.citations,
                   assetIds: media,
                   accountIds: picked,
                   engine

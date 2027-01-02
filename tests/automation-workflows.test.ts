@@ -337,6 +337,27 @@ test('Posts sync reads the bound DSphere feed once, preserves schedules and igno
   await assert.rejects(f.call('posts.sync', pending), /canceled/)
   assert.deepEqual(await f.call('social.posts', { brand }), posts)
   assert.equal(db.prepare('SELECT count(*) n FROM samples').get()?.n, 5)
+  stop = ''
+  rows = [{ 标题: 'Briefing', 链接: url, 点赞: '12' }]
+  await f.call('playbooks.list', { brand })
+  let approvals = 0
+  f.ports.approve = async (a) => {
+    approvals++
+    return a.purpose === 'sync'
+  }
+  const report = await f.call('briefing.configure', {
+    brand,
+    accounts: [id],
+    engine,
+    profiles: false,
+    zone: 'Asia/Shanghai',
+    runNow: true,
+    time: ''
+  })
+  assert.equal(approvals, 1)
+  assert.equal(report.run?.tasks[0].readings, 1, JSON.stringify(report.run))
+  assert.equal(db.prepare('SELECT count(*) n FROM samples').get()?.n, 7)
+  assert.equal(db.prepare('SELECT count(*) n FROM reply_attempts').get()?.n, 0)
 })
 
 test('account discovery auto-enrolls posts, comments deduplicate across relative timestamps and approved replies work', async (t) => {
@@ -357,6 +378,8 @@ test('account discovery auto-enrolls posts, comments deduplicate across relative
 
   let relativeTime = '1小时前'
   let replySent = ''
+  const stages: string[] = []
+  let interrupted = true
   let currentUrl = ''
   f.ports.session = async (_sig, _inst, run) =>
     run(async (method, args) => {
@@ -411,9 +434,15 @@ test('account discovery auto-enrolls posts, comments deduplicate across relative
         const input = args.input as { stage: string; author: string; body: string; text: string }
         assert.equal(input.author, '小王')
         assert.equal(input.body, '很实用！')
+        stages.push(input.stage)
         if (input.stage === 'send') {
+          assert.equal(
+            f.app.state.db.prepare('SELECT state FROM reply_attempts').get()?.state,
+            'uncertain'
+          )
           assert.equal(replySent, '')
           replySent = input.text
+          if (interrupted) throw Error('disconnect')
         }
         const value = { open: 'opened', input: 'typed', send: 'submitted', verify: 'verified' }[
           input.stage
@@ -493,7 +522,24 @@ test('account discovery auto-enrolls posts, comments deduplicate across relative
   assert.equal(replySent, '')
   f.ports.approve = async (a) =>
     a.purpose === 'reply' && a.commentAuthor === request.target.author && a.description === request.text
-  await f.call('comment.reply', request)
+  await assert.rejects(f.call('comment.reply', request), /reply-unconfirmed/)
+  interrupted = false
+  f.restart()
+  assert.equal(
+    await f.call('comment.pending', { brand, id: request.id, commentKey: request.commentKey }),
+    request.text
+  )
+  await assert.rejects(f.call('comment.reply', request), /reply-unconfirmed/)
+  await assert.rejects(f.call('comment.reply', { ...request, text: 'changed' }), /reply-unconfirmed/)
+  f.ports.approve = async (a) => a.purpose === 'watch'
+  await f.call('comment.reply', { ...request, verifyOnly: true })
+  assert.deepEqual(stages, ['open', 'input', 'send', 'verify'])
+  assert.equal(f.app.state.db.prepare('SELECT evidence FROM reply_attempts').get()?.evidence, 'r3')
+  assert.equal(
+    await f.call('comment.pending', { brand, id: request.id, commentKey: request.commentKey }),
+    null
+  )
+  await assert.rejects(f.call('comment.reply', request), /reply-unavailable/)
   assert.equal(replySent, '感谢支持！')
   list = await f.call('social.list', { brand })
   assert.equal(list.watches.find((w) => w.id === discoveredPost.id)!.comments[0].seen, 1)

@@ -16,12 +16,14 @@ export type Page =
   | 'engines'
   | 'browser'
   | 'settings'
-export type ContentTab = 'chats' | 'campaigns' | 'assets'
+export type ContentTab = 'chats' | 'campaigns' | 'assets' | 'video'
 export type CampaignPrefill = {
   title: string
   pillar?: string
   brief: string
   sourceUrl?: string
+  citations?: Output<'triage.sources'>
+  assetIds?: string[]
 }
 export type QueueDraft = {
   open: boolean
@@ -33,6 +35,10 @@ const messages: Record<Code, [string, string]> = {
   invalid: ['Check the values and length of each field.', '请检查各字段内容与长度。'],
   duplicate: ['This item already exists.', '该记录已存在。'],
   forbidden: ['This item is outside the active workspace.', '此记录不属于当前工作区。'],
+  'citation-stale': [
+    'A cited comment changed or is missing. Review the questions in Inbox and create a new campaign.',
+    '引用的评论已更改或缺失。请在评论收件箱核对问题并重新创建企划。'
+  ],
   stale: [
     'Another edit was saved first. Reload or reopen to use the latest revision.',
     '已有更新版本，请重新打开以使用最新内容。'
@@ -51,6 +57,38 @@ const messages: Record<Code, [string, string]> = {
   'compliance-blocked': [
     'A Brand Playbook rule blocks this copy. Edit the flagged wording and try again.',
     '品牌大脑规则阻止了这段文案。请修改被标记的内容后重试。'
+  ],
+  'video-image': [
+    'Choose a valid PNG, JPEG or WebP. Each side must be 300–6,000 px with a width-to-height ratio of 0.4–2.5.',
+    '请选择有效的 PNG、JPEG 或 WebP。宽高各为 300–6000 像素，宽高比为 0.4–2.5。'
+  ],
+  'video-image-size': [
+    'Use images under 30 MB each. The whole encoded request must fit within 64 MB. Remove an image or use smaller files.',
+    '每张图片须小于 30 MB，编码后的请求总量不能超过 64 MB。请移除图片或使用较小的文件。'
+  ],
+  'video-access': [
+    'Check the regional API key, model access and quota in Video models.',
+    '请在视频模型设置中检查区域、密钥、模型权限和额度。'
+  ],
+  'video-response': [
+    'Could not verify the video task or media. Check the task again without submitting a new request.',
+    '未能验证任务或视频。请重新查询原任务，切勿重复提交。'
+  ],
+  'video-plan': [
+    'The storyboard was invalid. Review the script or plan shots manually.',
+    '分镜格式无效，请检查脚本或手动分镜。'
+  ],
+  'video-render': [
+    'Could not encode this cut. Check the media and local codecs. Earlier renders are unchanged.',
+    '编码失败，请检查素材和本地编码器。已有成片不受影响。'
+  ],
+  'video-tools': [
+    'Local encoding tools are unavailable. Check the setup instructions in Review.',
+    '本地编码工具不可用，请查看成片页的配置说明。'
+  ],
+  'video-trim': [
+    'A trim exceeds the clip length. Shorten the shot or start earlier.',
+    '裁剪超出片段长度，请缩短镜头或提前起点。'
   ],
   'adapt-invalid': [
     'The engine did not return usable copy. Your text is unchanged. Try again or edit it yourself.',
@@ -151,7 +189,7 @@ export const state = create<{
   jobFocus: string
   accountCenterId: string
   selectedPost?: { account: string; key: string }
-  engineTab: 'local' | 'providers'
+  engineTab: 'local' | 'providers' | 'video'
   busy: boolean
   notice: string
   error: boolean
@@ -273,7 +311,7 @@ export async function init() {
   set({ draft: data.drafts[0] || blank(), profile: data.automationBinding?.engine || '' })
   void scanAgents()
 }
-export function go(page: Page, engineTab?: 'local' | 'providers') {
+export function go(page: Page, engineTab?: 'local' | 'providers' | 'video') {
   set({ page, accountCenterId: '', selectedPost: undefined, ...(engineTab ? { engineTab } : {}) })
 }
 export function openCampaignFromIdea(prefill: CampaignPrefill) {

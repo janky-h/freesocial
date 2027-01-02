@@ -1,0 +1,178 @@
+.cutGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cutTop,
+.cutTask,
+.cutFields {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cutTop {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.cutTop > .row {
+  max-width: 65%;
+}
+.cutTask {
+  padding-block: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.cutFields {
+  align-items: end;
+}
+.cutFields > label,
+.cutFields > .combobox {
+  min-width: 0;
+  flex: 1;
+}
+.cutFields input,
+.cutFields select {
+  width: 100%;
+  min-width: 0;
+}
+.cutGrid {
+  display: grid;
+  grid-template-columns: minmax(190px, 2fr) minmax(280px, 3fr);
+  gap: 20px;
+}
+.cutGroup .form {
+  gap: 10px;
+  padding: 0;
+  min-width: 0;
+}
+.cutGroup textarea {
+  min-height: 52px;
+  resize: vertical;
+}
+.cutMonitor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: #10161f;
+  color: #fff;
+  border-radius: 12px;
+  overflow: hidden;
+  min-height: 110px;
+}
+.cutMonitor small {
+  color: #cbd5e1;
+}
+.cutFrame {
+  position: relative;
+  max-width: 100%;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+}
+.cutFrame video,
+.cutFrame img {
+  width: 100%;
+  max-height: 38vh;
+  display: block;
+}
+.cutFrame[style] video,
+.cutFrame[style] img,
+.cutFrame canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+.cutFrame canvas {
+  pointer-events: none;
+}
+.cutTimeline {
+  display: flex;
+  overflow-x: auto;
+  gap: 6px;
+  padding: 4px 2px 8px;
+  align-items: stretch;
+}
+.cutTimeline button {
+  flex: none;
+  height: auto;
+}
+.cutTimeline .cutBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 9px 12px;
+  width: 133px;
+}
+.cutBlock span {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.cutGroup button[aria-pressed='true']:not(.segmented button) {
+  background: color-mix(in srgb, #4785ff 12%, transparent);
+  box-shadow: inset 0 0 0 1px #5285eb;
+}
+@media (max-width: 650px) {
+  .cutGrid {
+    grid-template-columns: 1fr;
+  }
+  .cutTop > .row {
+    max-width: 100%;
+  }
+}
+.videoRefs {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.videoRefs select {
+  max-width: 55%;
+}
+.videoRefList {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 8px;
+}
+.videoRef {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+}
+.assetThumbnail {
+  width: 64px;
+  height: 56px;
+  object-fit: contain;
+  background: var(--dsw-alias-bg-layer-3);
+  border-radius: 6px;
+  display: block;
+  flex: none;
+}
+.videoRef small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.videoRef .row {
+  gap: 2px;
+}
+.videoRef button.bare {
+  padding: 4px;
+}
+.confirmDetailValue .assetThumbnail {
+  width: 112px;
+  height: 80px;
+  margin-bottom: 4px;
+}

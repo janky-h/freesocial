@@ -1,3 +1,5 @@
+import { briefingFeature, dueBriefings } from './briefing'
+import { scheduleCheckpoints, revokeReads, claimRead, dueCheckpoint } from './checkpoints'
 import { replyJobId, replyDraftLane, replySteps, type ReportReply } from '../../shared/replyProgress'
 import { channelFor, channelProblem } from '../../shared/channels'
 import {
@@ -8,7 +10,8 @@ import {
   postSyncSteps
 } from '../../shared/accountCenter'
 import { readRoutes } from '../../shared/sources'
-import { randomUUID, createHash } from 'node:crypto'
+import { link, sum } from './binding'
+import { randomUUID } from 'node:crypto'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, extname } from 'node:path'
@@ -49,6 +52,7 @@ import {
   setSchedule,
   assertCurrent,
   verifyScheduledProfile,
+  verifyReference,
   runScheduledSync,
   type Schedule
 } from './accountSchedule'
@@ -112,37 +116,6 @@ const alertMetric = z.enum(['likes', 'views', 'reads', 'comments', 'shares', 'sa
 const interval = z.union([z.literal(0), z.literal(1), z.literal(24)])
 const url = z.string().url().max(1024)
 const threshold = z.number().int().min(1).max(1e9).nullable()
-const sum = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
-function link(c: Context, brand: string, id: string): Link {
-  requireThat(c.active === brand, 'forbidden')
-  const workRecord = c.db
-    .prepare(
-      'SELECT a.platform,a.handle,a.label,w.instance,w.accountId,w.appId,w.baseName,w.token,w.pending FROM accounts a JOIN work_links w ON a.id=w.id AND a.brand=w.brand WHERE a.brand=? AND a.id=?'
-    )
-    .get(brand, id) as Link | undefined
-  if (workRecord) {
-    requireThat(!workRecord.pending && workRecord.token && workRecord.baseName, 'denied')
-    return { ...workRecord, bindingKind: 'work' }
-  }
-  const localRecord = c.db
-    .prepare(
-      'SELECT a.platform,a.handle,a.label,b.instance FROM accounts a JOIN browser_bindings b ON a.id=b.id AND a.brand=b.brand WHERE a.brand=? AND a.id=?'
-    )
-    .get(brand, id) as { platform: string; handle: string; label: string; instance: string } | undefined
-  requireThat(localRecord, 'denied')
-  return {
-    platform: localRecord.platform,
-    handle: localRecord.handle,
-    label: localRecord.label,
-    instance: localRecord.instance,
-    accountId: '',
-    appId: '',
-    baseName: null,
-    token: null,
-    pending: null,
-    bindingKind: 'local'
-  }
-}
 function safeHandle(handle: string, allowSpaces = false) {
   const clean = handle.normalize('NFKC').replace(/^@/, '').trim()
   if (!clean || clean.length > 120) return null
@@ -327,6 +300,7 @@ function insertObservation(
       .run(binding.accountId, JSON.stringify(data.comments), sample).changes,
     'storage'
   )
+  c.db.prepare('INSERT INTO sample_scope VALUES(?,?)').run(sample, sum(binding))
   for (const row of data.comments)
     c.db
       .prepare(
@@ -411,7 +385,16 @@ function receipt(c: Context, j: Job, r: { url: string; revision: string; drafted
         .run(nextState, r.url, r.revision, j.id).changes,
       'stale'
     )
-    if (!r.drafted) saveWatch(c, j, 'post', r.url, 0, null)
+    if (!r.drafted) {
+      const existing = c.db
+        .prepare("SELECT id FROM watches WHERE brand=? AND account=? AND kind='post' AND url=?")
+        .get(j.brand, j.account, r.url)
+      const watchId = existing ? String(existing.id) : saveWatch(c, j, 'post', r.url, 0, null)
+      c.db
+        .prepare('INSERT INTO post_receipts VALUES(?,?,?,?) ON CONFLICT(watch,binding) DO NOTHING')
+        .run(j.id, watchId, j.binding, Date.now())
+      scheduleCheckpoints(c.db, j.brand, j.account)
+    }
   })
 }
 function job(c: Context, brand: string, id: string) {
@@ -586,7 +569,7 @@ function summary(c: Context, brand: string) {
          LEFT JOIN revisions r ON r.brand=d.brand AND r.id=d.doc AND r.revision=d.revision
          LEFT JOIN campaign_variants v ON v.brand=d.brand AND v.id=d.doc
          LEFT JOIN campaigns k ON k.brand=v.brand AND k.id=v.campaign_id
-         WHERE d.brand=? ORDER BY d.created DESC LIMIT 100`
+         WHERE d.brand=? AND (d.state IN ('needs_user','uncertain','blocked') OR d.id IN (SELECT id FROM deliveries WHERE brand=d.brand ORDER BY created DESC LIMIT 100)) ORDER BY d.created DESC`
       )
       .all(brand) as Array<
       Job & {
@@ -645,7 +628,7 @@ function summary(c: Context, brand: string) {
       })
     const comments = c.db
       .prepare(
-        'SELECT key,author,body,posted,seen,firstSeen,lastSeen FROM comments WHERE watch=? ORDER BY firstSeen DESC LIMIT 100'
+        `SELECT key,author,body,posted,seen,firstSeen,lastSeen FROM comments c WHERE watch=? AND (seen=0 OR key IN (SELECT key FROM comments WHERE watch=c.watch ORDER BY firstSeen DESC LIMIT 100)) ORDER BY firstSeen DESC`
       )
       .all(w.id) as Array<{
       key: string
@@ -942,7 +925,12 @@ function syncPreview(
 }
 
 const syncInput = boundAccount.extend({ requestId: id, profile: z.boolean() })
-function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedule) {
+function syncAccount(
+  c: Context,
+  a: z.infer<typeof syncInput>,
+  schedule?: Schedule,
+  grant?: { ensure: () => void; reference: string }
+) {
   const jobId = schedule ? 'account-auto:' + schedule.revision : syncJobId(a.requestId)
   requireThat(!c.queue.list().some((job) => job.id === jobId), 'stale')
   return withAccount(
@@ -953,6 +941,7 @@ function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedu
     async (ctx, l, checkBinding, address) => {
       function recheck() {
         checkBinding()
+        grant?.ensure()
         if (schedule) {
           assertCurrent(ctx, schedule)
           requireThat(address === schedule.url, 'stale')
@@ -975,10 +964,19 @@ function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedu
       return captureProfile(ctx, a.brand, a.id, l, recheck, address, {
         report,
         verify,
-        authorizeScheduled: schedule
+        authorizeScheduled: grant
           ? (details, observed, status) =>
-              verifyScheduledProfile(ctx, schedule, details, observed, status)
-          : undefined,
+              verifyReference(
+                ctx,
+                { brand: a.brand, id: a.id, reference: grant.reference },
+                details,
+                observed,
+                status
+              )
+          : schedule
+            ? (details, observed, status) =>
+                verifyScheduledProfile(ctx, schedule, details, observed, status)
+            : undefined,
         preview: schedule ? undefined : syncPreview(ctx, a, jobId)
       })
     },
@@ -1005,7 +1003,11 @@ function saveSyncPage(
 }
 
 const postSyncInput = boundAccount.extend({ requestId: id, engine: engineId, postUrl: url.optional() })
-function syncPosts(c: Context, a: z.infer<typeof postSyncInput>) {
+function syncPosts(
+  c: Context,
+  a: z.infer<typeof postSyncInput>,
+  grant?: { ensure: () => void; identity: string }
+) {
   const jobId = postSyncJobId(a.requestId)
   requireThat(
     !c.queue
@@ -1023,6 +1025,7 @@ function syncPosts(c: Context, a: z.infer<typeof postSyncInput>) {
       const confirmed = localDouyin ? readProfile(ctx, a.brand, a.id) : null
       const recheck = () => {
         checkBinding()
+        grant?.ensure()
         if (localDouyin)
           requireThat(readProfile(ctx, a.brand, a.id)?.sample === confirmed?.sample, 'stale')
       }
@@ -1074,10 +1077,14 @@ function syncPosts(c: Context, a: z.infer<typeof postSyncInput>) {
           : '从个人主页核对当前登录的抖音号，再读取已发布作品。'
         : ''
       const destination = confirmed && !single ? { ...dest, url: centerPreset('douyin') } : dest
-      requireThat(
-        await ctx.ports.approve(message(l, e, destination, verification + description, 'sync')),
-        'canceled'
-      )
+      if (grant) {
+        grant.ensure()
+        requireThat(grant.identity === checkpointIdentity(ctx, a.brand, e), 'stale')
+      } else
+        requireThat(
+          await ctx.ports.approve(message(l, e, destination, verification + description, 'sync')),
+          'canceled'
+        )
       recheck()
       report('account')
       const { e: approved } = await live(ctx, plan)
@@ -1401,7 +1408,198 @@ function replyContext(c: Context, a: z.infer<typeof replyInput>) {
   return { w, target, l, site, selected, comment }
 }
 
+function checkpointIdentity(c: Context, brand: string, e: Engine) {
+  return sum([
+    e.signature,
+    c.db.prepare('SELECT revision FROM profiles WHERE brand=? AND id=?').get(brand, e.key)?.revision ??
+      null
+  ])
+}
+async function runCheckpoint(c: Context, item: NonNullable<ReturnType<typeof dueCheckpoint>>) {
+  const { brand, account, instance } = item
+  return enqueue(
+    c,
+    { brand, account, instance, id: 'checkpoint:' + item.delivery + ':' + item.hours, kind: 'watch' },
+    (ctx) =>
+      claimRead(ctx, item, async (check) => {
+        const ensure = () => {
+          check()
+          const l = link(ctx, brand, account)
+          requireThat(sum(l) === item.binding && l.instance === instance, 'stale')
+          return l
+        }
+        const l = ensure()
+        const e = await engine(ctx, brand, item.engine)
+        requireThat(checkpointIdentity(ctx, brand, e) === item.identity, 'stale')
+        const dest = watchSite(ctx.ports.site(l), 'post', item.url)
+        requireThat(!dest.readOnly, 'unsupported')
+        await checkWorkAccess(ctx, l)
+        ensure()
+        if (!l.accountId) {
+          const status = (await refreshSessions(ctx, brand, { id: account })).get(account)?.status
+          requireThat(status !== 'offline', 'connection')
+          requireThat(status !== 'signed-out', 'needs-auth')
+          const profile = l.platform === 'douyin' ? readProfile(ctx, brand, account) : null
+          requireThat(status === 'signed-in' || (profile && status === 'browser-signed-in'), 'denied')
+          if (profile)
+            await verifyDouyinSelf(
+              ctx,
+              l,
+              () => {
+                ensure()
+                requireThat(readProfile(ctx, brand, account)?.sample === profile.sample, 'stale')
+              },
+              profile.details.publicId,
+              undefined,
+              false
+            )
+        }
+        ensure()
+        const decide = planner(e)
+        const data = await ctx.ports.session(ctx.signal, instance, (run) =>
+          monitor(
+            {
+              site: dest,
+              signal: ctx.signal,
+              run: async (...args) => {
+                ensure()
+                return run(...args)
+              },
+              decide: async (...args) => {
+                ensure()
+                return decide(...args)
+              }
+            },
+            'post'
+          )
+        )
+        const current = await engine(ctx, brand, item.engine)
+        requireThat(checkpointIdentity(ctx, brand, current) === item.identity, 'stale')
+        return (now) => {
+          ensure()
+          insertObservation(ctx, { id: item.watch, url: item.url, engine: item.engine }, data, l, now)
+        }
+      })
+  )
+}
+
+const briefing = briefingFeature({
+  async approve(c, brand, ids, key, profiles, time, zone) {
+    const e = await engine(c, brand, key)
+    const identity = checkpointIdentity(c, brand, e)
+    const targets = ids.map((id) => {
+      const l = link(c, brand, id)
+      requireThat(!c.ports.site(l).readOnly, 'unsupported')
+      const profile = profiles ? readProfile(c, brand, id) : null
+      requireThat(!profiles || profile, 'stale')
+      return { id, binding: sum(l), reference: profile?.sample ?? null }
+    })
+    for (const item of targets) {
+      const l = link(c, brand, item.id)
+      requireThat(item.binding === sum(l), 'stale')
+      const note =
+        c.locale === 'en'
+          ? (time ? 'Daily at ' + time + ' ' + zone : 'One briefing') +
+            ' including manual resume. ' +
+            (profiles ? 'Refresh the confirmed profile. ' : '') +
+            'Read up to 20 posts with engagement and visible comments. Engine fees may apply. No publishing or replies.'
+          : (time ? '每天 ' + time + ' ' + zone : '单次简报') +
+            '（含手动续跑）。' +
+            (profiles ? '同步已确认的主页。' : '') +
+            '读取最多 20 条作品的互动和可见评论。引擎可能产生费用。不会发布或回复。'
+      requireThat(await c.ports.approve(message(l, e, c.ports.site(l), note, 'sync')), 'canceled')
+    }
+    requireThat(identity === checkpointIdentity(c, brand, await engine(c, brand, key)), 'stale')
+    return { identity, targets }
+  },
+  async read(c, plan, item, step, check, run) {
+    const { brand } = plan
+    const id = item.id
+    const l = link(c, brand, id)
+    const ensure = () => {
+      check()
+      requireThat(sum(link(c, brand, id)) === item.binding, 'stale')
+    }
+    ensure()
+    const request = { brand, id, instance: l.instance, workId: l.accountId || null, requestId: run }
+    const e = await engine(c, brand, plan.engine)
+    requireThat(checkpointIdentity(c, brand, e) === plan.identity, 'stale')
+    if (step === 'profile') {
+      requireThat(item.reference, 'stale')
+      const result = await syncAccount(c, { ...request, profile: true }, undefined, {
+        ensure,
+        reference: item.reference
+      })
+      requireThat(result.sample, 'stale')
+      return { readings: 1, partial: false }
+    }
+    const result = await syncPosts(
+      c,
+      { ...request, engine: plan.engine },
+      { ensure, identity: plan.identity }
+    )
+    return { readings: result.readings, partial: result.partial }
+  }
+})
+
 export const social = {
+  ...briefing.ops,
+  'checkpoints.list': operation(
+    z.strictObject(scope),
+    (c, { brand }) =>
+      c.db
+        .prepare(
+          `SELECT g.account,g.engine,g.paused,
+   (SELECT count(*) FROM checkpoints p JOIN deliveries d ON d.id=p.delivery WHERE d.brand=g.brand AND d.account=g.account AND d.binding=g.binding AND p.state IN ('pending','reading')) AS remaining
+   FROM read_grants g WHERE g.brand=?`
+        )
+        .all(brand) as { account: string; engine: string; paused: string | null; remaining: number }[]
+  ),
+  'checkpoints.disable': operation(z.strictObject(key), (c, a) => {
+    transaction(c.db, () => revokeReads(c, a.brand, a.id))
+    c.changed()
+    return true
+  }),
+  'checkpoints.enable': operation(
+    boundAccount.extend({ engine: engineId, permitted: z.literal(true) }),
+    async (c, a) => {
+      const l = link(c, a.brand, a.id)
+      requireThat(l.instance === a.instance && (l.accountId || null) === a.workId, 'stale')
+      const site = c.ports.site(l)
+      requireThat(!site.readOnly, 'unsupported')
+      const e = await engine(c, a.brand, a.engine)
+      const identity = checkpointIdentity(c, a.brand, e)
+      const note =
+        c.locale === 'en'
+          ? 'Read engagement and visible comments on verified posts at +2h, +24h, +72h and +7d. Includes future verified posts until disabled. Each read can call the selected engine. Fees may apply.'
+          : '在核实发布后 2 小时、24 小时、72 小时、7 天读取作品互动与公开评论。停用前包括后续核实的作品。每次读取会调用所选引擎，可能产生费用。'
+      requireThat(await c.ports.approve(message(l, e, site, note, 'watch')), 'canceled')
+      requireThat(
+        identity === checkpointIdentity(c, a.brand, await engine(c, a.brand, a.engine)),
+        'stale'
+      )
+      const binding = sum(l)
+      requireThat(sum(link(c, a.brand, a.id)) === binding, 'stale')
+      c.signal.throwIfAborted()
+      transaction(c.db, () => {
+        revokeReads(c, a.brand, a.id)
+        c.db
+          .prepare(
+            'INSERT INTO read_grants(brand,account,binding,instance,engine,identity,grant_id) VALUES(?,?,?,?,?,?,?)'
+          )
+          .run(a.brand, a.id, binding, l.instance, a.engine, identity, randomUUID())
+        c.db
+          .prepare(
+            `UPDATE checkpoints SET state='pending',error=NULL,attempts=0 WHERE state='paused' AND expires>? AND delivery IN (SELECT id FROM deliveries WHERE brand=? AND account=? AND binding=?)`
+          )
+          .run(Date.now(), a.brand, a.id, binding)
+        scheduleCheckpoints(c.db, a.brand, a.id)
+      })
+      c.changed()
+      return true
+    }
+  ),
+
   'posts.sync': operation(postSyncInput, syncPosts, { timeoutMs: 30 * 60_000 }),
   'social.postComments': operation(boundAccount.extend({ postUrl: url }), (c, a) => {
     const selected = link(c, a.brand, a.id)
@@ -2083,14 +2281,45 @@ export const social = {
       })
     )
   ),
+  'comment.pending': operation(
+    z.strictObject({ ...key, commentKey: z.string().min(1).max(512) }),
+    (c, a) => {
+      const w = watch(c, a.brand, a.id)
+      const pending = c.db
+        .prepare(
+          "SELECT pending_text FROM reply_attempts WHERE brand=? AND account=? AND watch=? AND thread=? AND state='uncertain'"
+        )
+        .get(a.brand, w.account, w.id, a.commentKey)
+      return pending ? String(pending.pending_text) : null
+    }
+  ),
   'comment.reply': operation(
     replyInput.extend({
       text: z.string().trim().min(1).max(1000),
+      verifyOnly: z.boolean().optional(),
       permitted: z.literal(true)
     }),
     (root, a) =>
       withReply(root, a, false, async (c, report, preview) => {
         const { w, target, l, site, selected, comment } = replyContext(c, a)
+        const digest = sum(a.text)
+        const targetDigest = sum([target.author, target.body, comment.remote_id])
+        const prior = c.db
+          .prepare(
+            "SELECT * FROM reply_attempts WHERE brand=? AND account=? AND url=? AND thread=? AND (state='uncertain' OR digest=?) ORDER BY state='uncertain' DESC LIMIT 1"
+          )
+          .get(a.brand, w.account, w.url, a.commentKey, digest)
+        if (a.verifyOnly) {
+          requireThat(
+            prior?.state === 'uncertain' &&
+              prior.binding === sum(l) &&
+              prior.watch === w.id &&
+              prior.digest === digest &&
+              prior.target === targetDigest,
+            'stale'
+          )
+        } else
+          requireThat(!prior, prior?.state === 'verified' ? 'reply-unavailable' : 'reply-unconfirmed')
         const profile =
           l.platform === 'douyin' && !l.accountId ? readProfile(c, a.brand, w.account) : null
         report('engine')
@@ -2110,7 +2339,17 @@ export const social = {
             requireThat(readProfile(ctx, a.brand, w.account)?.sample === profile.sample, 'stale')
         }
         report('approve')
-        const approval = message(l, e, site, a.text, 'reply')
+        const approval = message(
+          l,
+          e,
+          site,
+          a.verifyOnly
+            ? c.locale === 'zh-CN'
+              ? '仅核对已有回复，不发送'
+              : 'Check existing reply without sending'
+            : a.text,
+          a.verifyOnly ? 'watch' : 'reply'
+        )
         requireThat(
           await c.ports.approve({
             ...approval,
@@ -2119,57 +2358,98 @@ export const social = {
           }),
           'canceled'
         )
-        const replyId = 'reply:' + randomUUID()
+        const replyId = a.verifyOnly ? String(prior!.id) : 'reply:' + randomUUID()
         c.signal.throwIfAborted()
         report('account')
         recheck(c)
         const { e: approved } = await live(c, plan)
         if (profile)
           await verifyDouyinSelf(c, l, () => recheck(c), profile.details.publicId, undefined, false)
-        const result = await c.ports.session(c.signal, l.instance, async (run) => {
-          const checkSession = async () => {
-            if (!l.accountId) {
-              const raw = await run('browser.sessions.list', { site: site.origin })
-              const peers = listAccounts(c.db, a.brand).filter(
-                (row) => row.instance === l.instance && row.platform === l.platform
-              )
-              const account = peers.find((row) => row.id === w.account)
-              requireThat(account, 'stale')
-              const status = statusFor(raw, account, peers)
-              requireThat(
-                status === 'signed-in' || (profile && status === 'browser-signed-in'),
-                'denied'
-              )
+        const result = await c.ports
+          .session(c.signal, l.instance, async (run) => {
+            const checkSession = async () => {
+              if (!l.accountId) {
+                const raw = await run('browser.sessions.list', { site: site.origin })
+                const peers = listAccounts(c.db, a.brand).filter(
+                  (row) => row.instance === l.instance && row.platform === l.platform
+                )
+                const account = peers.find((row) => row.id === w.account)
+                requireThat(account, 'stale')
+                const status = statusFor(raw, account, peers)
+                requireThat(
+                  status === 'signed-in' || (profile && status === 'browser-signed-in'),
+                  'denied'
+                )
+              }
+              recheck(c)
             }
-            recheck(c)
-          }
-          await checkSession()
-          report('open')
-          return replyToPost(
-            {
-              run,
-              decide: planner(approved),
-              site,
-              signal: c.signal,
-              startPreview: preview
-                ? (tab, allowed) => startSyncPreview(c, l, () => recheck(c), preview, tab, run, allowed)
-                : undefined
-            },
-            a.text,
-            async () => {
-              await live(c, plan)
-              await checkSession()
-              return replyId
-            },
-            {
-              author: target.author,
-              body: target.body,
-              remoteId: String(comment.remote_id || ''),
-              sender: profile?.details.name || l.label
-            },
-            report
+            await checkSession()
+            report('open')
+            return replyToPost(
+              {
+                run,
+                decide: planner(approved),
+                site,
+                signal: c.signal,
+                startPreview: preview
+                  ? (tab, allowed) =>
+                      startSyncPreview(c, l, () => recheck(c), preview, tab, run, allowed)
+                  : undefined
+              },
+              a.text,
+              async () => {
+                await live(c, plan)
+                await checkSession()
+                requireThat(!a.verifyOnly, 'denied')
+                const reserved = c.db
+                  .prepare(
+                    `INSERT OR IGNORE INTO reply_attempts(id,brand,account,watch,url,thread,binding,target,digest,pending_text,state,started)
+              VALUES(?,?,?,?,?,?,?,?,?,?,'uncertain',?)`
+                  )
+                  .run(
+                    replyId,
+                    a.brand,
+                    w.account,
+                    w.id,
+                    w.url,
+                    a.commentKey,
+                    sum(l),
+                    targetDigest,
+                    digest,
+                    a.text,
+                    Date.now()
+                  )
+                requireThat(reserved.changes === 1, 'reply-unconfirmed')
+                return replyId
+              },
+              {
+                author: target.author,
+                body: target.body,
+                remoteId: String(comment.remote_id || ''),
+                sender: profile?.details.name || l.label
+              },
+              report,
+              a.verifyOnly
+            )
+          })
+          .catch((error) => {
+            if (!a.verifyOnly && error instanceof Issue && error.code === 'reply-unavailable')
+              c.db.prepare("DELETE FROM reply_attempts WHERE id=? AND state='uncertain'").run(replyId)
+            throw error
+          })
+        try {
+          recheck(c)
+          requireThat(
+            c.db
+              .prepare(
+                "UPDATE reply_attempts SET state='verified',pending_text=NULL,evidence=? WHERE id=? AND state='uncertain'"
+              )
+              .run(result.revision, replyId).changes === 1,
+            'reply-unconfirmed'
           )
-        })
+        } catch {
+          throw new Issue('reply-unconfirmed')
+        }
         report('save')
         try {
           const saved = c.db
@@ -2186,71 +2466,87 @@ export const social = {
   'social.next': operation(
     z.strictObject(scope),
     (c, a) =>
+      dueBriefings(c.db, Date.now()).some((plan) => plan.brand === a.brand) ||
+      !!dueCheckpoint(c, a.brand, Date.now()) ||
       !!c.db
         .prepare(
           "SELECT id FROM deliveries WHERE brand=? AND state='scheduled' AND due<=? UNION ALL SELECT id FROM watches WHERE brand=? AND due<=? AND interval>0 LIMIT 1"
         )
         .get(a.brand, Date.now(), a.brand, Date.now())
   ),
-  'social.due': operation(z.strictObject(scope), async (c, a) => {
-    const now = Date.now()
-    const next = c.db
-      .prepare(
-        "SELECT * FROM deliveries WHERE brand=? AND state='scheduled' AND due<=? ORDER BY due LIMIT 1"
-      )
-      .get(a.brand, now) as Job | undefined
-    if (next) {
+  'social.due': operation(
+    z.strictObject(scope),
+    async (c, a) => {
+      if (c.schedulesPaused?.()) return false
+      const now = Date.now()
+      const next = c.db
+        .prepare(
+          "SELECT * FROM deliveries WHERE brand=? AND state='scheduled' AND due<=? ORDER BY due LIMIT 1"
+        )
+        .get(a.brand, now) as Job | undefined
+      if (next) {
+        await enqueue(
+          c,
+          {
+            id: next.id,
+            brand: a.brand,
+            kind: next.mode === 'draft' ? 'draft' : 'publish',
+            account: next.account,
+            instance: next.instance
+          },
+          (scoped) => deliver(scoped, next)
+        )
+        return true
+      }
+      const checkpoint = dueCheckpoint(c, a.brand, now)
+      if (checkpoint) return runCheckpoint(c, checkpoint)
+      const w = c.db
+        .prepare('SELECT * FROM watches WHERE brand=? AND due<=? AND interval>0 ORDER BY due LIMIT 1')
+        .get(a.brand, now) as Watch | undefined
+      const schedule = c.db
+        .prepare('SELECT * FROM account_sync_schedules WHERE brand=? AND due<=? ORDER BY due LIMIT 1')
+        .get(a.brand, now) as Schedule | undefined
+      if (schedule && (!w || schedule.due! <= w.due!)) {
+        return runScheduledSync(c, schedule, async () => {
+          const result = await syncAccount(
+            c,
+            {
+              brand: a.brand,
+              id: schedule.id,
+              instance: schedule.instance,
+              workId: schedule.work_id || null,
+              profile: !!schedule.reference,
+              requestId: randomUUID()
+            },
+            schedule
+          )
+          return result.session
+        })
+      }
+      if (!w) {
+        const daily = dueBriefings(c.db, now).find((plan) => plan.brand === a.brand)
+        if (daily) {
+          await briefing.due(c, daily)
+          return true
+        }
+        return runDuePlatformTrend(c, a.brand)
+      }
+      const l = link(c, a.brand, w.account)
       await enqueue(
         c,
         {
-          id: next.id,
+          id: 'watch:' + w.id,
           brand: a.brand,
-          kind: next.mode === 'draft' ? 'draft' : 'publish',
-          account: next.account,
-          instance: next.instance
+          kind: w.kind === 'account' ? 'discover' : 'watch',
+          account: w.account,
+          instance: l.instance
         },
-        (scoped) => deliver(scoped, next)
+        (scoped) => track(scoped, w)
       )
       return true
-    }
-    const w = c.db
-      .prepare('SELECT * FROM watches WHERE brand=? AND due<=? AND interval>0 ORDER BY due LIMIT 1')
-      .get(a.brand, now) as Watch | undefined
-    const schedule = c.db
-      .prepare('SELECT * FROM account_sync_schedules WHERE brand=? AND due<=? ORDER BY due LIMIT 1')
-      .get(a.brand, now) as Schedule | undefined
-    if (schedule && (!w || schedule.due! <= w.due!)) {
-      return runScheduledSync(c, schedule, async () => {
-        const result = await syncAccount(
-          c,
-          {
-            brand: a.brand,
-            id: schedule.id,
-            instance: schedule.instance,
-            workId: schedule.work_id || null,
-            profile: !!schedule.reference,
-            requestId: randomUUID()
-          },
-          schedule
-        )
-        return result.session
-      })
-    }
-    if (!w) return runDuePlatformTrend(c, a.brand)
-    const l = link(c, a.brand, w.account)
-    await enqueue(
-      c,
-      {
-        id: 'watch:' + w.id,
-        brand: a.brand,
-        kind: w.kind === 'account' ? 'discover' : 'watch',
-        account: w.account,
-        instance: l.instance
-      },
-      (scoped) => track(scoped, w)
-    )
-    return true
-  }),
+    },
+    { timeoutMs: 15 * 60000 }
+  ),
   'automation.bind': operation(
     z.strictObject({
       ...scope,

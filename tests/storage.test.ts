@@ -38,7 +38,27 @@ test('opening a version one workspace adds Work links and preserves drafts', asy
     'ALTER TABLE profiles DROP COLUMN revision; ALTER TABLE profiles DROP COLUMN vaultId; DROP TABLE comments; DROP TABLE samples; DROP TABLE watches; DROP TABLE deliveries; DROP TABLE work_creations; DROP TABLE work_links; PRAGMA user_version=1'
   )
   f.restart()
-  assert.equal(f.app.state.db.prepare('PRAGMA user_version').get()?.user_version, 5)
+  assert.equal(f.app.state.db.prepare('PRAGMA user_version').get()?.user_version, 6)
   assert.equal((await f.call('workspace.list', {})).drafts[0].body, input.body)
   assert.deepEqual(f.app.state.db.prepare('PRAGMA foreign_key_check').all(), [])
+})
+test('schema 5 migrates with a separate intact snapshot and preserves draft history', async (t) => {
+  const { readdirSync } = await import('node:fs')
+  const { DatabaseSync } = await import('node:sqlite')
+  const f = fixture(t)
+  const brand = (await f.call('workspace.create', { name: 'Migration' })).active
+  await f.call('brief.save', doc(brand))
+  f.app.state.db.exec('DROP TABLE briefing_steps; PRAGMA user_version=5')
+  f.restart()
+  const file = readdirSync(f.dir).find((name) => name.startsWith('app.sqlite.before-v6-'))
+  assert(file)
+  const backup = new DatabaseSync(join(f.dir, file), { readOnly: true })
+  try {
+    assert.equal(backup.prepare('PRAGMA user_version').get()?.user_version, 5)
+    assert.equal(backup.prepare('SELECT COUNT(*) n FROM revisions').get()?.n, 1)
+    assert.equal(f.app.state.db.prepare('PRAGMA user_version').get()?.user_version, 6)
+    assert.equal(f.app.state.db.prepare('SELECT COUNT(*) n FROM briefing_steps').get()?.n, 0)
+  } finally {
+    backup.close()
+  }
 })

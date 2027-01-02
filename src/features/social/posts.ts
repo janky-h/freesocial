@@ -1,3 +1,4 @@
+import { activeBinding } from './binding'
 import { z } from 'zod'
 import type { Context } from '../../main/runtime/core/operation'
 import { Issue, requireThat } from '../../main/runtime/core/storage'
@@ -77,12 +78,20 @@ export function savedPostComments(
     FROM watches w JOIN samples s ON s.watch=w.id JOIN watch_days d ON d.sample=s.id
     WHERE w.brand=? AND w.account=? AND w.kind='post' AND w.url=? AND s.url=w.url
       AND s.source='dsphere-agent' AND s.instance=? AND d.work_id=?
-      AND d.captured_comments IS NOT NULL
+      AND d.captured_comments IS NOT NULL AND s.at<=? AND COALESCE((SELECT binding=? FROM sample_scope WHERE sample=s.id),1)
     ORDER BY s.at DESC, s.rowid DESC`)
   const status = c.db.prepare('SELECT seen FROM comments WHERE watch=? AND key=?')
   const keys = new Set<string>()
   const rows = []
-  for (const sample of samples.iterate(a.brand, a.id, a.postUrl, a.instance, a.workId ?? '')) {
+  for (const sample of samples.iterate(
+    a.brand,
+    a.id,
+    a.postUrl,
+    a.instance,
+    a.workId ?? '',
+    Date.now(),
+    activeBinding(c, a.brand, a.id)
+  )) {
     const watch = String(sample.watch)
     for (const comment of captured.parse(JSON.parse(String(sample.captured)))) {
       const key = keyOf(comment)
@@ -117,7 +126,7 @@ export function publishedPosts(
     SELECT w.kind, s.id, s.url, s.at, s.metrics, s.items, s.partial, s.engine, json_array_length(d.captured_comments) collected
     FROM watches w JOIN samples s ON s.watch=w.id JOIN watch_days d ON d.sample=s.id
     WHERE w.brand=? AND w.account=? AND w.kind IN ('account','post')
-      AND s.instance=? AND d.work_id=? AND s.source='dsphere-agent'
+      AND s.instance=? AND d.work_id=? AND s.source='dsphere-agent' AND s.at<=? AND COALESCE((SELECT binding=? FROM sample_scope WHERE sample=s.id),1)
     ORDER BY s.at DESC, s.rowid DESC`)
   const receipts = c.db.prepare(`
     SELECT d.reference, d.engine, r.title, substr(r.body,1,180) AS excerpt
@@ -158,7 +167,14 @@ export function publishedPosts(
       records.set(key, post)
       return post
     }
-    for (const row of samples.iterate(brand, account.id, account.instance, account.workId ?? '')) {
+    for (const row of samples.iterate(
+      brand,
+      account.id,
+      account.instance,
+      account.workId ?? '',
+      Date.now(),
+      current.binding
+    )) {
       if (row.kind === 'post') {
         const post = record(String(row.url))
         if (!post || post.observedAt !== null) continue

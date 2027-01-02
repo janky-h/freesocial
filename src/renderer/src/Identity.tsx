@@ -50,7 +50,10 @@ export function Tool({ item }: { item: { logo: string; name: string } }) {
 export function Model({ model, provider, icon }: { model?: string; provider: string; icon?: string }) {
   const locale = state((s) => s.data!.locale)
   const p = providers.find((p) => p.id === provider)
-  const mark = icon || p?.profiles.flatMap((r) => r.models).find((m) => m.id === model)?.logo || p?.logo
+  const mark =
+    provider === 'seedance'
+      ? 'seedance'
+      : icon || p?.profiles.flatMap((r) => r.models).find((m) => m.id === model)?.logo || p?.logo
   return (
     <span className="identity">
       <Logo

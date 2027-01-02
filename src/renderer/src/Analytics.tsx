@@ -4,7 +4,7 @@ import type { Output } from '../../shared/api'
 import { PlatformCombobox } from './Combobox'
 import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
-import { brand, call, notify, openCampaignFromIdea, run, state, t } from './state'
+import { brand, call, notify, openCampaignFromIdea, run, state, t, set } from './state'
 import './operations.css'
 
 type Overview = Output<'analytics.overview'>
@@ -134,7 +134,7 @@ export function Analytics() {
             <div className="opsCardHead">
               <h2>
                 <BarChart3 />
-                {t('Golden-Window Velocity (+2h → +7d)', '发后黄金窗口增速（+2h → +7d）')}
+                {t('Since verification', '核实发布后')}
               </h2>
               {overview?.featuredWatch && (
                 <AccountName
@@ -147,33 +147,28 @@ export function Analytics() {
                 />
               )}
             </div>
-            {overview?.featuredWatch ? (
-              <div className="opsGrid4">
-                {overview.velocity.map((pt) => (
-                  <div
-                    key={pt.checkpoint}
-                    className="opsRowCard"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start' }}
-                  >
-                    <small>{pt.checkpoint}</small>
-                    <strong style={{ fontSize: 18 }}>
-                      {pt.postValue === null ? '—' : pt.postValue.toLocaleString(locale)}
-                    </strong>
-                    <small>
-                      {t('Median', '中位数')}:{' '}
-                      {pt.medianValue === null ? '—' : pt.medianValue.toLocaleString(locale)}
-                    </small>
-                  </div>
-                ))}
-              </div>
+            {overview?.results.length ? (
+              <small>
+                {t(
+                  'Compared with up to 20 earlier posts of the same format and account. At least five readings are required.',
+                  '对比同一账号相同形式的前 20 条有效作品。至少需要 5 条采集数据。'
+                )}
+              </small>
+            ) : overview?.featuredWatch ? (
+              <p>
+                {t('Latest only · verification time unknown', '仅最近一次采集 · 核实时间未知')} ·{' '}
+                {metricLabel(overview.featuredWatch.metricKey)} {overview.featuredWatch.value ?? '—'} ·{' '}
+                {new Date(overview.featuredWatch.at!).toLocaleString(locale)}
+              </p>
             ) : (
               <small>
                 {t(
-                  'Sync published posts over time to plot +2h / +24h / +72h / +7d velocity against your own SQLite median.',
-                  '持续同步已发布作品后，此处将基于本地 SQLite 样本绘制 +2h/+24h/+72h/+7d 增速曲线。'
+                  'Enable checkpoints in Posts to read verified publications.',
+                  '在已发布内容中启用定时采集，读取已核实的作品。'
                 )}
               </small>
             )}
+            {overview?.results[0] && <Points row={overview.results[0]} locale={locale} />}
           </article>
 
           <article className="opsCard">
@@ -214,6 +209,25 @@ export function Analytics() {
           </article>
         </div>
 
+        {!!overview?.results.length && (
+          <article className="opsCard">
+            <h2>{t('Campaign results by version', '企划版本表现')}</h2>
+            {overview.results.map((r) => (
+              <details key={r.delivery} className="opsStack">
+                <summary>
+                  <AccountName
+                    account={{ id: r.account, label: r.accountLabel, platform: r.platform, handle: '' }}
+                  />{' '}
+                  · {r.title || t('Unattributed', '未关联企划')} · {r.pillar || '—'} · v{r.revision} ·{' '}
+                  {new Date(r.verifiedAt).toLocaleString(locale)} ·{' '}
+                  {r.points.filter((p) => p.postValue !== null).length}/4
+                </summary>
+                <small>{r.url}</small>
+                <Points row={r} locale={locale} />
+              </details>
+            ))}
+          </article>
+        )}
         {/* External Competitor / Benchmark Watchlist */}
         <article className="opsCard">
           <div className="opsCardHead">
@@ -275,10 +289,15 @@ export function Analytics() {
                         ) : (
                           <small className="row" style={{ gap: 5 }}>
                             <DS />
-                            {t(
-                              '0 DSphere Browser benchmark posts captured yet',
-                              '暂未通过 DSphere 浏览器采集到对标作品'
-                            )}
+                            {acc.unverifiedCount > 0
+                              ? t(
+                                  `${acc.unverifiedCount} unverified records excluded`,
+                                  `已排除 ${acc.unverifiedCount} 条未经核实的记录`
+                                )
+                              : t(
+                                  '0 DSphere Browser benchmark posts captured yet',
+                                  '暂未通过 DSphere 浏览器采集到对标作品'
+                                )}
                           </small>
                         )}
                       </td>
@@ -406,5 +425,50 @@ export function Analytics() {
         )}
       </div>
     </section>
+  )
+}
+
+function metricLabel(key: string) {
+  return (
+    (
+      { views: t('Views', '播放'), likes: t('Likes', '点赞'), reads: t('Reads', '阅读') } as Record<
+        string,
+        string
+      >
+    )[key] ?? key
+  )
+}
+function Points({ row, locale }: { row: Overview['results'][number]; locale: string }) {
+  const labels: Record<string, string> = {
+    hidden: t('Unavailable', '未提供'),
+    open: t('Window open', '可采集'),
+    missed: t('Missed', '已错过'),
+    upcoming: t('Upcoming', '未到时间')
+  }
+  return (
+    <div className="opsGrid4">
+      {row.points.map((pt) => (
+        <div
+          key={pt.checkpoint}
+          className="opsRowCard"
+          style={{ flexDirection: 'column', alignItems: 'flex-start' }}
+        >
+          <button
+            className="sm"
+            onClick={() => set({ page: 'posts', selectedPost: { account: row.account, key: row.url } })}
+          >
+            {pt.checkpoint} · {metricLabel(row.metricKey)}
+          </button>
+          <strong>{pt.postValue?.toLocaleString(locale) ?? '—'}</strong>
+          <small>{pt.at !== null ? new Date(pt.at).toLocaleString(locale) : labels[pt.status]}</small>
+          <small>
+            {pt.medianValue === null
+              ? t('Insufficient history', '历史数据不足')
+              : t('Median ', '中位数 ') + pt.medianValue.toLocaleString(locale)}{' '}
+            · n={pt.peerCount}
+          </small>
+        </div>
+      ))}
+    </div>
   )
 }
