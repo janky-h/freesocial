@@ -1,35 +1,114 @@
 {
-  "version": "2.1.11",
   "builds": [
     {
       "os": "windows",
       "arch": "x64",
       "path": "windows-x64/dsphere-native-agent.exe",
-      "sha256": "b76fa1b63b3e8d92168f5e215332c962b82183b34f6e9fc59cb3cd7072848d49"
+      "releases": [
+        {
+          "version": "2.1.12",
+          "sha256": "6ba6012a25ea768a8c82a49dcfd656ac7175224f662ed621e8e0e92683d95898",
+          "revision": "877895adfbe0e7d2a20023c54b4f110ab37f166c"
+        },
+        {
+          "version": "2.1.12",
+          "sha256": "bf14b935ade7d5fc3a794f78cedd233048b1e2554fe0c74576f3db595794e0db",
+          "revision": "a87e8fec738d400264ab5590f40e3d3af93d68ee"
+        },
+        {
+          "version": "2.1.11",
+          "sha256": "b76fa1b63b3e8d92168f5e215332c962b82183b34f6e9fc59cb3cd7072848d49",
+          "revision": "99cfc95fe7657b491564772681ac162d18a1c652"
+        }
+      ]
     },
     {
       "os": "windows",
       "arch": "ia32",
       "path": "windows-x86/dsphere-native-agent.exe",
-      "sha256": "38f937658e1cd0b17ccaeb12a74099684e933186b0a25867c2f43962e65002fb"
+      "releases": [
+        {
+          "version": "2.1.12",
+          "sha256": "0a080c996870754a8ec35b586e356cd6d91f31d3d5b6b59857483b9feee4e6d6",
+          "revision": "877895adfbe0e7d2a20023c54b4f110ab37f166c"
+        },
+        {
+          "version": "2.1.12",
+          "sha256": "3334698051b3c2d3c31c690fc04236c79cd336444ea4f645f27468f51063312c",
+          "revision": "a87e8fec738d400264ab5590f40e3d3af93d68ee"
+        },
+        {
+          "version": "2.1.11",
+          "sha256": "38f937658e1cd0b17ccaeb12a74099684e933186b0a25867c2f43962e65002fb",
+          "revision": "99cfc95fe7657b491564772681ac162d18a1c652"
+        }
+      ]
     },
     {
       "os": "windows",
       "arch": "arm64",
       "path": "windows-arm64/dsphere-native-agent.exe",
-      "sha256": "7269f93b42925fbbf7d3e9a8f16b31e5aab81361a72633ff8345636bfb0fc2c8"
+      "releases": [
+        {
+          "version": "2.1.12",
+          "sha256": "445ddac3b0599b6a55e979704537c8142d754eb7147deddbca244da962fa4fba",
+          "revision": "877895adfbe0e7d2a20023c54b4f110ab37f166c"
+        },
+        {
+          "version": "2.1.12",
+          "sha256": "f889e44f73e9e727651d9040e3b76aa252153197e859b143abb31166a302459e",
+          "revision": "a87e8fec738d400264ab5590f40e3d3af93d68ee"
+        },
+        {
+          "version": "2.1.11",
+          "sha256": "7269f93b42925fbbf7d3e9a8f16b31e5aab81361a72633ff8345636bfb0fc2c8",
+          "revision": "99cfc95fe7657b491564772681ac162d18a1c652"
+        }
+      ]
     },
     {
       "os": "darwin",
       "arch": "x64",
       "path": "macos-x64/dsphere-native-agent",
-      "sha256": "8d04e91952f308e57086550df5691980c320b834316058d21129b10711163563"
+      "releases": [
+        {
+          "version": "2.1.12",
+          "sha256": "3d1ebf2944cd8738faedee35e2937ae562f2b54c6345d2c773eb302fedc62173",
+          "revision": "877895adfbe0e7d2a20023c54b4f110ab37f166c"
+        },
+        {
+          "version": "2.1.12",
+          "sha256": "29f2fc3285f2269828e51dc87bc1b8d4a25293870251eaa5d05121c57f7d284a",
+          "revision": "a87e8fec738d400264ab5590f40e3d3af93d68ee"
+        },
+        {
+          "version": "2.1.11",
+          "sha256": "8d04e91952f308e57086550df5691980c320b834316058d21129b10711163563",
+          "revision": "99cfc95fe7657b491564772681ac162d18a1c652"
+        }
+      ]
     },
     {
       "os": "darwin",
       "arch": "arm64",
       "path": "macos-arm64/dsphere-native-agent",
-      "sha256": "a8d88dc7fe76ca509bf022c1354bbb72b41fdc067f13e8f572652a5410f9597c"
+      "releases": [
+        {
+          "version": "2.1.12",
+          "sha256": "d08e0e6c77d5d4495d6538528d8b1426f835dc7d0c929e17f5e4451c9d63e768",
+          "revision": "877895adfbe0e7d2a20023c54b4f110ab37f166c"
+        },
+        {
+          "version": "2.1.12",
+          "sha256": "37b58f0ac982a155dfd3b4872a1ec91ab436e7690cbd0c037af2d83dc7786811",
+          "revision": "a87e8fec738d400264ab5590f40e3d3af93d68ee"
+        },
+        {
+          "version": "2.1.11",
+          "sha256": "a8d88dc7fe76ca509bf022c1354bbb72b41fdc067f13e8f572652a5410f9597c",
+          "revision": "99cfc95fe7657b491564772681ac162d18a1c652"
+        }
+      ]
     }
   ]
 }

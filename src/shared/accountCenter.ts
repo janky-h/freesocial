@@ -44,3 +44,17 @@ export const syncSteps = {
 export type SyncStep = keyof typeof syncSteps
 
 export const syncIntervals = [0, 15, 30, 60, 180, 360, 720, 1440] as const
+
+export const postSyncJobId = (requestId: string) => 'posts-sync:' + requestId
+export const postSyncSteps = {
+  queued: syncSteps.queued,
+  approve: { en: 'Prepare engine and request approval', 'zh-CN': '准备引擎并请求确认' },
+  account: { en: 'Verify the selected account', 'zh-CN': '核验所选账号' },
+  open: { en: 'Open published posts in DSphere', 'zh-CN': '在 DSphere 中打开已发布内容' },
+  locate: { en: 'Find the published posts list', 'zh-CN': '定位已发布内容列表' },
+  collect: { en: 'Read titles, links and likes', 'zh-CN': '读取标题、链接和点赞数' },
+  validate: { en: 'Check links and remove duplicates', 'zh-CN': '校验链接并去重' },
+  details: { en: 'Read engagement and comments', 'zh-CN': '读取互动数据和评论' },
+  save: { en: 'Save daily readings locally', 'zh-CN': '按日保存到本机' }
+} as const
+export type PostSyncStep = keyof typeof postSyncSteps

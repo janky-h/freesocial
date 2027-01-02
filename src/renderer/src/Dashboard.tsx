@@ -366,8 +366,8 @@ export function Dashboard() {
               <h2>{t('Account overview', '账号概览')}</h2>
               <small>
                 {t(
-                  `${accounts.length} accounts across ${profileSummary.bars.length} platforms · ${profileSummary.syncedAccounts} synced · SQLite`,
-                  `${profileSummary.bars.length} 个平台 · ${accounts.length} 个账号 · 已同步 ${profileSummary.syncedAccounts} 个 · SQLite`
+                  `${accounts.length} accounts across ${profileSummary.bars.length} platforms · ${profileSummary.syncedAccounts} synced · Database`,
+                  `${profileSummary.bars.length} 个平台 · ${accounts.length} 个账号 · 已同步 ${profileSummary.syncedAccounts} 个 · 数据库`
                 )}
               </small>
             </div>

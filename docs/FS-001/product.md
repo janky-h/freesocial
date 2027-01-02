@@ -241,3 +241,55 @@ Hide the standalone Monitors page. The Monitoring group keeps Trends and Comment
 ## Desktop dashboard · 1.2
 
 Show account totals, platform distribution and growth from confirmed Account Center profiles only. Remove the monitoring counter, monitor instructions and post activity charts, even when historical post readings exist. Preserve the inbox unread count and publishing status. The renderer owns this display change. Keep saved records, schedules and other pages intact.
+
+## Posts · 1.0
+
+The desktop Posts page groups saved published content by account in the active workspace. Open it offline, choose all accounts or one account, and search titles and links. Show the platform logo and account name, latest available metrics and when they were collected. Open post details as a subpage and keep sync progress in the right drawer. Support English and Simplified Chinese, loading, empty, no matches, unavailable data and retry.
+
+The social feature owns a read-only SQLite query over account discoveries, direct post samples and verified publication receipts. Match the current browser and Work binding, retain older discoveries beyond the recent history window, and deduplicate by account and validated permalink. Never turn profile totals, drafts, unverified queue items, trends or unsampled watch configurations into posts. Distinguish discovery likes from post metrics, preserve displayed units and avoid invented publication dates. Opening the page starts no browser activity. Repeating discovery must preserve existing post refresh settings. Verify account isolation, older links, repeated readings, absence versus zero, both languages and navigation. No schema migration.
+
+## Posts · 1.1
+
+Replace account discovery on Posts with a one-time, read-only Sync posts action. The operator selects a connected account and engine in a right drawer. Show progress, cancellation, saved count, partial results and errors in both languages. The social runtime checks the current binding, obtains approval, reads the published listing through DSphere Browser and saves validated links and available observations locally. Repeated syncs update the same account links, retain older records and leave recurring jobs unchanged. Verify isolation, deduplication, cancellation and the offline list. No schema migration.
+
+## Posts · 1.2
+
+Keep the Sync engine dropdown and fee notice in the Sync posts drawer. Keep setup shortcuts on the setup screens. Enable Sync via DSphere when the selected account is connected and the selected engine is usable. Treat the macOS ChatGPT bundle’s Codex launcher and its matching executable as a single installation. Keep independent installations distinct. Preserve the runtime checks and approval before a read.
+
+## Posts · 1.3
+
+Show post sync progress in the same drawer as setup. Match Account Center with a timeline, selected account, live DSphere tab preview, stop control, partial or successful counts, and a failed step with recovery. Drive each stage from the operation, including approval, account verification, opening, finding posts, collecting, validating and saving. Stream only the current request's verified tab and keep screenshots in memory. Stop capture before releasing the tab and show the final result only after local commit. A missing preview must not block sync. Support English and Simplified Chinese.
+
+## Posts · 1.4
+
+An approved account post sync reads the current listing and then each unique validated post in that listing through the selected engine and DSphere Browser. Limit the batch to 20 posts and up to 20 visible comments per post. Show the current post number, live tab, saved readings, partial data and failures. Refresh metrics opens progress for just the saved account permalink with its last selected engine or the workspace default. Skip the setup form and retain approval. No new periodic sync is started.
+
+The social feature commits the listing and each successful post independently. Append daily SQLite samples and captured comments with the existing provenance and local calendar rules, update the deduplicated inbox and preserve read markers and watch settings. Keep completed work after interruption. Never replace missing metrics with zero. Verify date grouping, repeat reads, inaccessible posts, cancellation, scope and single-post refresh. The runtime owns bounded operation deadlines. A multi-page read needs a longer deadline than a single page. Keep existing operation budgets and cancellation intact.
+
+## Browser compatibility · 1.1
+
+FreeSocial selects the first usable, verified copy of dsphere-agent 2.1.12 across its supported installation locations, falling back to a verified 2.1.11 copy. Only pinned builds for the current OS and architecture may launch. If none qualify, explain the compatibility issue in English and Simplified Chinese on browser setup and during post sync. Preserve browser installation evidence, saved account bindings and existing approvals. Never retry a social action to switch versions.
+
+## Posts · 1.5
+
+During post sync or metric refresh, show reconnection progress if DSphere reloads while opening a page. Wait briefly for the bound browser only. If DSphere confirms the request never reached the browser, recheck the approved account and engine before one retry. If the result is uncertain, resume only from the same running task and its verified page. Otherwise stop with recovery guidance in both languages. Preserve previous daily readings. Cancel stops recovery. Publishing and other write operations never participate.
+
+## Posts · 1.6
+
+A public Weixin article may omit engagement data. A truncated article is never complete evidence. During a single-post refresh the approval covers a read-only check of the same account's published list if the article lacks usable data. Accept a listing reading only for one exact verified permalink. Show the source, preserve earlier article samples and never turn hidden counts into zero. A failed preview cleanup must not mask the original failure.
+
+## Posts · 1.7
+
+For one Weixin post with an existing account-list count, check the same account's published list first. Save only a newly verified, unique URL match with its own source and time before the second page opens. Continue to check the article for metrics and visible comments. If a browser reload loses the task, never resend the uncertain command. Show which source was interrupted and distinguish a fresh partial result from previously saved data. Retain article-first behavior for other posts.
+
+## Posts · 1.8
+
+Open a saved post as a full subpage under Posts. Back restores the search, account filter, expanded rows and scroll position. Keep link copying, provenance, missing values and one-click metric refresh with its progress drawer. Show a separate searchable comments list for the exact workspace, account, browser binding and post, combining repeat captures across days. Distinguish saved comments from the platform total. Share local read status with Comments Inbox. Support loading, retry, unavailable links, empty results and both locales. Opening this page must work offline and must never trigger a browser action.
+
+## Posts · 1.9
+
+When several local Douyin accounts share one signed-in default browser session and its label is inconclusive, verify the selected account before syncing posts or refreshing a post. Include this read in the sync approval. Read the visible Douyin ID on the built-in self page through DSphere and compare it with the confirmed Account Center profile for this exact binding. Continue only on a match. Distinguish a missing confirmed profile, an unreadable ID and a different account in English and Simplified Chinese. Do not switch accounts, replace profile observations or change publishing permissions. Keep explicit sign-out, conflicting sessions and uncertain opens blocked.
+
+## Posts · 2.0
+
+For a confirmed local Douyin account, read the ID and up to 20 published links from the self profile in the same DSphere task. Ignore unrelated menus, liked videos, recommendations and private entries. Match each video by its canonical URL and displayed video ID. Read the visible player counters and comment rows even when the initial browser observation is truncated. Save each validated page and its daily comment snapshot in SQLite. Show partial results for unavailable fields. Do not treat a play count as likes or an unnumbered button as zero.

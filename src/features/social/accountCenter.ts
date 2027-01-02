@@ -8,6 +8,8 @@ import { platforms } from '../../shared/catalog'
 import { listAccounts } from '../workspaces'
 import type { Link } from './index'
 import { startSyncPreview, type ReportPreview } from './openPreview'
+import { readDouyinProfile } from './douyinPosts'
+import type { Invoke } from './ports'
 import { checkWorkAccess } from './openAccount'
 import { attr, elements, text, tryDocument, view, type View } from './page'
 
@@ -58,12 +60,23 @@ function stripHidden(v: View) {
 
 const NUMBER_TOKEN = '(\\d[\\d,]*(?:\\.\\d+)?(?:万|亿|[KMB])?\\+?)'
 
+function douyinIdentity(content: string) {
+  // A caption or a video title below the profile tabs is not identity evidence.
+  const header = content.split(/作品\s*\d|私密作品|批量管理|搜索你发布的作品/, 1)[0]
+  const matches = Array.from(header.matchAll(/抖音号\s*[:：]\s*([\w.-]{1,80})(?=\s|$)/gu))
+  if (new Set(matches.map((match) => match[1])).size !== 1) return
+  return matches[0]
+}
+
 function douyinProfile(v: View) {
-  const { nodes, content } = stripHidden(v)
+  const rendered = stripHidden(v)
+  const profile = rendered.nodes.find((n) => attr(n, 'data-e2e') === 'user-detail')
+  const nodes = profile ? elements(profile) : rendered.nodes
+  const content = profile ? text(profile).slice(0, 6000) : rendered.content
   const title =
     nodes.find((n) => attr(n, 'data-e2e') === 'user-title') ?? nodes.find((n) => n.tagName === 'h1')
   requireThat(content, 'unsupported')
-  const identity = /抖音号\s*[:：]\s*([\w.-]{1,80})(?=\s|$)/u.exec(content)
+  const identity = douyinIdentity(content)
   requireThat(identity, 'unsupported')
   const header = content.slice(Math.max(0, identity.index - 200), identity.index)
   const section = content.slice(identity.index, identity.index + 650)
@@ -244,25 +257,17 @@ export function readProfile(c: Context, brand: string, id: string) {
   return latest(c, brand, id, true)
 }
 
-export async function captureProfile(
+// Account sync stages profile data. Post sync only needs an identity check on the
+// same verified page and must leave accepted and pending profile samples alone.
+async function readCenterPage<T>(
   c: Context,
-  brand: string,
-  id: string,
   l: Link,
   recheck: () => void,
   address: string,
-  sync?: {
-    report: (step: SyncStep) => void
-    preview?: ReportPreview
-    verify: () => Promise<SessionStatus>
-    authorizeScheduled?: (
-      details: z.infer<typeof profileDetails>,
-      observedIdentity: boolean,
-      session: SessionStatus
-    ) => void
-  }
+  inspect: (observed: View, run: Invoke) => Promise<T>,
+  preview?: ReportPreview,
+  report?: (step: SyncStep) => void
 ) {
-  const { report, preview } = sync ?? {}
   const preset = centerPreset(l.platform)
   requireThat(!!preset && address === preset, 'unsupported')
   if (l.accountId) report?.('access')
@@ -270,7 +275,7 @@ export async function captureProfile(
   recheck()
   const platformName = platforms.find((p) => p.id === l.platform)?.name.en ?? l.platform
   report?.('open')
-  const observation = await c.ports.session(c.signal, l.instance, async (run) => {
+  return c.ports.session(c.signal, l.instance, async (run) => {
     recheck()
     const raw = await run('page.open', {
       url: address,
@@ -309,7 +314,10 @@ export async function captureProfile(
         const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
         if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
         recheck()
-      } else checkPage(raw, l, true, address)
+      } else {
+        const opened = checkPage(raw, l, true, address)
+        requireThat(opened.accountSite !== 'other', 'denied')
+      }
       report?.('read')
       const observed = checkPage(
         await run('page.observe', { pageContextId, observationMode: 'dom' }),
@@ -320,25 +328,83 @@ export async function captureProfile(
       recheck()
       report?.('validate')
       requireThat(observed.pageContextId === pageContextId, 'stale')
+      requireThat(observed.accountSite !== 'other', 'denied')
+      const result = await inspect(observed, run)
+      recheck()
+      success = true
+      return result
+    } finally {
+      await finishPreview?.(success)
+      const finish = run('agent.work.finish', {
+        pageContextId,
+        status: success ? 'succeeded' : 'failed',
+        ...(!success ? { reason: 'other' } : {}),
+        keep: []
+      })
+      // A cleanup failure must not mask a verification error.
+      if (success) await finish
+      else await finish.catch(() => {})
+    }
+  })
+}
+
+export async function verifyDouyinSelf(
+  c: Context,
+  l: Link,
+  recheck: () => void,
+  expected: string,
+  preview: ReportPreview | undefined,
+  list: boolean
+) {
+  requireThat(l.platform === 'douyin' && l.bindingKind === 'local' && !l.accountId, 'denied')
+  const listing = await readCenterPage(
+    c,
+    l,
+    recheck,
+    centerPreset('douyin'),
+    (observed, run) => readDouyinProfile(run, observed, expected, list),
+    preview
+  )
+  recheck()
+  return listing
+}
+
+export async function captureProfile(
+  c: Context,
+  brand: string,
+  id: string,
+  l: Link,
+  recheck: () => void,
+  address: string,
+  sync?: {
+    report: (step: SyncStep) => void
+    preview?: ReportPreview
+    verify: () => Promise<SessionStatus>
+    authorizeScheduled?: (
+      details: z.infer<typeof profileDetails>,
+      observedIdentity: boolean,
+      session: SessionStatus
+    ) => void
+  }
+) {
+  const { report, preview } = sync ?? {}
+  const observation = await readCenterPage(
+    c,
+    l,
+    recheck,
+    address,
+    async (observed) => {
       const { details, observedIdentity } =
         l.platform === 'douyin'
           ? { details: douyinProfile(observed), observedIdentity: true }
           : genericPlatformProfile(observed, l)
       const time = Date.now()
       const session = (await sync?.verify()) ?? 'unchecked'
-      recheck()
-      success = true
       return { details, observedIdentity, revision: observed.revision, time, session }
-    } finally {
-      await finishPreview?.(success)
-      await run('agent.work.finish', {
-        pageContextId,
-        status: success ? 'succeeded' : 'failed',
-        ...(!success ? { reason: 'other' } : {}),
-        keep: []
-      })
-    }
-  })
+    },
+    preview,
+    report
+  )
   recheck()
   report?.('stage')
   const sample = randomUUID()

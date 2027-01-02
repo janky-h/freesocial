@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './support'
@@ -225,6 +226,119 @@ test('batch publishing supports draft staging, multi-candidate engine choice, tr
   assert.equal(draftClicks, 1)
 })
 
+test('Posts sync reads the bound DSphere feed once, preserves schedules and ignores canceled or invalid results', async (t) => {
+  const f = fixture(t)
+  const brand = (await f.call('workspace.create', { name: 'Posts' })).active
+  const engine = await setupLocalModel(t, f, brand)
+  mockModelChoice()
+  const { id } = await f.call('account.add', { brand, platform: 'douyin', label: 'North' })
+  const instance = 'ds-1'
+  await f.call('account.bindBrowser', { brand, id, instance })
+  const feed = 'https://creator.douyin.com/creator-micro/content/manage'
+  const url = 'https://www.douyin.com/video/123456'
+  const request = () => ({ brand, id, instance, workId: null, engine, requestId: randomUUID() })
+  const opened: string[] = []
+  let current = ''
+  let stop = ''
+  let rows = [{ 标题: 'First', 链接: '/video/123456', 点赞: '12' }]
+  f.ports.detect = async () => ({ status: 'online', instances: [{ id: instance, name: 'Desk' }] })
+  f.ports.approve = async (a) => a.purpose === 'sync' && [feed, url].includes(a.destination)
+  f.ports.session = async (_signal, browser, run) =>
+    run(async (method, args) => {
+      assert.equal(browser, instance)
+      if (method === 'browser.sessions.list') return { status: 'signed-in' }
+      if (method === 'page.open') {
+        current = String(args.url)
+        opened.push(current)
+      }
+      if ((method === 'page.open' || method === 'page.observe') && current === url)
+        return {
+          url,
+          revision: 'p1',
+          pageContextId: 'post',
+          semanticText: '作者 评论 时间',
+          dom: {
+            content:
+              '<article><a href="/user/North">North</a><p>500 播放</p><p>0 点赞</p><p>1 评论</p></article><table><tr><td>读者</td></tr></table>'
+          }
+        }
+      if (method === 'page.open' || method === 'page.observe')
+        return {
+          url: feed,
+          revision: 'r1',
+          pageContextId: 'feed',
+          authentication: { status: 'no-wall' },
+          semanticText: '作品管理 标题 链接 点赞',
+          dom: { content: '<div><a href="/video/123456">新内容</a></div>' }
+        }
+      if (method === 'page.find')
+        return { matches: [{ target: { id: 'row' } }], revision: current === feed ? 'r1' : 'p1' }
+      if (method === 'wizard.collect') {
+        if (current === url)
+          return { outcome: 'completed', rows: [{ 作者: '读者', 评论: '清楚', 时间: '刚刚' }] }
+        if (stop) f.app.cancel(stop)
+        return { outcome: 'completed', rows }
+      }
+      return {}
+    })
+  await assert.rejects(f.call('posts.sync', { ...request(), instance: 'other' }), /stale/)
+  await assert.rejects(f.call('posts.sync', { ...request(), postUrl: url }), /denied/)
+  assert.equal(opened.length, 0)
+  const outcome = { synced: 1, readings: 1, comments: 1, limited: 0, unavailable: [], partial: false }
+  assert.deepEqual(await f.call('posts.sync', request()), outcome)
+  const db = f.app.state.db
+  assert.equal(db.prepare('SELECT count(*) n FROM watches').get()?.n, 2)
+  assert.equal(db.prepare('SELECT due FROM watches').get()?.due, null)
+  db.prepare("UPDATE watches SET interval=24,due=123456,workflow_id='keep'").run()
+  const watch = () => db.prepare('SELECT * FROM watches ORDER BY id').all()
+  const original = watch()
+  rows = [
+    { 标题: 'Edited', 链接: url, 点赞: '0' },
+    { 标题: 'Duplicate', 链接: '/video/123456', 点赞: '0' },
+    { 标题: 'Other site', 链接: 'https://example.org/video/1', 点赞: '9' }
+  ]
+  assert.deepEqual(await f.call('posts.sync', request()), { ...outcome, partial: true })
+  assert.deepEqual(opened, [feed, url, feed, url])
+  await f.call('posts.sync', { ...request(), postUrl: url })
+  assert.deepEqual(opened, [feed, url, feed, url, url])
+  assert.deepEqual(watch(), original)
+  const posts = await f.call('social.posts', { brand })
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].url, url)
+  assert.equal(posts[0].title, 'Edited')
+  assert.equal(posts[0].listingLikes, '0')
+  assert.equal(posts[0].metrics.views, 500)
+  assert.equal(posts[0].metrics.likes, 0)
+  assert.equal(posts[0].collectedComments, 1)
+  assert.equal(posts[0].engine, engine)
+  const postWatch = (await f.call('social.list', { brand })).watches.find((w) => w.kind === 'post')!
+  assert.equal(postWatch.comments.length, 1)
+  assert.equal(postWatch.comments[0].body, '清楚')
+  const samples = db
+    .prepare(
+      'SELECT d.day,d.captured_comments FROM watch_days d JOIN samples s ON s.id=d.sample WHERE s.watch=?'
+    )
+    .all(postWatch.id)
+  assert.equal(samples.length, 3)
+  for (const row of samples) {
+    assert.match(String(row.day), /^\d{4}-\d{2}-\d{2}$/)
+    assert.equal(JSON.parse(String(row.captured_comments))[0].body, '清楚')
+  }
+  const day = String(samples[0].day)
+  const daily = await f.call('watch.days', { brand, id: postWatch.id, from: day, to: day })
+  assert.equal(daily.length, 1)
+  assert.equal(daily[0].metrics.likes, 0)
+  assert.equal(daily[0].collectedComments, 1)
+  rows = [{ 标题: 'Invalid', 链接: 'https://example.org/video/1', 点赞: '9' }]
+  await assert.rejects(f.call('posts.sync', request()), /unsupported/)
+  rows = [{ 标题: 'Canceled', 链接: url, 点赞: '20' }]
+  const pending = request()
+  stop = 'posts-sync:' + pending.requestId
+  await assert.rejects(f.call('posts.sync', pending), /canceled/)
+  assert.deepEqual(await f.call('social.posts', { brand }), posts)
+  assert.equal(db.prepare('SELECT count(*) n FROM samples').get()?.n, 5)
+})
+
 test('account discovery auto-enrolls posts, comments deduplicate across relative timestamps and approved replies work', async (t) => {
   const f = fixture(t)
   const brand = (await f.call('workspace.create', { name: 'Monitor' })).active
@@ -318,6 +432,19 @@ test('account discovery auto-enrolls posts, comments deduplicate across relative
     (w) => w.kind === 'post' && w.url === 'https://www.douyin.com/video/123456'
   )
   assert(discoveredPost, 'Account discovery should auto-enroll valid post monitor')
+
+  const feed = list.watches.find((w) => w.kind === 'account')!
+  f.app.state.db
+    .prepare('UPDATE watches SET interval=24, threshold=500 WHERE id=?')
+    .run(discoveredPost.id)
+  await f.call('watch.refresh', { brand, id: feed.id })
+  const saved = (await f.call('social.list', { brand })).watches.find((w) => w.id === discoveredPost.id)!
+  assert.equal(saved.interval, 24)
+  assert.equal(saved.threshold, 500)
+  assert.deepEqual(
+    (await f.call('social.posts', { brand })).map((p) => p.title),
+    ['秋季新品发布']
+  )
 
   // 2. Refresh post twice with shifting relative timestamp ("1小时前" -> "2小时前") and verify zero duplicate comment rows!
   await f.call('watch.refresh', { brand, id: discoveredPost.id })

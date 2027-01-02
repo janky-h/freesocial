@@ -8,7 +8,6 @@ import { InstanceQueue } from './queue'
 import { traceError, traceEvent, traceSpan } from './trace'
 import { z } from 'zod'
 const request = z.strictObject({ v: z.literal(1), op: z.string().max(80), data: z.unknown() })
-const opTimeoutMs = (op: string) => (op === 'content.chatSend' ? 600000 : 300000)
 const errorCode = (e: unknown): Code =>
   e instanceof Issue
     ? e.code
@@ -76,7 +75,7 @@ export class Runtime {
           value: AbortSignal.any([
             this.lifetime.signal,
             task.signal,
-            AbortSignal.timeout(opTimeoutMs(op))
+            AbortSignal.timeout(commands[op as Key].timeoutMs)
           ])
         }
       })
@@ -120,7 +119,7 @@ export class Runtime {
           value: AbortSignal.any([
             this.lifetime.signal,
             task.signal,
-            AbortSignal.timeout(opTimeoutMs(op))
+            AbortSignal.timeout(commands[op as Key].timeoutMs)
           ])
         }
       })

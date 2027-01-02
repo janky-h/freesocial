@@ -55,10 +55,12 @@ export const scope = { brand: id }
 export const briefKey = { ...scope, id, revision: z.number().int().positive() }
 export function operation<S extends z.ZodType, R>(
   schema: S,
-  run: (c: Context, input: z.output<S>) => R
+  run: (c: Context, input: z.output<S>) => R,
+  { timeoutMs = 300_000 }: { timeoutMs?: number } = {}
 ) {
   return {
     schema,
+    timeoutMs,
     invoke(c: Context, payload: unknown): R {
       const v = schema.safeParse(payload)
       requireThat(v.success)

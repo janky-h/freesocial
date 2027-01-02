@@ -87,6 +87,7 @@ export async function refreshSessions(
   const checks = new Map<string, Check>()
   if (!groups.size) return checks
   const browser = options.browser ?? (await c.ports.detect(c.signal))
+  requireThat(browser.status !== 'browser-incompatible', 'browser-incompatible')
   for (const [instance, sites] of groups) {
     c.signal.throwIfAborted()
     requireThat(c.active === brand, 'forbidden')

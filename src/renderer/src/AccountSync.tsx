@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertCircle, CheckCircle2, Circle, LoaderCircle, RefreshCw } from 'lucide-react'
+import { AlertCircle, CheckCircle2, RefreshCw } from 'lucide-react'
 import { syncJobId, syncSteps, type SyncStep } from '../../shared/accountCenter'
 import type { Output } from '../../shared/api'
 import type { Account, PreviewProgress } from '../../shared/types'
+import { observeSync, SyncTimeline } from './SyncProgress'
 import { AccountPreview } from './AccountPreview'
 import { Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
@@ -60,25 +61,8 @@ export function useAccountSync(
     let closed = false
     let finished = false
     setProgress({ step: 'queued' })
-    const off = window.social.on((event) => {
-      if (closed || finished) return
-      if (event.type === 'account-sync-preview') {
-        if (
-          event.brand === workspace &&
-          event.account === id &&
-          event.requestId === requestId &&
-          event.jobId === jobId
-        )
-          setProgress((p) => p && { ...p, preview: event.progress })
-        return
-      }
-      if (event.type !== 'jobs') return
-      const job = event.jobs.find(
-        (j) => j.id === jobId && j.account === id && j.brand === workspace && j.instance === instance
-      )
-      const step = job?.steps?.at(-1)?.key
-      if (step && Object.hasOwn(syncSteps, step))
-        setProgress((p) => p && { ...p, step: step as SyncStep })
+    const off = observeSync({ workspace, id, instance, requestId, jobId }, syncSteps, (change) => {
+      if (!closed && !finished) setProgress((p) => p && { ...p, ...change })
     })
     stop.current = () => {
       closed = true
@@ -154,30 +138,18 @@ export function useAccountSync(
   }
   steps.push('session')
   if (profile) steps.push('stage')
-  const current = steps.indexOf(step)
   const attention = result && result.session !== 'signed-in'
   const differentAccount = result?.session === 'mismatch'
   const timeline = (
-    <div className="openingTimeline">
-      <h3>{t('Sync progress', '同步进度')}</h3>
-      {steps.map((key, index) => (
-        <div className="row" key={key} aria-current={index === current && running ? 'step' : undefined}>
-          {index > current ? (
-            <Circle className="syncWaiting" />
-          ) : index === current && failure ? (
-            <AlertCircle className="openFailed" />
-          ) : index === current && running ? (
-            <LoaderCircle className="spin" />
-          ) : key === 'session' && attention ? (
-            <AlertCircle className="syncWarning" />
-          ) : (
-            <CheckCircle2 className="openSuccess" />
-          )}
-          <span className="push">{syncSteps[key][locale]}</span>
-          {key === 'session' && result && <small>{sessionLabel(result.session)}</small>}
-        </div>
-      ))}
-    </div>
+    <SyncTimeline
+      steps={steps}
+      labels={syncSteps}
+      step={step}
+      running={running}
+      failure={failure}
+      warning={attention ? 'session' : undefined}
+      detail={(key) => key === 'session' && result && <small>{sessionLabel(result.session)}</small>}
+    />
   )
   const panel = (
     <Drawer title={t('Sync account', '同步账号')} close={dismiss}>

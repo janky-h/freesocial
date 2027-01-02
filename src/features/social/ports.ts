@@ -10,6 +10,7 @@ export type Method =
   | 'upload'
   | 'page.open'
   | 'page.observe'
+  | 'page.script'
   | 'page.visual.observe'
   | 'page.markdown'
   | 'page.find'
@@ -40,7 +41,7 @@ export type ApprovalTarget = {
   schedule?: string
 }
 export type Approval = {
-  purpose: 'publish' | 'draft' | 'watch' | 'start' | 'agent' | 'reply'
+  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'agent' | 'reply'
   target: string
   destination: string
   description: string

@@ -60,8 +60,8 @@ function trendErrorCopy(code: string, platformName: string) {
       )
     default:
       return t(
-        `Could not refresh ${platformName} trends right now. Any previously saved SQLite snapshot remains available below.`,
-        `暂时无法刷新 ${platformName} 热点，下方仍保留上次已保存的 SQLite 快照。`
+        `Could not refresh ${platformName} trends right now. Any previously saved database snapshot remains available below.`,
+        `暂时无法刷新 ${platformName} 热点，下方仍保留上次已保存的数据库快照。`
       )
   }
 }
@@ -210,8 +210,8 @@ export function Trends() {
             <h1>{t('Trends', '趋势监测')}</h1>
             <small>
               {t(
-                'Platform-level trending topics · Built-in trend pages scraped automatically via DSphere Browser into SQLite',
-                '平台级热点榜单 · 内置各平台热点页，通过 DSphere 浏览器自动采集并存入本地 SQLite'
+                'Platform-level trending topics · Built-in trend pages scraped automatically via DSphere Browser into the local database',
+                '平台级热点榜单 · 内置各平台热点页，通过 DSphere 浏览器自动采集并存入本地数据库'
               )}
             </small>
           </div>
@@ -277,8 +277,8 @@ export function Trends() {
               <b>{t('DSphere Browser is offline', 'DSphere 浏览器未连接')}</b>
               <small>
                 {t(
-                  'Start DSphere Browser to scrape live trending topics automatically. Previously saved SQLite snapshots remain viewable below.',
-                  '启动 DSphere 浏览器即可自动采集实时热点。下方仍可查看之前保存的 SQLite 历史快照。'
+                  'Start DSphere Browser to scrape live trending topics automatically. Previously saved database snapshots remain viewable below.',
+                  '启动 DSphere 浏览器即可自动采集实时热点。下方仍可查看之前保存的数据库历史快照。'
                 )}
               </small>
             </div>
@@ -383,7 +383,7 @@ export function Trends() {
                   <>
                     <span className="pill muted">
                       <DS />
-                      {t('SQLite · DSphere Browser', 'SQLite · DSphere 浏览器')}
+                      {t('Database · DSphere Browser', '数据库 · DSphere 浏览器')}
                     </span>
                     <span className="trendsMetaText">
                       <Clock />
@@ -399,7 +399,7 @@ export function Trends() {
                 ) : (
                   <span className="trendsMetaText">
                     <Clock />
-                    {t('No SQLite snapshot yet', '暂无本地 SQLite 快照')}
+                    {t('No saved snapshot yet', '暂无本地数据库快照')}
                   </span>
                 )}
               </div>
@@ -510,12 +510,12 @@ export function Trends() {
                 <p>
                   {isScrapingCurrent
                     ? t(
-                        'DSphere Browser is reading the built-in trend page and saving ranked topics into SQLite.',
-                        'DSphere 浏览器正在读取平台内置热点页，并将榜单持久化至本地 SQLite。'
+                        'DSphere Browser is reading the built-in trend page and saving ranked topics into the local database.',
+                        'DSphere 浏览器正在读取平台内置热点页，并将榜单持久化至本地数据库。'
                       )
                     : t(
-                        'No social account configuration is needed. FreeSocial opens this platform’s built-in trend page in DSphere Browser and saves top trending topics into local SQLite.',
-                        '无需绑定或配置平台账号。FreeSocial 会直接在 DSphere 浏览器中打开该平台内置热点页，并自动采集热门话题保存至本地 SQLite。'
+                        'No social account configuration is needed. FreeSocial opens this platform’s built-in trend page in DSphere Browser and saves top trending topics into the local database.',
+                        '无需绑定或配置平台账号。FreeSocial 会直接在 DSphere 浏览器中打开该平台内置热点页，并自动采集热门话题保存至本地数据库。'
                       )}
                 </p>
                 {!isScrapingCurrent && (

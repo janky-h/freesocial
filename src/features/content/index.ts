@@ -1450,7 +1450,8 @@ export const content = {
       await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, sessionId)
       c.changed()
       return readContentSession(c.db, c.ports.sessionsDir, a.brand, sessionId, true)
-    }
+    },
+    { timeoutMs: 600_000 }
   ),
 
   'content.chatExport': operation(z.strictObject({ ...scope, id }), async (c, a) => {

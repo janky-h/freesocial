@@ -6,11 +6,8 @@ import type { Session, Method } from '../social/ports'
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { readFile, stat } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
-import descriptor from './connector-build.json'
+import { pageOpenFailure } from '../social/postOpen'
+import { resolveCommand } from './connectorSelection'
 import type { BrowserStatus } from '../../shared/types'
 import { z } from 'zod'
 const response = z.object({
@@ -167,32 +164,6 @@ export function createClientPool<T extends { close: () => Promise<void> }>(
   }
 }
 
-async function resolveCommand(): Promise<string> {
-  const build = descriptor.builds.find(
-    (x) =>
-      x.os === (process.platform === 'win32' ? 'windows' : process.platform) && x.arch === process.arch
-  )
-  const result = (status: 'unsupported' | 'untrusted' | 'missing'): never => {
-    traceEvent(`dsphere.${status}`)
-    throw new Error(status)
-  }
-  if (!build) return result('unsupported')
-  for (const root of ['.agents', '.codex', '.claude', join('.gemini', 'config')]) {
-    const path = join(homedir(), root, 'skills', 'dsphere-agent', 'assets', 'native', build.path)
-    const info = await stat(path).catch(() => null)
-    if (!info?.isFile()) continue
-    if (
-      info.size > 64000000 ||
-      createHash('sha256')
-        .update(await readFile(path))
-        .digest('hex') !== build.sha256
-    )
-      return result('untrusted')
-    return path
-  }
-  return result('missing')
-}
-
 // Keep one persistent DSphere MCP stdio caller session across requests so
 // caller-scoped account operations (accounts.open / create -> operations.get)
 // and page previews share the same caller identity.
@@ -267,8 +238,8 @@ export async function launchBrowser(signal: AbortSignal): Promise<BrowserStatus>
         signal
       })
     )
-  }).catch(() => {
-    throw new Issue('connection')
+  }).catch((error) => {
+    throw error instanceof Issue ? error : new Issue('connection')
   })
   return detect(signal)
 }
@@ -283,7 +254,7 @@ async function connectionStatus(signal: AbortSignal): Promise<BrowserStatus> {
     )
     return parseInstances(raw.structuredContent)
   }).catch((e) =>
-    result(['missing', 'unsupported', 'untrusted'].includes(e.message) ? e.message : 'unavailable')
+    result(e instanceof Issue && e.code === 'browser-incompatible' ? e.code : 'unavailable')
   )
 }
 export async function workRequest(
@@ -331,8 +302,8 @@ export async function workRequest(
         return parseWorkReply(op, raw.structuredContent)
       })
     )
-  } catch {
-    throw new Issue('connection')
+  } catch (error) {
+    throw error instanceof Issue ? error : new Issue('connection')
   }
 }
 
@@ -344,6 +315,7 @@ const calls: Partial<Record<Method, string>> = {
   'page.actions': 'dsagent_page_act_many',
   'page.find': 'dsagent_page_find',
   'page.observe': 'dsagent_page_observe',
+  'page.script': 'dsagent_page_script',
   'page.markdown': 'dsagent_page_markdown',
   'wizard.collect': 'dsagent_wizard_collect',
   'wizard.choose': 'dsagent_wizard_choose',
@@ -355,6 +327,7 @@ const effects = new Set<Method>([
   'wizard.cancel',
   'wizard.choose',
   'page.open',
+  'page.script',
   'page.action',
   'page.actions',
   'wizard.collect',
@@ -387,7 +360,14 @@ export const browserSession: Session = (signal, instance, run) =>
           },
           undefined,
           {
-            timeout: cleanup ? 6000 : 45000,
+            // Managed page opens and collection can outlast the default RPC deadline.
+            timeout: cleanup
+              ? 6000
+              : method === 'page.open'
+                ? 150000
+                : method === 'wizard.collect'
+                  ? 125000
+                  : 45000,
             signal: cleanup ? undefined : deadline ? AbortSignal.any([signal, deadline]) : signal
           }
         )
@@ -401,6 +381,7 @@ export const browserSession: Session = (signal, instance, run) =>
         const reply = z
           .object({ ok: z.literal(true), data: z.object({ data: z.unknown() }) })
           .safeParse(result.structuredContent)
+        if (!reply.success && method === 'page.open') throw pageOpenFailure(result.structuredContent)
         requireThat(reply.success, 'connection')
         if (method === 'page.visual.observe') {
           return viewportJpeg(reply.data.data.data, result.content, args)

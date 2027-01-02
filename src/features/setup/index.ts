@@ -176,10 +176,16 @@ export async function searchAgents(
       }
     }
     const found = [...locations].sort()
+    const entry =
+      found.length === 1
+        ? found[0]
+        : tool.id === 'codex'
+          ? directExecutable(tool.id, found, win)
+          : undefined
     inventory.push({
       id: tool.id,
       locations: found,
-      version: found.length === 1 ? await version(tool.id, found[0]) : null
+      version: entry ? await version(tool.id, entry) : null
     })
   }
   return inventory

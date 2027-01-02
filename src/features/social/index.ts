@@ -1,5 +1,11 @@
 import { channelFor, channelProblem } from '../../shared/channels'
-import { centerPreset, syncJobId, syncSteps, type SyncStep } from '../../shared/accountCenter'
+import {
+  centerPreset,
+  syncJobId,
+  syncSteps,
+  postSyncJobId,
+  postSyncSteps
+} from '../../shared/accountCenter'
 import { readRoutes } from '../../shared/sources'
 import { randomUUID, createHash } from 'node:crypto'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
@@ -10,6 +16,7 @@ import { briefKey, id, operation, scope, type Context } from '../../main/runtime
 import { Issue, pref, requireThat, setPref, transaction } from '../../main/runtime/core/storage'
 import { traceDeliveryStep } from '../../main/runtime/core/trace'
 import { current } from '../studio'
+import { listAccounts } from '../workspaces'
 import {
   buildSessionPublishTranscript,
   readContentSession,
@@ -19,7 +26,7 @@ import {
   type ContentSessionDetail
 } from '../content'
 import { platforms } from '../../shared/catalog'
-import type { ReportOpen } from './openPreview'
+import { startSyncPreview, type ReportPreview, type ReportOpen } from './openPreview'
 import { checkWorkAccess, openAccount } from './openAccount'
 import type { QueueMeta } from '../../main/runtime/core/queue'
 import { engine, engineId, planner, type Engine } from './engine'
@@ -28,6 +35,7 @@ import type { Invoke } from './ports'
 import {
   centerAddress,
   captureProfile,
+  verifyDouyinSelf,
   readProfile,
   reviewProfile,
   savedProfiles
@@ -41,10 +49,12 @@ import {
   runScheduledSync,
   type Schedule
 } from './accountSchedule'
+import { discoveryLink, listingReading, publishedPosts, savedPostComments } from './posts'
 import { dayRange, profileDays, watchDays } from './dailyHistory'
+import { withPostOpenRecovery, waitForBoundBrowser } from './postOpen'
 import { refreshSessions } from './accountSession'
 import { runDuePlatformTrend, trendOps } from './platformTrends'
-import type { AutomationBinding, JobStep, SessionStatus } from '../../shared/types'
+import type { AutomationBinding, JobStep, Locale, SessionStatus } from '../../shared/types'
 export type Link = {
   platform: string
   handle: string
@@ -233,7 +243,7 @@ function message(
   e: Engine,
   site: Site,
   description: string,
-  purpose: 'publish' | 'draft' | 'watch' | 'start' | 'reply'
+  purpose: 'publish' | 'draft' | 'watch' | 'sync' | 'start' | 'reply'
 ) {
   return {
     purpose,
@@ -285,49 +295,59 @@ function commentKey(row: { author: string; body: string; posted: string; remoteI
   if (row.remoteId) return 'id:' + row.remoteId
   return sum([row.author.trim().toLowerCase(), row.body.trim().replace(/\s+/g, ' ')])
 }
+function insertObservation(
+  c: Context,
+  w: Pick<Watch, 'id' | 'url' | 'engine'>,
+  data: Observation,
+  binding: Link,
+  now: number
+) {
+  const sample = randomUUID()
+  c.db
+    .prepare("INSERT INTO samples VALUES(?,?,?,'dsphere-agent',?,?,?,?,?,?,?)")
+    .run(
+      sample,
+      w.id,
+      now,
+      w.url,
+      data.revision,
+      binding.instance,
+      w.engine,
+      JSON.stringify({ ...data.metrics, _display: data.display }),
+      JSON.stringify(data.items),
+      Number(data.partial)
+    )
+  requireThat(
+    c.db
+      .prepare('UPDATE watch_days SET work_id=?,captured_comments=? WHERE sample=?')
+      .run(binding.accountId, JSON.stringify(data.comments), sample).changes,
+    'storage'
+  )
+  for (const row of data.comments)
+    c.db
+      .prepare(
+        `INSERT INTO comments(watch,key,author,body,posted,firstSeen,lastSeen,remote_id)
+           VALUES(?,?,?,?,?,?,?,?)
+           ON CONFLICT(watch,key) DO UPDATE SET author=excluded.author,body=excluded.body,posted=excluded.posted,lastSeen=excluded.lastSeen`
+      )
+      .run(w.id, commentKey(row), row.author, row.body, row.posted, now, now, row.remoteId ?? null)
+}
 function persist(c: Context, w: Watch, data: Observation, binding: Link) {
   const now = Date.now()
   transaction(c.db, () => {
-    const sample = randomUUID()
-    c.db
-      .prepare("INSERT INTO samples VALUES(?,?,?,'dsphere-agent',?,?,?,?,?,?,?)")
-      .run(
-        sample,
-        w.id,
-        now,
-        w.url,
-        data.revision,
-        binding.instance,
-        w.engine,
-        JSON.stringify({ ...data.metrics, _display: data.display }),
-        JSON.stringify(data.items),
-        Number(data.partial)
-      )
-    requireThat(
-      c.db
-        .prepare('UPDATE watch_days SET work_id=?,captured_comments=? WHERE sample=?')
-        .run(binding.accountId, JSON.stringify(data.comments), sample).changes,
-      'storage'
-    )
-    for (const row of data.comments)
-      c.db
-        .prepare(
-          `INSERT INTO comments(watch,key,author,body,posted,firstSeen,lastSeen,remote_id)
-           VALUES(?,?,?,?,?,?,?,?)
-           ON CONFLICT(watch,key) DO UPDATE SET posted=excluded.posted,lastSeen=excluded.lastSeen`
-        )
-        .run(w.id, commentKey(row), row.author, row.body, row.posted, now, now, row.remoteId ?? null)
+    insertObservation(c, w, data, binding, now)
     // Auto-enroll valid discovered post URLs as manual post monitors when running account discovery.
     if (w.kind === 'account') {
       const l = link(c, w.brand, w.account)
       const site = c.ports.site(l)
+      // A feed refresh must not overwrite a post's independently approved settings.
+      const known = c.db.prepare(
+        "SELECT 1 FROM watches WHERE brand=? AND account=? AND kind='post' AND url=?"
+      )
       for (const item of data.items) {
         if (!item.url) continue
-        try {
-          if (postPath(site, item.url)) saveWatch(c, w, 'post', item.url, 0, null)
-        } catch {
-          // Ignore malformed discovered URLs.
-        }
+        const link = discoveryLink(site, item.url)
+        if (link && !known.get(w.brand, w.account, link)) saveWatch(c, w, 'post', link, 0, null)
       }
     }
     c.db
@@ -732,6 +752,44 @@ function withAccount<T>(
     }
   )
 }
+function syncProgress<K extends string>(
+  ctx: Context,
+  jobId: string,
+  labels: Record<K, Record<Locale, string>>
+) {
+  const steps: JobStep[] = []
+  return (key: K, detail?: string) => {
+    const label = labels[key][ctx.locale]
+    const previous = steps.at(-1)
+    if (previous?.key === key) previous.detail = detail
+    else {
+      if (previous) previous.status = 'done'
+      steps.push({ key, label, at: Date.now(), status: 'running', detail })
+    }
+    ctx.queue.update(jobId, { step: label, steps })
+  }
+}
+
+function syncPreview(
+  ctx: Context,
+  a: { brand: string; id: string; requestId: string },
+  jobId: string
+): ReportPreview | undefined {
+  const send = ctx.ports.accountSyncPreview
+  if (!send) return
+  return (progress) => {
+    if (ctx.active === a.brand && !ctx.signal.aborted)
+      send({
+        type: 'account-sync-preview',
+        brand: a.brand,
+        account: a.id,
+        jobId,
+        requestId: a.requestId,
+        progress
+      })
+  }
+}
+
 const syncInput = boundAccount.extend({ requestId: id, profile: z.boolean() })
 function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedule) {
   const jobId = schedule ? 'account-auto:' + schedule.revision : syncJobId(a.requestId)
@@ -750,14 +808,7 @@ function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedu
         }
       }
       recheck()
-      const steps: JobStep[] = []
-      function report(key: SyncStep) {
-        const label = syncSteps[key][ctx.locale]
-        const previous = steps.at(-1)
-        if (previous) previous.status = 'done'
-        steps.push({ key, label, at: Date.now(), status: 'running' })
-        ctx.queue.update(jobId, { step: label, steps })
-      }
+      const report = syncProgress(ctx, jobId, syncSteps)
       if (a.profile) requireThat(address && address === centerPreset(l.platform), 'stale')
       async function verify(): Promise<SessionStatus> {
         recheck()
@@ -770,7 +821,6 @@ function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedu
         return checks?.get(a.id)?.status ?? 'unchecked'
       }
       if (!a.profile || !address) return { sample: null, session: await verify() }
-      const send = schedule ? undefined : ctx.ports.accountSyncPreview
       return captureProfile(ctx, a.brand, a.id, l, recheck, address, {
         report,
         verify,
@@ -778,25 +828,381 @@ function syncAccount(c: Context, a: z.infer<typeof syncInput>, schedule?: Schedu
           ? (details, observed, status) =>
               verifyScheduledProfile(ctx, schedule, details, observed, status)
           : undefined,
-        preview: send
-          ? (progress) => {
-              if (ctx.active === a.brand && !ctx.signal.aborted)
-                send({
-                  type: 'account-sync-preview',
-                  brand: a.brand,
-                  account: a.id,
-                  jobId,
-                  requestId: a.requestId,
-                  progress
-                })
-            }
-          : undefined
+        preview: schedule ? undefined : syncPreview(ctx, a, jobId)
       })
     },
     jobId
   )
 }
+// Store each page as it finishes, without resetting independent watch settings.
+function saveSyncPage(
+  ctx: Context,
+  plan: Plan,
+  l: Link,
+  kind: 'account' | 'post',
+  url: string,
+  data: Observation
+) {
+  validate(ctx, plan)
+  transaction(ctx.db, () => {
+    const existing = ctx.db
+      .prepare('SELECT id FROM watches WHERE brand=? AND account=? AND kind=? AND url=?')
+      .get(plan.brand, plan.account, kind, url)
+    const id = existing ? String(existing.id) : saveWatch(ctx, plan, kind, url, 0, null)
+    insertObservation(ctx, { id, url, engine: plan.engine }, data, l, Date.now())
+  })
+}
+
+const postSyncInput = boundAccount.extend({ requestId: id, engine: engineId, postUrl: url.optional() })
+function syncPosts(c: Context, a: z.infer<typeof postSyncInput>) {
+  const jobId = postSyncJobId(a.requestId)
+  requireThat(
+    !c.queue
+      .list()
+      .some((job) => job.id === jobId || (job.account === a.id && job.id.startsWith('posts-sync:'))),
+    'duplicate'
+  )
+  return withAccount(
+    c,
+    a,
+    'sync',
+    false,
+    async (ctx, l, checkBinding) => {
+      const localDouyin = l.platform === 'douyin' && !l.accountId
+      const confirmed = localDouyin ? readProfile(ctx, a.brand, a.id) : null
+      const recheck = () => {
+        checkBinding()
+        if (localDouyin)
+          requireThat(readProfile(ctx, a.brand, a.id)?.sample === confirmed?.sample, 'stale')
+      }
+      const report = syncProgress(ctx, jobId, postSyncSteps)
+      report('approve')
+      const site = ctx.ports.site(l)
+      const feed = (site.channel && channelFor(site.channel)?.feed) || site.origin + site.profile
+      const single = a.postUrl
+      let listingFirst = false
+      if (single) {
+        const saved = publishedPosts(
+          ctx,
+          a.brand,
+          (account) => {
+            const binding = link(ctx, a.brand, account)
+            return { site: ctx.ports.site(binding), binding: sum(binding) }
+          },
+          a.id
+        )
+        const previous = saved.find((p) => p.url === single)
+        requireThat(previous, 'denied')
+        listingFirst = site.channel === 'weixin-official' && previous.listingLikes !== null
+      }
+      const dest = single ? watchSite(site, 'post', single) : watchSite(site, 'account', feed)
+      const e = await engine(ctx, a.brand, a.engine)
+      const plan = {
+        id: a.requestId,
+        brand: a.brand,
+        account: a.id,
+        engine: a.engine,
+        binding: sum(l),
+        identity: sum(e.signature)
+      }
+      recheck()
+      const description = single
+        ? site.channel === 'weixin-official'
+          ? ctx.locale === 'en'
+            ? 'Check this article’s likes in the account list and read available engagement and up to 20 visible comments in DSphere Browser.'
+            : '在 DSphere 浏览器中核对本账号近期作品列表中的本文点赞数，并读取文章互动数据及最多 20 条可见留言。'
+          : ctx.locale === 'en'
+            ? 'Read engagement and up to 20 visible comments for this post in DSphere Browser.'
+            : '通过 DSphere 浏览器读取此作品的互动数据和最多 20 条可见评论。'
+        : ctx.locale === 'en'
+          ? 'Read up to 20 recent posts in DSphere Browser, then open each post to read engagement and up to 20 visible comments. Save daily readings locally.'
+          : '通过 DSphere 浏览器读取最多 20 条近期作品，逐条打开并读取互动数据和最多 20 条可见评论，按日保存到本机。'
+      const verification = confirmed
+        ? ctx.locale === 'en'
+          ? 'Check the signed-in Douyin ID on the self profile before reading published videos. '
+          : '从个人主页核对当前登录的抖音号，再读取已发布作品。'
+        : ''
+      const destination = confirmed && !single ? { ...dest, url: centerPreset('douyin') } : dest
+      requireThat(
+        await ctx.ports.approve(message(l, e, destination, verification + description, 'sync')),
+        'canceled'
+      )
+      recheck()
+      report('account')
+      const { e: approved } = await live(ctx, plan)
+      const preview = syncPreview(ctx, a, jobId)
+      let douyinListing: Observation | undefined
+      const verifyLocal = async (interrupted?: Issue) => {
+        if (l.accountId) return
+        const checks = await refreshSessions(ctx, a.brand, { id: a.id })
+        const status = checks.get(a.id)?.status
+        requireThat(status !== 'offline', 'connection')
+        requireThat(status !== 'signed-out', 'needs-auth')
+        const locals = listAccounts(ctx.db, a.brand).filter(
+          (row) => !row.workId && row.instance === l.instance && row.platform === l.platform
+        )
+        if (localDouyin && status === 'mismatch') throw new Issue('douyin-account-mismatch')
+        if (localDouyin && status === 'browser-signed-in' && locals.length > 1)
+          requireThat(confirmed, 'douyin-profile-required')
+        if (confirmed && (status === 'signed-in' || status === 'browser-signed-in')) {
+          // Never start another browser task while a previous open is uncertain.
+          if (interrupted?.code === 'page-open-unknown') throw interrupted
+          recheck()
+          if (!interrupted)
+            report(
+              'account',
+              ctx.locale === 'en' ? 'Checking the signed-in Douyin ID…' : '正在核对当前登录的抖音号…'
+            )
+          const list = !single && !interrupted
+          if (list) {
+            await planner(approved)(
+              'Verify the Douyin self profile, then read up to 20 published video links, titles and play counts from that profile.',
+              ['collect'],
+              { url: centerPreset('douyin'), account: l.label }
+            )
+            recheck()
+          }
+          const listing = await verifyDouyinSelf(
+            ctx,
+            l,
+            recheck,
+            confirmed.details.publicId,
+            preview,
+            list
+          )
+          if (list) douyinListing = listing
+          preview?.({ stage: 'preview' })
+          return
+        }
+        requireThat(
+          status === 'signed-in' || (status === 'browser-signed-in' && locals.length === 1),
+          'denied'
+        )
+      }
+      await verifyLocal()
+      recheck()
+      let engineStopped = false
+      function read(target: Site, kind: 'account' | 'post', selected: Engine, position = '') {
+        const decide = planner(selected)
+        return ctx.ports.session(ctx.signal, l.instance, (run) =>
+          monitor(
+            {
+              run: withPostOpenRecovery(
+                run,
+                async (error) => {
+                  report(
+                    kind === 'account' && !single ? 'open' : 'details',
+                    ctx.locale === 'en'
+                      ? 'Reconnecting to DSphere Browser…'
+                      : '正在重新连接 DSphere 浏览器…'
+                  )
+                  await waitForBoundBrowser(ctx, l.instance, error)
+                  recheck()
+                  await live(ctx, plan)
+                  await verifyLocal(error)
+                },
+                recheck
+              ),
+              site: target,
+              decide: async (...args) => {
+                recheck()
+                try {
+                  const choice = await decide(...args)
+                  recheck()
+                  return choice
+                } catch (error) {
+                  engineStopped = true
+                  throw error
+                }
+              },
+              signal: ctx.signal,
+              startPreview: preview
+                ? (tab, allowed) => startSyncPreview(ctx, l, recheck, preview, tab, run, allowed)
+                : undefined
+            },
+            kind,
+            kind === 'account'
+              ? single
+                ? undefined
+                : report
+              : (step) => {
+                  const action =
+                    step === 'locate'
+                      ? ctx.locale === 'en'
+                        ? 'Metrics'
+                        : '互动数据'
+                      : ctx.locale === 'en'
+                        ? 'Comments'
+                        : '评论'
+                  report('details', position + ' · ' + action)
+                }
+          )
+        )
+      }
+      async function refreshListing(url: string, selected: Engine) {
+        report('details', ctx.locale === 'en' ? 'Checking account listing…' : '正在核对账号作品列表…')
+        preview?.({ stage: 'preview' })
+        let data: Observation
+        try {
+          data = await read(watchSite(site, 'account', feed), 'account', selected)
+        } catch (error) {
+          if (error instanceof Issue && error.code === 'page-open-unknown')
+            throw new Issue('listing-open-unknown')
+          throw error
+        }
+        recheck()
+        const item = listingReading(site, data.items, url)
+        if (!item) return
+        saveSyncPage(ctx, plan, l, 'account', feed, { ...data, items: [item], partial: true })
+        return item.volume.trim()
+      }
+      const links = new Set<string>()
+      let partial = false
+      if (single) links.add(single)
+      else {
+        report('open')
+        const data = douyinListing ?? (await read(dest, 'account', approved))
+        if (douyinListing) {
+          report('locate')
+          report('collect')
+        }
+        recheck()
+        report('validate')
+        requireThat(data.items.length <= 20, 'size')
+        const items = data.items.flatMap((item) => {
+          const url = item.url && discoveryLink(site, item.url)
+          if (!url || links.has(url)) return []
+          links.add(url)
+          return [{ ...item, topic: item.topic === item.url ? url : item.topic, url }]
+        })
+        requireThat(items.length, 'unsupported')
+        partial = data.partial || items.length !== data.items.length
+        saveSyncPage(ctx, plan, l, 'account', douyinListing ? centerPreset('douyin') : feed, {
+          ...data,
+          items,
+          partial
+        })
+      }
+
+      let readings = 0,
+        comments = 0,
+        limited = 0,
+        index = 0
+      const unavailable: string[] = []
+      try {
+        for (const url of links) {
+          recheck()
+          let listingLikes: string | undefined
+          if (listingFirst) {
+            try {
+              listingLikes = await refreshListing(url, approved)
+            } catch (error) {
+              // A missing row does not rule out directly measurable article data.
+              if (engineStopped || !(error instanceof Issue) || error.code !== 'unsupported') throw error
+            }
+            recheck()
+            await verifyLocal()
+          }
+          const position = ++index + ' / ' + links.size
+          report('details', position + (ctx.locale === 'en' ? ' · Opening' : ' · 正在打开'))
+          preview?.({ stage: 'preview' })
+          const current = single && !listingFirst ? approved : (await live(ctx, plan)).e
+          const target = watchSite(site, 'post', url)
+          let sample: Observation
+          try {
+            sample = await read({ ...target, listingAuthor: l.label }, 'post', current, position)
+          } catch (error) {
+            recheck()
+            if (
+              single &&
+              !engineStopped &&
+              site.channel === 'weixin-official' &&
+              error instanceof Issue &&
+              (error.code === 'post-metrics-unavailable' ||
+                (listingLikes &&
+                  [
+                    'page-open-unknown',
+                    'browser-disconnected',
+                    'connection',
+                    'timeout',
+                    'page-open-failed',
+                    'unsupported'
+                  ].includes(error.code)))
+            ) {
+              if (!listingFirst) {
+                const { e } = await live(ctx, plan)
+                await verifyLocal()
+                listingLikes = await refreshListing(url, e)
+              }
+              requireThat(listingLikes, 'post-metrics-unavailable')
+              report('save')
+              return {
+                synced: 1,
+                readings: 0,
+                comments: 0,
+                limited: 0,
+                unavailable: [],
+                partial: true,
+                listingLikes,
+                articleError: error.code
+              }
+            }
+            // A missing or inaccessible post does not invalidate other verified pages.
+            if (
+              single ||
+              engineStopped ||
+              !(error instanceof Issue) ||
+              ![
+                'unsupported',
+                'connection',
+                'denied',
+                'page-open-failed',
+                'post-metrics-unavailable'
+              ].includes(error.code)
+            )
+              throw error
+            preview?.({ stage: 'preview-unavailable' })
+            unavailable.push(url)
+            continue
+          }
+          recheck()
+          if (index === links.size) report('save')
+          saveSyncPage(ctx, plan, l, 'post', url, sample)
+          readings++
+          comments += sample.comments.length
+          if (sample.partial) limited++
+        }
+        return {
+          synced: links.size,
+          readings,
+          comments,
+          limited,
+          unavailable,
+          partial: partial || limited > 0 || unavailable.length > 0
+        }
+      } finally {
+        // Refresh the local list even when a later page was canceled.
+        ctx.changed()
+      }
+    },
+    jobId
+  )
+}
+
 export const social = {
+  'posts.sync': operation(postSyncInput, syncPosts, { timeoutMs: 30 * 60_000 }),
+  'social.postComments': operation(boundAccount.extend({ postUrl: url }), (c, a) => {
+    const selected = link(c, a.brand, a.id)
+    requireThat(selected.instance === a.instance && (selected.accountId || null) === a.workId, 'stale')
+    requireThat(discoveryLink(c.ports.site(selected), a.postUrl) === a.postUrl, 'invalid')
+    return savedPostComments(c, a, commentKey)
+  }),
+  'social.posts': operation(z.strictObject(scope), (c, a) =>
+    publishedPosts(c, a.brand, (account) => {
+      const l = link(c, a.brand, account)
+      return { site: c.ports.site(l), binding: sum(l) }
+    })
+  ),
   'social.dashboard': operation(z.strictObject(scope), (c, a) => ({
     profiles: savedProfiles(c, a.brand),
     ...summary(c, a.brand)

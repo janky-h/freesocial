@@ -15,7 +15,6 @@ import {
   Copy,
   Play,
   MessageSquare,
-  Radar,
   Bell,
   Trash2
 } from 'lucide-react'
@@ -450,7 +449,7 @@ function WatchForm({
   const { data } = state()
   const [id, select] = useState(existing?.account || ''),
     [engine, pick] = useState(existing?.engine || data?.automationBinding?.engine || ''),
-    [url, change] = useState(existing?.url || ''),
+    [url, change] = useState(() => existing?.url || ''),
     [interval, repeat] = useState<0 | 1 | 24>(
       existing?.interval === 24 ? 24 : existing?.interval === 1 ? 1 : 0
     ),
@@ -483,6 +482,9 @@ function WatchForm({
       )
     if (kind === 'account') {
       if (ch?.feed) return ch.feed
+      const handle = (a.handle || a.label).replace(/^@/, '')
+      if (a.platform === 'bluesky') return route(a) + '/profile/' + handle.toLowerCase()
+      if (a.platform === 'mastodon') return route(a) + '/@' + handle.split('@')[0].toLowerCase()
       return (
         route(a) +
         (ch?.profile || readRoutes[a.platform]?.profile || '/') +
@@ -500,7 +502,7 @@ function WatchForm({
           : kind === 'trend'
             ? t('Watch trends', '监测趋势')
             : kind === 'account'
-              ? t('Discover account posts', '自动发现账号已发内容')
+              ? t('Account feed', '账号内容列表')
               : t('Monitor post', '监测内容')
       }
       close={close}
@@ -515,9 +517,9 @@ function WatchForm({
               disabled={!!existing}
               ariaLabel={t('Connected DSphere account', '已绑定 DSphere 账号')}
               onChange={(nextId) => {
+                const next = accounts.find((a) => a.id === nextId)
                 select(nextId)
                 sample('')
-                const next = accounts.find((a) => a.id === nextId)
                 change(next ? defaultUrl(next) : '')
               }}
             />
@@ -543,7 +545,7 @@ function WatchForm({
                 <input
                   value={url}
                   type="url"
-                  readOnly={!!existing || (!!channel && kind === 'trend')}
+                  readOnly={!!existing || !!(!!channel && kind === 'trend')}
                   placeholder={
                     active
                       ? route(active) + (kind === 'post' ? postExamples[active.platform] || '' : '')
@@ -619,8 +621,8 @@ function WatchForm({
               <Engines id={engine} pick={pick} />
               <small>
                 {t(
-                  'Read-only DSphere collection persisted in SQLite. Runs automatically in background scheduler when recurring.',
-                  '通过 DSphere 只读采集并持久化至 SQLite。开启定时后由后台调度器自动执行。'
+                  'Read-only DSphere collection persisted in the local database. Runs automatically in background scheduler when recurring.',
+                  '通过 DSphere 只读采集并持久化至本地数据库。开启定时后由后台调度器自动执行。'
                 )}
               </small>
               <Permit value={ok} onChange={allow} />
@@ -664,14 +666,8 @@ function WatchForm({
   )
 }
 
-function WatchCard({ w, reload }: { w: Summary['watches'][number]; reload: () => Promise<void> }) {
-  const { data } = state()
-  const a = data!.accounts.find((a) => a.id === w.account)
-  const [sample, setSample] = useState(0),
-    [editing, editWatch] = useState(false)
-  const last = w.history[sample] || w.history[0],
-    previous = w.history[sample + 1]
-  const metrics: Record<string, string> = {
+export function postMetricLabels(): Record<string, string> {
+  return {
     reads: t('Reads', '阅读'),
     views: t('Views', '播放'),
     recommendations: t('Wow', '在看'),
@@ -685,6 +681,16 @@ function WatchCard({ w, reload }: { w: Summary['watches'][number]; reload: () =>
     impressions: t('Impressions', '曝光'),
     clicks: t('Clicks', '点击')
   }
+}
+
+function WatchCard({ w, reload }: { w: Summary['watches'][number]; reload: () => Promise<void> }) {
+  const { data } = state()
+  const a = data!.accounts.find((a) => a.id === w.account)
+  const [sample, setSample] = useState(0),
+    [editing, editWatch] = useState(false)
+  const last = w.history[sample] || w.history[0],
+    previous = w.history[sample + 1]
+  const metrics = postMetricLabels()
   const unseen = w.comments.filter((c) => !c.seen).length
   const alertKey = w.alert_metric || 'likes'
   const alertHit = !!w.threshold && (last?.metrics?.[alertKey] ?? -1) >= w.threshold
@@ -701,7 +707,7 @@ function WatchCard({ w, reload }: { w: Summary['watches'][number]; reload: () =>
       <div className="row">
         {a ? <AccountName account={a} /> : <b>{w.account}</b>}
         <Identity id={w.engine} />
-        {w.kind === 'account' && <span className="pill ok">{t('Account feed', '账号列表发现')}</span>}
+        {w.kind === 'account' && <span className="pill ok">{t('Account feed', '账号内容列表')}</span>}
         {w.workflow_id && <span className="pill muted">{t('Workflow', '已绑定工作流')}</span>}
         <span className="push" />
         <Sparkline values={primarySeries} />
@@ -789,7 +795,7 @@ function WatchCard({ w, reload }: { w: Summary['watches'][number]; reload: () =>
             <thead>
               <tr>
                 <th>#</th>
-                <th>{w.kind === 'account' ? t('Discovered post', '发现的内容') : t('Topic', '话题')}</th>
+                <th>{w.kind === 'account' ? t('Published post', '已发布内容') : t('Topic', '话题')}</th>
                 <th>{w.kind === 'account' ? t('Likes', '点赞') : t('Volume', '热度')}</th>
                 <th />
               </tr>
@@ -914,17 +920,11 @@ export function Monitors({ trend }: { trend: boolean }) {
             <h1>{trend ? t('Trends', '趋势监测') : t('Monitors', '内容监测')}</h1>
             <small>
               {t(
-                'DSphere Browser scraping · Persistent local SQLite history & alerts',
-                'DSphere 浏览器采集 · 本机 SQLite 历史趋势与阈值提醒'
+                'DSphere Browser scraping · Persistent local database history & alerts',
+                'DSphere 浏览器采集 · 本地数据库历史趋势与阈值提醒'
               )}
             </small>
           </div>
-          {!trend && (
-            <button onClick={() => setOpenKind('account')}>
-              <Radar />
-              {t('Discover account posts', '发现账号内容')}
-            </button>
-          )}
           <button className="primary" onClick={() => setOpenKind(trend ? 'trend' : 'post')}>
             <Plus />
             {trend ? t('Watch trends', '监测趋势') : t('Monitor post', '监测内容')}
@@ -960,8 +960,8 @@ export function Monitors({ trend }: { trend: boolean }) {
                     '采集抖音、小红书、微信等平台热点，并一键进入发布队列。'
                   )
                 : t(
-                    'Discover recent posts from an account automatically, monitor a specific permalink, or publish through Publish Queue.',
-                    '自动发现账号已发布内容、添加单个链接监测，或在“发布队列”发布后自动加入监测。'
+                    'Sync account content in Posts, monitor a specific permalink, or publish through Publish Queue.',
+                    '在“已发布内容”同步作品、添加单个链接监测，或在“发布队列”发布后自动加入监测。'
                   )}
             </p>
             <button className="primary" onClick={() => setOpenKind(trend ? 'trend' : 'post')}>
@@ -1020,8 +1020,8 @@ export function Inbox() {
             <h1>{t('Comments Inbox', '评论收件箱')}</h1>
             <small>
               {t(
-                'Deduplicated comments collected by DSphere monitors · Replies require explicit approval',
-                '汇总所有监测项去重后的评论 · 回复需经人工审核并由 DSphere 发送'
+                'Comments collected by DSphere Browser · Replies require explicit approval',
+                '汇总 DSphere 浏览器采集的评论 · 回复需经人工审核并由 DSphere 发送'
               )}
             </small>
           </div>

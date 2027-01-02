@@ -138,6 +138,7 @@ export async function openAccount(
 ) {
   report?.({ stage: 'detect' })
   let browser = await c.ports.detect(c.signal)
+  requireThat(browser.status !== 'browser-incompatible', 'browser-incompatible')
   if (!browser.instances.length && browser.installation === 'detected' && c.ports.launchBrowser) {
     recheck()
     report?.({ stage: 'launch' })

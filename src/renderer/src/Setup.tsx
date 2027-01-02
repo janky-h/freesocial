@@ -21,7 +21,20 @@ import {
 } from 'lucide-react'
 import { providers, tools, download } from '../../shared/catalog'
 import { agentFor, canUseAgent } from '../../shared/agents'
-import { state, brand, call, run, runBackground, t, refresh, notify, set, go, scanAgents } from './state'
+import {
+  state,
+  brand,
+  call,
+  run,
+  runBackground,
+  t,
+  refresh,
+  notify,
+  set,
+  go,
+  scanAgents,
+  errorMessage
+} from './state'
 import { DS, Tool, Model, ProfileName } from './Identity'
 import { EngineCombobox, InstanceCombobox, ModelCombobox } from './Combobox'
 function Url({ url }: { url: string }) {
@@ -1419,7 +1432,8 @@ export function Browser() {
               </ol>
             </>
           )}
-          {browser && !missing && !online && (
+          {browser?.status === 'browser-incompatible' && <p>{errorMessage('browser-incompatible')}</p>}
+          {browser && browser.status !== 'browser-incompatible' && !missing && !online && (
             <>
               <p>
                 {browser.installation === 'detected'

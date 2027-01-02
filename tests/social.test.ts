@@ -153,6 +153,7 @@ test('selected engine controls each step and a lost response never triggers a se
   f.restart()
   const job = (await f.call('social.list', { brand })).jobs[0]
   assert.equal(job.state, 'uncertain')
+  assert.deepEqual(await f.call('social.posts', { brand }), [])
   await assert.rejects(f.call('delivery.approve', args), /duplicate/)
   await f.call('brief.save', { ...draft, body: 'new', revision: 1 })
   await assert.rejects(f.call('delivery.approve', { ...args, revision: 2 }), /duplicate/)
@@ -162,6 +163,10 @@ test('selected engine controls each step and a lost response never triggers a se
   )
   await f.call('delivery.verify', { brand, id: job.id, url: permalink })
   assert.equal((await f.call('social.list', { brand })).jobs[0].state, 'verified')
+  const posts = await f.call('social.posts', { brand })
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0].url, permalink)
+  assert.equal(posts[0].verified, true)
   assert.equal(log.submits, 1)
 })
 test('read-only monitoring persists zeros, missing values, comments, thresholds, history, stale samples and trends', async (t) => {

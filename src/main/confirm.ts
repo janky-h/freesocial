@@ -119,6 +119,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     ? {
         publish: '批准公开发布？',
         draft: '批准在平台保存草稿？',
+        sync: '允许同步已发布内容？',
         watch: '批准只读监测？',
         start: '确认提交这条公开内容？',
         agent: '发送文稿给本地智能体？',
@@ -127,6 +128,7 @@ export function formatApprovalPrompt(a: Approval, locale: Locale): ConfirmPrompt
     : {
         publish: 'Approve public delivery?',
         draft: 'Approve saving a platform draft?',
+        sync: 'Sync published posts?',
         watch: 'Approve read-only monitoring?',
         start: 'Submit this public post now?',
         agent: 'Send text to the local agent?',

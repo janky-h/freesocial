@@ -50,6 +50,7 @@ Choose public publishing or a supported platform draft, select the engine, and r
 
 Open **Dashboard → Account growth** and select an account to compare followers, following, likes received and posts over 7, 30 or 90 days. Hover over a chart or focus it and use the arrow keys to inspect the same day across all four charts. Each day uses the last confirmed profile sync saved locally. Gaps mean a reading was unavailable.
 
+- **Posts** groups saved posts by account. Open a post to see its engagement and search saved comments by author or text. Read status is shared with Comments Inbox. Choose **Sync posts**, select an account and engine, and approve the read. DSphere Browser checks up to 20 recent posts and captures available engagement metrics and up to 20 visible comments per post. The drawer shows the current post, live preview and any incomplete results. **Refresh metrics** opens progress for just the selected post with the saved engine. SQLite keeps each reading by local calendar day, including repeated reads. Comments Inbox combines repeated comments. Existing schedules stay unchanged.
 - [Trends](docs/FS-001/desktop/0.6/trends.png) shows ranked topics. Choose **Queue post** beside a topic to start a post with its source.
 - [Comments Inbox](docs/FS-001/desktop/0.6/inbox.png) groups comments from monitored posts. Read the original comment and review a reply before approving it.
 

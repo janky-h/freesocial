@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { chmodSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
@@ -1082,4 +1083,213 @@ test('dashboard growth reads accepted daily profiles and keeps all four charts o
   await ready()
   assert.equal(doc.querySelector('.growthPlot'), null)
   assert.match(q('.growthMessage').textContent!, /同步/)
+})
+
+test('Sync posts shows a live timeline and retries with the same selections', async (t) => {
+  let release!: () => void
+  const collecting = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let attempts = 0
+  let activePage = ''
+  const postURL = 'https://www.douyin.com/video/123456'
+  const opens: string[] = []
+  let inventory: Output<'agent.scan'> = []
+  const { q, click, ready, doc } = await desktop(
+    t,
+    async (f) => {
+      const brand = (await f.call('workspace.create', { name: 'Sync drawer' })).active
+      const { id } = await f.call('account.add', { brand, platform: 'douyin', label: 'North' })
+      await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
+      const exe = join(f.dir, process.platform === 'win32' ? 'codex.exe' : 'codex')
+      writeFileSync(exe, 'fixture')
+      f.ports.agentPaths = async () => [exe]
+      f.ports.approve = async () => true
+      f.ports.detect = async () => ({ status: 'online', instances: [{ id: 'desk', name: 'Desk' }] })
+      f.ports.planAgent = async (_signal, _launch, prompt) =>
+        JSON.stringify({ choice: prompt.includes('"choices":["open"') ? 'open' : 'collect' })
+      f.ports.session = async (_signal, _instance, run) =>
+        run(async (method, args) => {
+          if (method === 'page.open') {
+            activePage = String(args.url)
+            opens.push(activePage)
+          }
+          const page = {
+            pageContextId: 'feed',
+            revision: 'r1',
+            url: activePage
+          }
+          if (method === 'browser.sessions.list') return { status: 'signed-in' }
+          if (method === 'page.open') return { pageContextId: 'feed', url: 'about:blank' }
+          if (method === 'page.wait') return { pageContextId: 'feed', until: 'settled', outcome: 'met' }
+          if (method === 'page.observe' && activePage === postURL)
+            return {
+              ...page,
+              dom: {
+                content: '<article><a href="/user/North">North</a><p>91 播放</p><p>0 评论</p></article>'
+              }
+            }
+          if (method === 'page.observe')
+            return args.observationMode === 'compact'
+              ? page
+              : { ...page, dom: { content: '<a href="/video/123456">A new post</a>' } }
+          if (method === 'page.visual.observe') return '/9j/2Q=='
+          if (method === 'page.find') return { revision: 'r1', matches: [{ target: { id: 'row' } }] }
+          if (method === 'wizard.collect') {
+            await collecting
+            const URL = ++attempts === 1 ? 'https://example.org/other' : '/video/123456'
+            return { outcome: 'completed', rows: [{ Title: 'A new post', URL, Likes: '12' }] }
+          }
+          return {}
+        })
+      inventory = saveInventory(f.app.state.db, [{ id: 'codex', locations: [exe], version: null }])
+      await f.call('automation.bind', { brand, engine: 'codex', instance: 'desk' })
+    },
+    async () => ({ ok: true, result: inventory })
+  )
+  await click('Posts')
+  await ready()
+  await click('Sync posts')
+  assert.match(q('dialog [aria-label="Sync engine"]').textContent!, /Codex/)
+  assert.doesNotMatch(q('dialog').textContent!, /Agent settings|Models|Scan agents/)
+  const submit = doc.querySelector<HTMLButtonElement>('dialog .drawerActions .primary')
+  assert(submit && !submit.disabled)
+  assert.match(submit.textContent!, /Sync via DSphere/)
+  await click('Sync via DSphere')
+  async function until(selector: string) {
+    for (let i = 0; i < 80 && !doc.querySelector(selector); i++) await delay(15)
+    return q(selector)
+  }
+  const panel = await until('.syncPanel')
+  await until('.syncPanel [data-step="collect"][aria-current="step"]')
+  assert.match(q('.syncPanel [aria-current="step"]').textContent!, /Read titles, links and likes/)
+  assert.match(panel.textContent!, /Stop sync/)
+  assert.equal(
+    (await until('.syncPanel .openingScreen img')).getAttribute('src'),
+    'data:image/jpeg;base64,/9j/2Q=='
+  )
+  assert.match(q('.syncPanel .openingPreview').textContent!, /Live/)
+  release()
+  assert.match(
+    (await until('.syncPanel .openingResult.failed')).textContent!,
+    /Check links and remove duplicates/
+  )
+  assert(!doc.querySelector('.syncPanel .openingScreen img'))
+  await click('Try again')
+  assert.match((await until('.syncPanel .openingResult.success')).textContent!, /Synced 1 post/)
+  assert.doesNotMatch(q('.syncPanel .openingPreview').textContent!, /Live/)
+  assert.equal(doc.querySelectorAll('.syncPanel .openingTimeline .openSuccess').length, 9)
+  await click('Done')
+  assert.match((await until('.postName')).textContent!, /A new post/)
+  q('.postName').click()
+  await ready()
+  assert.match(q('.postMetrics').textContent!, /Views91/)
+  const before = opens.length
+  await click('Refresh metrics')
+  await until('.syncPanel .openingResult.success')
+  assert.equal(doc.querySelector('dialog [role="combobox"]'), null)
+  assert.deepEqual(opens.slice(before), [postURL])
+  await click('Done')
+  assert.match(q('.postMetrics').textContent!, /Comments0/)
+})
+
+test('Posts opens a bilingual subpage with scoped comments and restores the filtered list', async (t) => {
+  const { q, doc, click, ready, enter, menu } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Articles' })).active
+    const db = f.app.state.db
+    for (const label of ['North', 'South']) {
+      const { id } = await f.call('account.add', { brand, platform: 'douyin', label })
+      await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
+      const feed = 'https://creator.douyin.com/creator-micro/content/manage'
+      db.prepare(
+        "INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity) VALUES(?,?,'account',?,?,'binding','agent','model')"
+      ).run(label, brand, feed, id)
+      db.prepare(
+        `INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
+      VALUES(?,?,?,'dsphere-agent',?,'r','desk','agent','{}',?,0)`
+      ).run(
+        label,
+        label,
+        Date.now(),
+        feed,
+        JSON.stringify([
+          { url: 'https://www.douyin.com/video/123456', topic: label + ' news', volume: '0' }
+        ])
+      )
+      db.prepare("UPDATE watch_days SET work_id='' WHERE sample=?").run(label)
+      const post = 'https://www.douyin.com/video/123456'
+      const watch = randomUUID()
+      db.prepare(
+        "INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity) VALUES(?,?,'post',?,?,'binding','agent','model')"
+      ).run(watch, brand, post, id)
+      db.prepare(
+        `INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
+        VALUES(?,?,?,'dsphere-agent',?,'r','desk','agent','{"comments":5}','[]',1)`
+      ).run(watch, watch, Date.now(), post)
+      const comment = {
+        author: label + ' reader',
+        body: 'Enjoyed the article',
+        posted: 'Today',
+        remoteId: '1'
+      }
+      db.prepare("UPDATE watch_days SET work_id='', captured_comments=? WHERE sample=?").run(
+        JSON.stringify([comment]),
+        watch
+      )
+      db.prepare(
+        "INSERT INTO comments(watch,key,author,body,posted,firstSeen) VALUES(?,'id:1',?,?,?,?)"
+      ).run(watch, comment.author, comment.body, comment.posted, Date.now())
+    }
+  })
+  await click('Posts')
+  await ready()
+  assert.equal(doc.querySelectorAll('.postGroup .identity .mark').length, 2)
+  await enter('.postsFilter input[type=search]', 'South news')
+  assert.equal(doc.querySelectorAll('.postName').length, 1)
+  assert.equal(q('.postGroup .identity bdi').textContent, 'South')
+  q('.postName').click()
+  await ready()
+  assert.equal(doc.querySelector('dialog, .postsView'), null)
+  assert.equal(q('.postDetails .postLink').textContent, 'https://www.douyin.com/video/123456')
+  assert.match(q('.postMetrics').textContent!, /Likes0/)
+  assert.match(q('.postMetrics').textContent!, /Comments5/)
+  assert.equal(q('.postComments li .identity bdi').textContent, 'South reader')
+  assert.equal(doc.querySelectorAll('.postComments li .identity .mark').length, 1)
+  await enter('.postComments input', 'North')
+  assert.match(q('.postComments').textContent!, /No matching/)
+  await enter('.postComments input', 'article')
+  await click('Unread (1)')
+  await click('Mark read')
+  await enter('.postComments input', '')
+  assert.match(q('.postComments').textContent!, /No unread comments/)
+  q('.postBack').click()
+  await ready()
+  assert.equal((q('.postsFilter input[type=search]') as HTMLInputElement).value, 'South news')
+  assert.equal(doc.activeElement, q('.postName'))
+  await enter('.postsFilter input[type=search]', '')
+  q('.postsFilter [role=combobox]').click()
+  await ready()
+  const north = Array.from(doc.querySelectorAll<HTMLElement>('.postsFilter [role=option]')).find(
+    (option) => option.textContent?.includes('North')
+  )
+  assert(north)
+  north.click()
+  await ready()
+  assert.equal(doc.querySelectorAll('.postGroup').length, 1)
+  assert.equal(q('.postGroup .identity bdi').textContent, 'North')
+  await click('Sync posts')
+  await ready()
+  assert.match(q('dialog').textContent!, /Sync via DSphere/)
+  assert.match(q('dialog').textContent!, /North/)
+  assert.doesNotMatch(q('dialog').textContent!, /Discover|Feed URL|Monitoring engine/)
+  q('dialog .drawerTitle button').click()
+  await ready()
+  await menu('locale')
+  assert.equal(q('.postsView h1').textContent, '已发布内容')
+  assert.match(q('.postsView .heading').textContent!, /同步作品/)
+  q('.postName').click()
+  await ready()
+  assert.equal(q('.postDetails h1').textContent, '内容详情')
+  assert.equal(q('.postComments li .identity bdi').textContent, 'North reader')
+  assert.match(q('.postComments').textContent!, /标为已读/)
 })

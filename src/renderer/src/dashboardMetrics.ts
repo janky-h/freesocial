@@ -858,8 +858,8 @@ export function buildInsights(params: {
       tone: 'warn',
       highlight: zh ? `${erroredWatches} 个监测项暂停` : `${erroredWatches} monitors paused`,
       text: zh
-        ? `最近一次采集受阻，当前展示 SQLite 中上次保存的样本。`
-        : `hit a scraping issue; showing last saved SQLite samples.`,
+        ? `最近一次采集受阻，当前展示数据库中上次保存的样本。`
+        : `hit a scraping issue; showing last saved database samples.`,
       target: 'schedule'
     })
   }
@@ -981,10 +981,10 @@ export function buildInsights(params: {
         : `${signedInCount}/${accounts.length} verified`,
       text: zh
         ? watches.length > 0
-          ? `已配置 ${watches.length} 个监测项，数据均通过 DSphere 浏览器实采并落盘 SQLite。`
+          ? `已配置 ${watches.length} 个监测项，数据均通过 DSphere 浏览器实采并保存至本地数据库。`
           : '在账号中心同步资料即可查看账号增长趋势。'
         : watches.length > 0
-          ? `${watches.length} active monitors persisting real DSphere observations to SQLite.`
+          ? `${watches.length} active monitors persisting real DSphere observations to the local database.`
           : 'Sync a profile in Account Center to track account growth.',
       target: 'accounts'
     })

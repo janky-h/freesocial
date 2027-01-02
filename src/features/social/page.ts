@@ -15,6 +15,7 @@ export type Site = {
   profile: string
   url: string
   readOnly?: string
+  listingAuthor?: string
   anchor?: string
   workflowId?: string
 }
@@ -24,6 +25,7 @@ export type PageTask = {
   run: Invoke
   signal?: AbortSignal
   onProgress?: (step: JobStep) => void
+  startPreview?: (tab: string, allowed: (url: string) => boolean) => (success: boolean) => Promise<void>
   authWaitMs?: number
   authPollMs?: number
 }
@@ -145,7 +147,16 @@ function extractWorkflows(raw: unknown): WorkflowSummary[] {
   return parsed.data.workflows ?? parsed.data.items ?? []
 }
 export async function task<T>(
-  { site, run, decide, signal, onProgress, authWaitMs = 600_000, authPollMs = 3000 }: PageTask,
+  {
+    site,
+    run,
+    decide,
+    signal,
+    onProgress,
+    startPreview,
+    authWaitMs = 600_000,
+    authPollMs = 3000
+  }: PageTask,
   kind: 'publish' | 'draft' | 'trend' | 'post' | 'verify' | 'account' | 'reply',
   action: (page: string, read: () => Promise<View>, workflows: WorkflowSummary[]) => Promise<T>
 ) {
@@ -189,7 +200,7 @@ export async function task<T>(
             : kind === 'trend'
               ? 'Collect up to 50 trending topics with volume'
               : kind === 'account'
-                ? 'Discover recent published posts and URLs for this account'
+                ? 'Sync recent published posts and URLs for this account'
                 : 'Read this post’s engagement metrics and up to 50 visible comments with author and time'
   const steps = ['Check destination and account', operation]
   emit('open', 'Open creator page in DSphere Browser', 'running', site.url)
@@ -199,18 +210,21 @@ export async function task<T>(
   )
   const workflows = extractWorkflows(listed)
   if (site.accountId) await run('browser.sessions.list', { site: site.origin })
+  const preview = kind === 'account' || kind === 'post' ? startPreview : undefined
   const raw = await run('page.open', {
     url: site.url,
-    ...(site.accountId ? { accountId: site.accountId } : {}),
+    ...(site.accountId ? { accountId: site.accountId } : preview ? { sessionGroup: 'default' } : {}),
     taskDescription:
       operation + ' in FreeSocial at ' + site.url + '. Stop if sign-in or verification is required.',
+    ...(kind === 'post' && site.channel === 'douyin' && !site.workflowId ? { taskSpeed: 'fast' } : {}),
     taskKind: collect ? 'collection' : 'browser',
     taskMode: 'continue',
     taskSteps: steps,
     recording: 'continue-without-recording',
-    waitUntil: 'settled'
+    ...(preview ? {} : { waitUntil: 'settled' })
   })
   const { pageContextId } = z.object({ pageContextId: z.string() }).parse(raw)
+  let finishPreview: ReturnType<NonNullable<PageTask['startPreview']>> | undefined
   let step = 0,
     passed = false,
     keepTab = false
@@ -267,22 +281,8 @@ export async function task<T>(
     emit('auth-wait', 'Sign-in completed — continuing automatically', 'done', current.url)
     return current
   }
+  const allowed = (url: string) => (kind === 'post' ? url === site.url : isListingAddress(site, url))
   try {
-    let opened = safe(view.parse(raw), site, waitForAuth)
-    opened = await awaitSignIn(opened)
-    requireThat(
-      (opened.url === site.url ||
-        (!!site.channel &&
-          isComposerAddress(site, opened.url) &&
-          (kind === 'publish' ||
-            kind === 'draft' ||
-            kind === 'account' ||
-            (kind === 'trend' && site.channel === 'weixin-official')))) &&
-        (!site.accountId || (opened.accountId === site.accountId && opened.accountSite === 'own')),
-      'denied'
-    )
-    emit('open', 'Creator page ready', 'done', opened.url)
-    await report('succeeded')
     const read = async () => {
       let observed = safe(
         view.parse(await run('page.observe', { pageContextId, observationMode: 'dom' })),
@@ -290,6 +290,14 @@ export async function task<T>(
         waitForAuth
       )
       observed = await awaitSignIn(observed)
+      if (preview) {
+        requireThat(!isAuthWall(observed, site), 'needs-auth')
+        requireThat(
+          allowed(observed.url) &&
+            (site.accountId || (!observed.accountId && observed.accountSite !== 'other')),
+          'denied'
+        )
+      }
       requireThat(
         observed.pageContextId === pageContextId &&
           (!observed.accountId || !site.accountId || observed.accountId === site.accountId) &&
@@ -298,19 +306,83 @@ export async function task<T>(
       )
       return observed
     }
-    const result = await action(pageContextId, read, workflows)
+    let listing: View | undefined
+    if (preview) {
+      // Keep the live frame stream on the approved listing, including while the tab settles.
+      const receipt = view
+        .pick({ accountId: true, accountSite: true, url: true, authentication: true })
+        .partial()
+        .parse(raw)
+      requireThat(
+        site.accountId
+          ? receipt.accountId === site.accountId && receipt.accountSite === 'own'
+          : !receipt.accountId && receipt.accountSite !== 'other',
+        'denied'
+      )
+      requireThat(!receipt.authentication || receipt.authentication.status === 'no-wall', 'needs-auth')
+      requireThat(!receipt.url || receipt.url === 'about:blank' || allowed(receipt.url), 'denied')
+      finishPreview = preview(pageContextId, allowed)
+      const settled = await run('page.wait', { pageContextId, until: 'settled', timeoutMs: 15000 })
+      const wait = z.object({ pageContextId: z.string() }).safeParse(settled)
+      if (wait.success) requireThat(wait.data.pageContextId === pageContextId, 'stale')
+      signal?.throwIfAborted()
+      listing = await read()
+      emit('open', 'Creator page ready', 'done', listing.url)
+    } else {
+      let opened = safe(view.parse(raw), site, waitForAuth)
+      opened = await awaitSignIn(opened)
+      requireThat(
+        (opened.url === site.url ||
+          (!!site.channel &&
+            isComposerAddress(site, opened.url) &&
+            (kind === 'publish' ||
+              kind === 'draft' ||
+              kind === 'account' ||
+              (kind === 'trend' && site.channel === 'weixin-official')))) &&
+          (!site.accountId || (opened.accountId === site.accountId && opened.accountSite === 'own')),
+        'denied'
+      )
+      emit('open', 'Creator page ready', 'done', opened.url)
+    }
+    await report('succeeded')
+    const result = await action(
+      pageContextId,
+      async () => {
+        if (!listing) return read()
+        const first = listing
+        listing = undefined
+        return first
+      },
+      workflows
+    )
     await report('succeeded')
     passed = true
     return result
   } finally {
+    await finishPreview?.(passed).catch(() => {})
     while (step < steps.length) await report('failed').catch(() => {})
-    await run('agent.work.finish', {
-      pageContextId,
-      status: passed ? 'succeeded' : 'failed',
-      ...(!passed ? { reason: 'other' } : {}),
-      keep: keepTab ? [pageContextId] : []
-    })
+    try {
+      await run('agent.work.finish', {
+        pageContextId,
+        status: passed ? 'succeeded' : 'failed',
+        ...(!passed ? { reason: 'other' } : {}),
+        keep: keepTab ? [pageContextId] : []
+      })
+    } catch (error) {
+      // A cleanup refusal is already traced. Preserve the operation's original failure.
+      // Once the read and both work steps succeeded, losing the cleanup
+      // acknowledgement must not discard a post snapshot or replay its open.
+      if (passed && kind !== 'post') throw error
+    }
   }
+}
+function isListingAddress(site: Site, raw: string) {
+  if (raw === site.url) return true
+  if (!site.channel || !isComposerAddress(site, raw)) return false
+  const path = new URL(raw).pathname.replace(/\/$/, '')
+  return site.channel === 'weixin-official'
+    ? path === '/cgi-bin/home'
+    : path === new URL(site.url).pathname.replace(/\/$/, '')
 }
 export function isComposerAddress(site: Site, raw: string) {
   const url = new URL(raw),
@@ -455,7 +527,10 @@ export function article(v: View, s: Site, body?: string, media = 0, title?: stri
       (byline(nodes, s) ||
         (s.channel === 'weixin-official' &&
           nodes.some(
-            (e) => ['js_name', 'js_account'].includes(attr(e, 'id')) && channelIdentity(e, s)
+            (e) =>
+              ['js_name', 'js_account'].includes(attr(e, 'id')) &&
+              (channelIdentity(e, s) ||
+                (!!s.listingAuthor && attr(e, 'id') === 'js_name' && text(e) === s.listingAuthor))
           ))) &&
       (!body || exact(body)) &&
       (!title || exact(title))

@@ -13,19 +13,25 @@ import {
   type PageTask
 } from './page'
 import { metrics, type Metrics } from './metrics'
+import { readDouyinVideo } from './douyinPosts'
 import { publicPlayer, playerSample, hotSample } from './douyin'
 export { metrics, type Metrics } from './metrics'
 export type Observation = {
   revision: string
   metrics: Metrics
   display?: Record<string, string>
-  items: { topic: string; volume: string; url?: string }[]
+  items: { topic: string; volume: string; views?: string; url?: string }[]
   comments: { author: string; body: string; posted: string; remoteId?: string }[]
   partial: boolean
 }
-export async function monitor(p: PageTask, kind: 'trend' | 'post' | 'account') {
+export async function monitor(
+  p: PageTask,
+  kind: 'trend' | 'post' | 'account',
+  report?: (step: 'locate' | 'collect') => void
+) {
   const { run, site, decide } = p
   return task(p, kind, async (pageContextId, read, workflows) => {
+    report?.('locate')
     let v = await read()
     const trend = kind === 'trend'
     const accountDiscovery = kind === 'account'
@@ -40,6 +46,26 @@ export async function monitor(p: PageTask, kind: 'trend' | 'post' | 'account') {
         'denied'
       )
     checkAddress()
+    if (
+      kind === 'post' &&
+      site.channel === 'douyin' &&
+      !site.workflowId &&
+      /^https:\/\/www\.douyin\.com\/video\/\d+$/.test(v.url)
+    ) {
+      // A short loading shell can settle before the player appears. Keep
+      // complete legacy article layouts on the existing wizard path.
+      const nodes = v.dom?.truncated ? [] : tryDocument(v)
+      const legacy = nodes.some(
+        (e) =>
+          e.tagName === 'article' ||
+          attr(e, 'role') === 'article' ||
+          ['video-detail', 'main-content-video_detail'].includes(attr(e, 'id'))
+      )
+      if (!legacy || nodes.some((e) => attr(e, 'data-e2e') === 'video-detail')) {
+        report?.('collect')
+        return readDouyinVideo(run, v, p.signal)
+      }
+    }
     // Reuse a verified saved DSphere workflow for recurring collections when configured.
     if (site.workflowId && workflows.some((w) => w.id === site.workflowId)) {
       await decide('Run the saved DSphere collection workflow for this watch', ['replay'], {
@@ -111,6 +137,16 @@ export async function monitor(p: PageTask, kind: 'trend' | 'post' | 'account') {
         const parsed = playerSample(v.url, v.dom.content)
         counts = parsed.metrics
         Object.assign(display, parsed.display)
+      } else if (site.channel === 'weixin-official' && site.listingAuthor && v.dom?.truncated) {
+        // The public desktop article often ends before its footer. Its body is not a counter.
+        // Only use the header to authorize an exact-link lookup in this account's listing.
+        const roots = elementsOnPage.filter((n) => attr(n, 'id') === 'js_article')
+        const headers =
+          roots.length === 1 ? elements(roots[0]).filter((n) => attr(n, 'id') === 'meta_content') : []
+        const authors =
+          headers.length === 1 ? elements(headers[0]).filter((n) => attr(n, 'id') === 'js_name') : []
+        requireThat(authors.length === 1 && text(authors[0]) === site.listingAuthor, 'denied')
+        throw new Issue('post-metrics-unavailable')
       } else {
         counts = metrics(article(v, site), display)
       }
@@ -214,6 +250,14 @@ export async function monitor(p: PageTask, kind: 'trend' | 'post' | 'account') {
           .match(/^[\p{L}]{2,6}/u)?.[0]
       : undefined
     const query = site.anchor || douyinHotAnchor || (sample ? text(sample).slice(0, 50) : firstWord)
+    if (
+      !query &&
+      !hasData &&
+      kind === 'post' &&
+      site.channel === 'weixin-official' &&
+      site.listingAuthor
+    )
+      throw new Issue('post-metrics-unavailable')
     requireThat(query || hasData, 'unsupported')
     if (!query) return out
     const found = z
@@ -234,6 +278,7 @@ export async function monitor(p: PageTask, kind: 'trend' | 'post' | 'account') {
       targetId: found.matches[0].target.id,
       targetRevision: found.revision
     }
+    report?.('collect')
     let raw = await run('wizard.collect', {
       region,
       records: chinese
@@ -318,8 +363,10 @@ export async function monitor(p: PageTask, kind: 'trend' | 'post' | 'account') {
       counts,
       display,
       kind,
-      result.data.rows,
-      !!result.data.rowsTruncated || !!result.data.missingFields?.length
+      kind === 'post' ? result.data.rows.slice(0, 20) : result.data.rows,
+      (kind === 'post' && result.data.rows.length > 20) ||
+        !!result.data.rowsTruncated ||
+        !!result.data.missingFields?.length
     )
     const n = trend || accountDiscovery ? parsed.items.length : parsed.comments.length
     requireThat(n || hasData, 'connection')

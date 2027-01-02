@@ -99,6 +99,8 @@ export function browserResult(connection: BrowserStatus, local: Installation): B
     : connection.status === 'browser-not-installed'
       ? 'not-detected'
       : local
+  if (!online && installation !== 'not-detected' && connection.status === 'browser-incompatible')
+    return { ...connection, installation }
   return {
     status: online
       ? 'online'

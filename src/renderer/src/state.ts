@@ -6,6 +6,7 @@ export type Page =
   | 'content'
   | 'queue'
   | 'schedule'
+  | 'posts'
   | 'trends'
   | 'inbox'
   | 'accounts'
@@ -37,6 +38,42 @@ const messages: Record<Code, [string, string]> = {
     'The local agent did not return a reply. Check its installation, sign-in and key requirements in Agents & models.',
     '本地智能体未返回回复。请在“智能体与模型”中查看安装、登录及密钥要求。'
   ],
+  'listing-open-unknown': [
+    'DSphere lost the account listing while opening it. No new count was saved. Check for an open listing tab and retry when DSphere is stable.',
+    '打开账号作品列表时 DSphere 连接中断。未保存新数据。请检查已打开的列表标签页，待连接稳定后重试。'
+  ],
+  'page-open-unknown': [
+    'DSphere Browser couldn’t confirm whether the page opened. Check for an open tab before trying again.',
+    'DSphere 浏览器无法确认页面是否已打开。请检查已打开的标签页后再重试。'
+  ],
+  'browser-disconnected': [
+    'The selected DSphere Browser disconnected before the page opened. Wait for it to come online and try again.',
+    '打开页面前，所选 DSphere 浏览器已断开连接。请等待浏览器重新上线后重试。'
+  ],
+  'douyin-profile-required': [
+    'This browser session is shared. Sync and confirm this Douyin profile in Account Center before syncing posts.',
+    '多个账号共用此浏览器会话。请先在账号中心同步并确认此抖音账号的资料，再同步作品。'
+  ],
+  'douyin-id-unavailable': [
+    'FreeSocial could not read a unique Douyin ID. Check that your profile is visible in DSphere Browser, then try again.',
+    '未能读取唯一的抖音号。请在 DSphere 浏览器中确认个人主页已正常显示，然后重试。'
+  ],
+  'douyin-account-mismatch': [
+    'A different Douyin account is signed in. Switch to the selected account in DSphere Browser, then try again.',
+    '当前登录的抖音账号与所选账号不符。请在 DSphere 浏览器中切换到所选账号后重试。'
+  ],
+  'post-metrics-unavailable': [
+    'Weixin didn’t expose engagement on the article or a matching count in the recent posts list. Previous readings are unchanged.',
+    '微信文章未显示互动数据，近期作品列表中也没有匹配的计数。已保留之前的数据。'
+  ],
+  'page-open-failed': [
+    'DSphere Browser could not open this page. Check the address and account access.',
+    'DSphere 浏览器无法打开此页面。请检查网址和账号权限。'
+  ],
+  'browser-incompatible': [
+    'FreeSocial couldn’t verify a compatible DSphere Browser connector. Install a supported connector or update FreeSocial, then try again.',
+    'FreeSocial 未找到可验证的兼容 DSphere 浏览器连接组件。请安装支持的连接组件或更新 FreeSocial 后重试。'
+  ],
   connection: [
     'Connection failed. Check the selected engine and DSphere Browser.',
     '连接失败，请检查所选引擎和 DSphere 浏览器。'
@@ -66,6 +103,7 @@ export const state = create<{
   dirty: boolean
   page: Page
   accountCenterId: string
+  selectedPost?: { account: string; key: string }
   engineTab: 'local' | 'providers'
   busy: boolean
   notice: string
@@ -113,10 +151,11 @@ export function blank(): Draft {
 export const get = state.getState,
   set = state.setState
 export const t = (en: string, zh: string) => (get().data?.locale === 'zh-CN' ? zh : en)
+export const errorMessage = (code: Code) => t(...(messages[code] || messages.unexpected))
 export function errorText(e: unknown): { code: Code; message: string } {
   const raw = e instanceof Error ? (e.message as Code) : 'unexpected'
   const pair = messages[raw]
-  return { code: pair ? raw : 'unexpected', message: t(...(pair || messages.unexpected)) }
+  return { code: pair ? raw : 'unexpected', message: errorMessage(raw) }
 }
 let timer: number
 export function notify(notice: string, error = false) {
@@ -136,7 +175,7 @@ export async function run(fn: () => Promise<unknown>) {
     await fn()
   } catch (e) {
     const code = e instanceof Error ? (e.message as Code) : 'unexpected'
-    notify(t(...(messages[code] || messages.unexpected)), code !== 'canceled')
+    notify(errorMessage(code), code !== 'canceled')
   } finally {
     set({ busy: false })
   }
@@ -147,7 +186,7 @@ export async function runBackground(fn: () => Promise<unknown>) {
     await fn()
   } catch (e) {
     const code = e instanceof Error ? (e.message as Code) : 'unexpected'
-    notify(t(...(messages[code] || messages.unexpected)), code !== 'canceled')
+    notify(errorMessage(code), code !== 'canceled')
   }
 }
 export function brand() {
@@ -184,7 +223,7 @@ export async function init() {
   void scanAgents()
 }
 export function go(page: Page, engineTab?: 'local' | 'providers') {
-  set({ page, accountCenterId: '', ...(engineTab ? { engineTab } : {}) })
+  set({ page, accountCenterId: '', selectedPost: undefined, ...(engineTab ? { engineTab } : {}) })
 }
 export function openAccountCenter(id: string) {
   set({ page: 'accounts', accountCenterId: id })
@@ -227,6 +266,7 @@ export function changeBrand(
       data,
       page: destination,
       accountCenterId: '',
+      selectedPost: undefined,
       profile: data.automationBinding?.engine || '',
       queueDraft: emptyQueueDraft(),
       socialTick: get().socialTick + 1

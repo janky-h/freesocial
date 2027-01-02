@@ -2,6 +2,7 @@ import { checkBrowser, browserLabel } from './browser'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
 import { Inbox, ScheduleView } from './Social'
+import { Posts } from './Posts'
 import { Trends } from './Trends'
 import { AppSettings, useAppearance } from './AppSettings'
 import { Dashboard } from './Dashboard'
@@ -17,6 +18,7 @@ import {
   Home,
   Layers,
   MessageSquare,
+  Newspaper,
   PanelLeft,
   Plus,
   Send,
@@ -181,6 +183,7 @@ function App() {
     content: [t('Content', '内容库'), FileText],
     queue: [t('Publish Queue', '发布队列'), Send],
     schedule: [t('Schedule', '调度计划'), CalendarDays],
+    posts: [t('Posts', '已发布内容'), Newspaper],
     trends: [t('Trends', '趋势监测'), TrendingUp],
     inbox: [t('Comments Inbox', '评论收件箱'), MessageSquare],
     accounts: [t('Accounts', '账号管理'), Users],
@@ -226,7 +229,7 @@ function App() {
           </nav>
           <nav>
             <small>{t('Monitoring', '数据监测')}</small>
-            {(['trends', 'inbox'] as Page[]).map(tab)}
+            {(['posts', 'trends', 'inbox'] as Page[]).map(tab)}
           </nav>
           <nav>
             <small>{t('Configuration', '配置')}</small>
@@ -271,6 +274,8 @@ function App() {
           <PublishQueue key={data.active} />
         ) : page === 'schedule' ? (
           <ScheduleView />
+        ) : page === 'posts' ? (
+          <Posts key={data.active} />
         ) : page === 'trends' ? (
           <Trends key={data.active} />
         ) : page === 'inbox' ? (

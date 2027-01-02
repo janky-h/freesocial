@@ -93,6 +93,7 @@ export function startSyncPreview(
     report({ stage: 'preview' })
     while (!signal.aborted) {
       const final = finish.signal.aborted
+      if (final && finish.signal.reason === false) return
       check()
       const frame = await capture(run).catch(() => 'missed' as const)
       check()
@@ -108,9 +109,8 @@ export function startSyncPreview(
     if (!signal.aborted) report({ stage: 'preview-unavailable' })
   })
   return async (success: boolean) => {
-    // Wake a sleeping reader for the last frame. A slow visual call cannot hold up cleanup.
-    if (success) finish.abort()
-    else stop.abort()
+    // Drain a pending preview before ending the DSphere task. Only success requests a final frame.
+    finish.abort(success)
     const timer = setTimeout(() => stop.abort(), 2000)
     try {
       await active
