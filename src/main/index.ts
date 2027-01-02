@@ -1,3 +1,5 @@
+import { startDiagnostics } from './diagnostics'
+import { traceEvent, traceError, traceSpan } from './runtime/core/trace'
 import { agentPaths } from '../features/setup'
 import icons from './platform-icons.json'
 import { siteFor } from '../features/social'
@@ -157,8 +159,14 @@ app
   .whenReady()
   .then(() => {
     const dir = app.getPath('userData')
+    const stopDiagnostics = startDiagnostics(dir, app.isPackaged, __BUILD__)
+    app.once('quit', () => {
+      traceEvent('app.quit')
+      stopDiagnostics()
+    })
     mkdirSync(join(dir, 'vault'), { recursive: true, mode: 0o700 })
     const db = openDb(join(dir, 'workspace.sqlite'))
+    traceEvent('database.open')
     const keyFile = (id: string) => join(dir, 'vault', id + '.bin')
     function create() {
       dirty = false
@@ -189,7 +197,7 @@ app
           work: workRequest,
           session: browserSession,
           agentPaths,
-          planAgent: runAgent,
+          planAgent: (...args) => traceSpan('agent.run', () => runAgent(...args)),
           approve: async (a) => {
             const text = zh()
               ? {
@@ -343,14 +351,32 @@ app
         runtime.dispose()
         win = null
       })
-      w.once('ready-to-show', () => w.show())
+      w.webContents.on('did-fail-load', (_, code, _description, _url, mainFrame) => {
+        if (mainFrame) traceEvent('renderer.load-failed', code)
+      })
+      w.webContents.on('preload-error', () => traceEvent('renderer.preload-failed'))
+      w.webContents.on('render-process-gone', (_, details) =>
+        traceEvent('renderer.gone', details.exitCode)
+      )
+      w.webContents.on('console-message', (details) => {
+        if (details.level === 'error') traceEvent('renderer.error')
+      })
+      w.on('unresponsive', () => traceEvent('renderer.unresponsive'))
+      w.on('responsive', () => traceEvent('renderer.responsive'))
+      w.once('ready-to-show', () => {
+        traceEvent('renderer.ready')
+        w.show()
+      })
       if (dev) void w.loadURL(dev)
       else void w.loadFile(page)
     }
     session.defaultSession.setPermissionRequestHandler((_wc, _p, done) => done(false))
     session.defaultSession.setPermissionCheckHandler(() => false)
     ipcMain.handle('social:call', async (e, req) => {
-      if (!trusted(e)) return { ok: false, error: 'forbidden' }
+      if (!trusted(e)) {
+        traceEvent('ipc.rejected')
+        return { ok: false, error: 'forbidden' }
+      }
       const old = runtime.state.locale
       const oldTray = trayEnabled()
       const reply = await runtime.dispatch(req)
@@ -385,7 +411,8 @@ app
     })
     create()
   })
-  .catch(() => {
+  .catch((error) => {
+    traceError('app.startup-failed', error)
     dialog.showErrorBox(
       'FreeSocial',
       'Unable to open the local workspace. Check storage and database compatibility.'

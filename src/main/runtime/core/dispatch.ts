@@ -1,10 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { commands } from '../composition'
-import { Issue, pref, requireThat } from './storage'
+import { Issue, pref } from './storage'
 import type { Context, Ports } from './operation'
 import type { Key, Reply } from '../../../shared/api'
 import type { ActiveJob, Code, Locale } from '../../../shared/types'
 import { InstanceQueue } from './queue'
+import { traceError, traceEvent, traceSpan } from './trace'
 import { z } from 'zod'
 const request = z.strictObject({ v: z.literal(1), op: z.string().max(80), data: z.unknown() })
 const opTimeoutMs = (op: string) => (op === 'content.chatSend' ? 600000 : 300000)
@@ -26,6 +27,7 @@ export class Runtime {
       this.queue.cancel(jobId)
       return
     }
+    traceEvent('runtime.cancel-all')
     this.queue.cancelAll()
     for (const task of this.running) task.abort()
   }
@@ -56,7 +58,10 @@ export class Runtime {
     const task = new AbortController()
     this.running.add(task)
     try {
-      requireThat(Object.hasOwn(commands, op), 'forbidden')
+      if (!Object.hasOwn(commands, op)) {
+        traceError('scheduler.rejected', new Issue('forbidden'))
+        return { ok: false, error: 'forbidden' }
+      }
       const c = Object.create(this.state) as Context
       Object.defineProperties(c, {
         active: { value: brand, enumerable: true },
@@ -75,7 +80,7 @@ export class Runtime {
           ])
         }
       })
-      const result = await commands[op].invoke(c, data)
+      const result = await traceSpan<unknown>(`scheduler.${op}`, () => commands[op].invoke(c, data))
       return { ok: true, result }
     } catch (e) {
       return { ok: false, error: errorCode(e) }
@@ -88,9 +93,15 @@ export class Runtime {
     this.running.add(task)
     try {
       const parsed = request.safeParse(raw)
-      requireThat(parsed.success)
+      if (!parsed.success) {
+        traceError('ipc.rejected', new Issue('invalid'))
+        return { ok: false, error: 'invalid' }
+      }
       const { op, data } = parsed.data
-      requireThat(Object.hasOwn(commands, op), 'forbidden')
+      if (!Object.hasOwn(commands, op)) {
+        traceError('ipc.rejected', new Issue('forbidden'))
+        return { ok: false, error: 'forbidden' }
+      }
       const c = Object.create(this.state) as Context
       Object.defineProperties(c, {
         active: {
@@ -113,7 +124,9 @@ export class Runtime {
           ])
         }
       })
-      const result = await commands[op as Key].invoke(c, data)
+      const result = await traceSpan<unknown>(`ipc.${op as Key}`, () =>
+        commands[op as Key].invoke(c, data)
+      )
       return { ok: true, result }
     } catch (e) {
       return { ok: false, error: errorCode(e) }

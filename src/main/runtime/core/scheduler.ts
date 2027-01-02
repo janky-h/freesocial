@@ -1,3 +1,4 @@
+import { traceError } from './trace'
 import type { DatabaseSync } from 'node:sqlite'
 
 export class Scheduler {
@@ -54,11 +55,15 @@ export class Scheduler {
         if (this.paused) break
         try {
           if (await this.executeBrand(brand)) processed++
-        } catch {
+        } catch (error) {
+          traceError('scheduler.failed', error)
           // Individual delivery/watch failures persist their own state and error codes.
         }
       }
       return processed
+    } catch (error) {
+      traceError('scheduler.failed', error)
+      throw error
     } finally {
       this.ticking = false
     }

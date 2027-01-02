@@ -33,7 +33,22 @@ CREATE TABLE IF NOT EXISTS content_session_files(
  source TEXT NOT NULL DEFAULT 'upload',
  created_at INTEGER NOT NULL
 ) STRICT;
-CREATE INDEX IF NOT EXISTS content_session_files_session ON content_session_files(session_id, created_at);`
+CREATE INDEX IF NOT EXISTS content_session_files_session ON content_session_files(session_id, created_at);
+CREATE TABLE IF NOT EXISTS content_session_covers(
+ id TEXT PRIMARY KEY,
+ session_id TEXT NOT NULL REFERENCES content_sessions(id) ON DELETE CASCADE,
+ brand TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+ preset_id TEXT NOT NULL,
+ name TEXT NOT NULL,
+ stored_name TEXT NOT NULL,
+ mime TEXT NOT NULL,
+ size INTEGER NOT NULL,
+ width INTEGER NOT NULL,
+ height INTEGER NOT NULL,
+ source TEXT NOT NULL DEFAULT 'upload',
+ created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS content_session_covers_session ON content_session_covers(session_id, created_at);`
 
 export function ensureContentSessionModel(db: DatabaseSync) {
   const cols = db.prepare('PRAGMA table_info(content_sessions)').all() as Array<{ name: string }>
@@ -52,4 +67,19 @@ export function ensureContentSessionModel(db: DatabaseSync) {
   if (!fileCols.some((c) => c.name === 'source')) {
     db.exec("ALTER TABLE content_session_files ADD COLUMN source TEXT NOT NULL DEFAULT 'upload'")
   }
+  db.exec(`CREATE TABLE IF NOT EXISTS content_session_covers(
+ id TEXT PRIMARY KEY,
+ session_id TEXT NOT NULL REFERENCES content_sessions(id) ON DELETE CASCADE,
+ brand TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+ preset_id TEXT NOT NULL,
+ name TEXT NOT NULL,
+ stored_name TEXT NOT NULL,
+ mime TEXT NOT NULL,
+ size INTEGER NOT NULL,
+ width INTEGER NOT NULL,
+ height INTEGER NOT NULL,
+ source TEXT NOT NULL DEFAULT 'upload',
+ created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS content_session_covers_session ON content_session_covers(session_id, created_at);`)
 }

@@ -7,11 +7,13 @@ import { join, extname } from 'node:path'
 import { z } from 'zod'
 import { briefKey, id, operation, scope, type Context } from '../../main/runtime/core/operation'
 import { Issue, pref, requireThat, setPref, transaction } from '../../main/runtime/core/storage'
+import { traceDeliveryStep } from '../../main/runtime/core/trace'
 import { current } from '../studio'
 import {
   buildSessionPublishTranscript,
   readContentSession,
   resolveSessionArtifactSelection,
+  stageSessionCover,
   stageSessionMedia,
   type ContentSessionDetail
 } from '../content'
@@ -388,6 +390,7 @@ async function deliver(c: Context, j: Job, skipStartPrompt = false) {
   )
   const steps: JobStep[] = []
   const recordStep = (next: JobStep) => {
+    traceDeliveryStep(next.key, next.status)
     const idx = steps.findIndex((s) => s.key === next.key)
     if (idx >= 0) steps[idx] = next
     else steps.push(next)
@@ -875,6 +878,7 @@ export const social = {
             instance: z.string().min(1).max(180),
             mode: deliveryMode.default('publish'),
             due: z.number().int().nullable(),
+            coverId: id.optional(),
             customTitle: z.string().max(240).optional(),
             customBody: z.string().max(250000).optional()
           })
@@ -907,7 +911,9 @@ export const social = {
         e: Engine
         title: string
         body: string
+        attachments: string[]
       }> = []
+      const stagedCoverAssets = new Map<string, string>()
       for (const t of a.targets) {
         const l = link(c, a.brand, t.account)
         requireThat(t.instance === l.instance, 'stale')
@@ -917,18 +923,52 @@ export const social = {
         if (t.mode === 'draft') requireThat(channel?.draft, 'unsupported')
         const title = t.customTitle ?? baseTitle
         const body = t.customBody ?? baseBody
-        if (!chatSession) validatePayloadForAccount(c, a.brand, l.platform, title, body, attachments)
-        else if (channel && attachments.length > 0) {
-          const files = attachments.map((assetId) =>
+        let targetAttachments = attachments
+        if (t.coverId) {
+          requireThat(rawSession, 'invalid')
+          const cover = rawSession.covers.find((cv) => cv.id === t.coverId)
+          requireThat(cover, 'forbidden')
+          let coverAssetId = stagedCoverAssets.get(cover.id)
+          if (!coverAssetId) {
+            coverAssetId = (await stageSessionCover(c, a.brand, cover)) ?? undefined
+            requireThat(coverAssetId, 'invalid')
+            stagedCoverAssets.set(cover.id, coverAssetId)
+          }
+          if (channel?.media === 'cover') {
+            targetAttachments = [coverAssetId]
+          } else if (channel?.media === 'video') {
+            const videos = attachments.filter((assetId) =>
+              String(
+                c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)
+                  ?.mime
+              ).startsWith('video/')
+            )
+            targetAttachments = videos.length ? videos : [coverAssetId]
+          } else {
+            targetAttachments = [coverAssetId, ...attachments.filter((x) => x !== coverAssetId)].slice(
+              0,
+              12
+            )
+          }
+        }
+        if (!chatSession)
+          validatePayloadForAccount(c, a.brand, l.platform, title, body, targetAttachments)
+        else if (channel && targetAttachments.length > 0) {
+          const files = targetAttachments.map((assetId) =>
             String(
               c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)?.mime
             )
           )
           const problem = channelProblem(channel, 'ok', channel.title ? 'ok' : '', files)
-          requireThat(!problem)
+          const allowCoverOnVideo =
+            !!t.coverId &&
+            channel.media === 'video' &&
+            files.length === 1 &&
+            files[0].startsWith('image/')
+          requireThat(!problem || allowCoverOnVideo)
         }
         const e = await engine(c, a.brand, t.engine)
-        prepared.push({ t, l, site, e, title, body })
+        prepared.push({ t, l, site, e, title, body, attachments: targetAttachments })
       }
       const summaryLines = prepared.map(
         ({ t, l, e }) =>
@@ -958,7 +998,7 @@ export const social = {
           item.body = adapted.body
           const ch = channelFor(item.l.platform)
           if (ch) {
-            const files = attachments.map((assetId) =>
+            const files = item.attachments.map((assetId) =>
               String(
                 c.db.prepare('SELECT mime FROM assets WHERE brand=? AND id=?').get(a.brand, assetId)
                   ?.mime
@@ -966,9 +1006,21 @@ export const social = {
             )
             const problem = channelProblem(ch, item.body, item.title, files)
             const allowNoMedia = files.length === 0 && problem !== 'title' && problem !== 'body'
-            requireThat(!problem || allowNoMedia)
+            const allowCoverOnVideo =
+              !!item.t.coverId &&
+              ch.media === 'video' &&
+              files.length === 1 &&
+              files[0].startsWith('image/')
+            requireThat(!problem || allowNoMedia || allowCoverOnVideo)
           } else {
-            validatePayloadForAccount(c, a.brand, item.l.platform, item.title, item.body, attachments)
+            validatePayloadForAccount(
+              c,
+              a.brand,
+              item.l.platform,
+              item.title,
+              item.body,
+              item.attachments
+            )
           }
         }
       }
@@ -996,7 +1048,7 @@ export const social = {
             .run(docId, a.brand, sourceDocId, p.t.account)
           c.db
             .prepare('INSERT INTO revisions VALUES(?,?,?,?,?,?,?,NULL)')
-            .run(a.brand, docId, 1, p.title, p.body, created, JSON.stringify(attachments))
+            .run(a.brand, docId, 1, p.title, p.body, created, JSON.stringify(p.attachments))
           const deliveryId = randomUUID()
           requireThat(
             c.db

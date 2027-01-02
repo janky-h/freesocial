@@ -8,6 +8,7 @@ import { requireThat } from '../../main/runtime/core/storage'
 import { engine, engineId } from '../social/engine'
 import type { AgentArtifact } from '../setup/launch'
 import { SAFE_EFFORT_RE, SAFE_MODEL_RE } from '../../shared/agents'
+import { coverPresetFor, inferCoverPreset, parseImageDimensions } from '../../shared/covers'
 
 export { contentSchema, ensureContentSessionModel } from './schema'
 
@@ -19,6 +20,7 @@ const optionalEffort = z
   .union([z.literal(''), z.string().trim().regex(SAFE_EFFORT_RE)])
   .nullable()
   .optional()
+const coverPresetId = z.string().refine((v) => !!coverPresetFor(v), 'invalid')
 
 const MAX_FILE_BYTES = 48 * 1024 * 1024
 const MAX_IMAGE_PREVIEW_BYTES = 16 * 1024 * 1024
@@ -104,6 +106,22 @@ export type SessionFile = {
   createdAt: number
 }
 
+export type SessionCover = {
+  id: string
+  sessionId: string
+  presetId: string
+  name: string
+  storedName: string
+  mime: string
+  size: number
+  width: number
+  height: number
+  path: string
+  source: 'upload' | 'generated'
+  previewUrl?: string
+  createdAt: number
+}
+
 export type ContentSessionSummary = {
   id: string
   title: string
@@ -112,6 +130,7 @@ export type ContentSessionSummary = {
   effort: string | null
   messageCount: number
   fileCount: number
+  coverCount: number
   wordCount: number
   excerpt: string
   folderPath: string
@@ -123,6 +142,7 @@ export type ContentSessionDetail = {
   session: ContentSessionSummary
   messages: ContentMessage[]
   files: SessionFile[]
+  covers: SessionCover[]
   folderPath: string
   latestMarkdown: string
   transcript: string
@@ -251,6 +271,41 @@ function listSessionFileRows(
   }))
 }
 
+function listSessionCoverRows(
+  db: DatabaseSync,
+  sessionsDir: string,
+  brand: string,
+  sessionId: string
+): SessionCover[] {
+  const folder = join(sessionFolder(sessionsDir, brand, sessionId), 'covers')
+  const rows = db
+    .prepare(
+      `SELECT id,session_id AS sessionId,preset_id AS presetId,name,stored_name AS storedName,
+              mime,size,width,height,source,created_at AS createdAt
+       FROM content_session_covers
+       WHERE brand=? AND session_id=?
+       ORDER BY created_at DESC, rowid DESC`
+    )
+    .all(brand, sessionId) as Array<{
+    id: string
+    sessionId: string
+    presetId: string
+    name: string
+    storedName: string
+    mime: string
+    size: number
+    width: number
+    height: number
+    source: string | null
+    createdAt: number
+  }>
+  return rows.map((r) => ({
+    ...r,
+    source: r.source === 'generated' ? 'generated' : 'upload',
+    path: join(folder, r.storedName)
+  }))
+}
+
 function summarizeSessionRow(
   sessionsDir: string,
   brand: string,
@@ -264,7 +319,8 @@ function summarizeSessionRow(
     updatedAt: number
   },
   messages: ContentMessage[],
-  fileCount: number
+  fileCount: number,
+  coverCount = 0
 ): ContentSessionSummary {
   const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const latestAny = messages[messages.length - 1]
@@ -278,6 +334,7 @@ function summarizeSessionRow(
     effort: row.effort ?? null,
     messageCount: messages.length,
     fileCount,
+    coverCount,
     wordCount: count,
     excerpt,
     folderPath: sessionFolder(sessionsDir, brand, row.id),
@@ -312,6 +369,7 @@ export async function readContentSession(
   requireThat(row, 'forbidden')
   const messages = listSessionMessages(db, brand, sessionId)
   const files = listSessionFileRows(db, sessionsDir, brand, sessionId)
+  const covers = listSessionCoverRows(db, sessionsDir, brand, sessionId)
   if (includePreviews) {
     for (const f of files) {
       if (f.mime.startsWith('image/') && f.size <= MAX_IMAGE_PREVIEW_BYTES) {
@@ -327,13 +385,19 @@ export async function readContentSession(
         if (text !== null) f.textContent = text
       }
     }
+    for (const cv of covers) {
+      if (cv.mime.startsWith('image/') && cv.size <= MAX_IMAGE_PREVIEW_BYTES) {
+        const bytes = await readFile(cv.path).catch(() => null)
+        if (bytes) cv.previewUrl = `data:${cv.mime};base64,${bytes.toString('base64')}`
+      }
+    }
   }
   const folderPath = sessionFolder(sessionsDir, brand, sessionId)
-  const session = summarizeSessionRow(sessionsDir, brand, row, messages, files.length)
+  const session = summarizeSessionRow(sessionsDir, brand, row, messages, files.length, covers.length)
   const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const latestMarkdown = latestAssistant?.content || messages[messages.length - 1]?.content || ''
   const transcript = formatSessionTranscript(row.title, messages, files)
-  return { session, messages, files, folderPath, latestMarkdown, transcript }
+  return { session, messages, files, covers, folderPath, latestMarkdown, transcript }
 }
 
 async function syncSessionDisk(
@@ -344,13 +408,16 @@ async function syncSessionDisk(
 ): Promise<ContentSessionDetail> {
   const detail = await readContentSession(db, sessionsDir, brand, sessionId, false)
   const filesDir = join(detail.folderPath, 'files')
+  const coversDir = join(detail.folderPath, 'covers')
   await mkdir(filesDir, { recursive: true, mode: 0o700 })
+  await mkdir(coversDir, { recursive: true, mode: 0o700 })
   await writeFile(
     join(detail.folderPath, 'session.json'),
     JSON.stringify(
       {
         session: detail.session,
         files: detail.files.map(({ previewUrl: _, textContent: __, ...f }) => f),
+        covers: detail.covers.map(({ previewUrl: _, ...cv }) => cv),
         messages: detail.messages
       },
       null,
@@ -494,6 +561,94 @@ export function resolveSessionArtifactSelection(
   }
 }
 
+export async function stageSessionCover(
+  c: Context,
+  brand: string,
+  cover: SessionCover
+): Promise<string | null> {
+  if (!PUBLISHABLE_MEDIA_MIMES.has(cover.mime)) return null
+  const handle = await open(cover.path, 'r').catch(() => null)
+  if (!handle) return null
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size <= 0 || info.size > MAX_FILE_BYTES) return null
+    const bytes = Buffer.alloc(info.size)
+    let pos = 0
+    while (pos < info.size) {
+      const { bytesRead } = await handle.read(bytes, pos, Math.min(1024 * 1024, info.size - pos), pos)
+      if (bytesRead <= 0) break
+      pos += bytesRead
+    }
+    if (pos !== info.size) return null
+    const assetId = randomUUID()
+    c.db
+      .prepare('INSERT INTO assets VALUES(?,?,?,?,?)')
+      .run(assetId, brand, cover.name, cover.mime, bytes)
+    return assetId
+  } finally {
+    await handle.close()
+  }
+}
+
+async function persistSessionCover(
+  c: Context,
+  brand: string,
+  sessionId: string,
+  presetIdInput: string | undefined,
+  rawName: string,
+  rawMime: string,
+  bytes: Uint8Array,
+  source: 'upload' | 'generated'
+) {
+  const mime = guessMime(rawName, rawMime)
+  requireThat(mime.startsWith('image/'), 'invalid')
+  requireThat(bytes.byteLength > 0 && bytes.byteLength <= MAX_FILE_BYTES, 'size')
+  const dims = parseImageDimensions(bytes, mime)
+  const preset =
+    (presetIdInput ? coverPresetFor(presetIdInput) : undefined) ||
+    inferCoverPreset(dims.width, dims.height)
+  const coversDir = join(sessionFolder(c.ports.sessionsDir, brand, sessionId), 'covers')
+  await mkdir(coversDir, { recursive: true, mode: 0o700 })
+  const coverId = randomUUID()
+  const name = sanitizeFileName(rawName)
+  const storedName = `${preset.id}-${coverId.slice(0, 8)}-${name}`
+  await writeFile(join(coversDir, storedName), bytes, { mode: 0o600 })
+  const now = Date.now()
+  // Replace an existing cover for the same preset so each preset holds the active cover cleanly.
+  const previous = c.db
+    .prepare(
+      'SELECT id,stored_name AS storedName FROM content_session_covers WHERE brand=? AND session_id=? AND preset_id=?'
+    )
+    .all(brand, sessionId, preset.id) as Array<{ id: string; storedName: string }>
+  for (const prev of previous) {
+    c.db.prepare('DELETE FROM content_session_covers WHERE brand=? AND id=?').run(brand, prev.id)
+    await rm(join(coversDir, prev.storedName), { force: true }).catch(() => {})
+  }
+  c.db
+    .prepare(
+      `INSERT INTO content_session_covers(id,session_id,brand,preset_id,name,stored_name,mime,size,width,height,source,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+    .run(
+      coverId,
+      sessionId,
+      brand,
+      preset.id,
+      name,
+      storedName,
+      mime,
+      bytes.byteLength,
+      dims.width,
+      dims.height,
+      source,
+      now
+    )
+  c.db
+    .prepare('UPDATE content_sessions SET updated_at=? WHERE brand=? AND id=?')
+    .run(now, brand, sessionId)
+  return coverId
+}
+
 export async function stageSessionMedia(
   c: Context,
   brand: string,
@@ -594,7 +749,14 @@ export const content = {
             .get(a.brand, row.id) as { n: number }
         ).n
       )
-      return summarizeSessionRow(c.ports.sessionsDir, a.brand, row, messages, fileCount)
+      const coverCount = Number(
+        (
+          c.db
+            .prepare('SELECT COUNT(*) AS n FROM content_session_covers WHERE brand=? AND session_id=?')
+            .get(a.brand, row.id) as { n: number }
+        ).n
+      )
+      return summarizeSessionRow(c.ports.sessionsDir, a.brand, row, messages, fileCount, coverCount)
     })
   }),
 
@@ -670,6 +832,231 @@ export const content = {
       const filePath = join(
         sessionFolder(c.ports.sessionsDir, a.brand, a.sessionId),
         'files',
+        row.storedName
+      )
+      await c.ports.openPath?.(filePath)
+      return filePath
+    }
+  ),
+
+  'content.chatAddCoverFiles': operation(
+    z.strictObject({
+      ...scope,
+      sessionId: id,
+      presetId: coverPresetId.optional()
+    }),
+    async (c, a) => {
+      const existing = c.db
+        .prepare('SELECT 1 FROM content_sessions WHERE brand=? AND id=?')
+        .get(a.brand, a.sessionId)
+      requireThat(existing, 'forbidden')
+      const picked = (await c.ports.selectChatFiles?.()) ?? []
+      if (!picked.length) return null
+      let added = 0
+      for (const filePath of picked) {
+        const info = await stat(filePath).catch(() => null)
+        if (!info?.isFile() || info.size <= 0 || info.size > MAX_FILE_BYTES) continue
+        const name = sanitizeFileName(filePath)
+        const mime = guessMime(name)
+        if (!mime.startsWith('image/')) continue
+        const bytes = await readFile(filePath).catch(() => null)
+        if (!bytes) continue
+        // When multiple covers are picked at once without an explicit preset, auto-infer each preset from resolution.
+        const targetPreset = picked.length === 1 ? a.presetId : undefined
+        await persistSessionCover(
+          c,
+          a.brand,
+          a.sessionId,
+          targetPreset,
+          name,
+          mime,
+          new Uint8Array(bytes),
+          'upload'
+        )
+        added++
+      }
+      if (!added) return null
+      await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, a.sessionId)
+      c.changed()
+      return readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, true)
+    }
+  ),
+
+  'content.chatAddCoverBytes': operation(
+    z.strictObject({
+      ...scope,
+      sessionId: id,
+      presetId: coverPresetId.optional(),
+      name: z.string().trim().min(1).max(200),
+      mime: z.string().max(120).optional().default(''),
+      bytes: z.instanceof(Uint8Array)
+    }),
+    async (c, a) => {
+      const existing = c.db
+        .prepare('SELECT 1 FROM content_sessions WHERE brand=? AND id=?')
+        .get(a.brand, a.sessionId)
+      requireThat(existing, 'forbidden')
+      await persistSessionCover(c, a.brand, a.sessionId, a.presetId, a.name, a.mime, a.bytes, 'upload')
+      await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, a.sessionId)
+      c.changed()
+      return readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, true)
+    }
+  ),
+
+  'content.chatPromoteCover': operation(
+    z.strictObject({
+      ...scope,
+      sessionId: id,
+      fileId: id,
+      presetId: coverPresetId.optional()
+    }),
+    async (c, a) => {
+      const row = c.db
+        .prepare(
+          'SELECT name,stored_name AS storedName,mime,source FROM content_session_files WHERE brand=? AND session_id=? AND id=?'
+        )
+        .get(a.brand, a.sessionId, a.fileId) as
+        { name: string; storedName: string; mime: string; source: string } | undefined
+      requireThat(row, 'forbidden')
+      requireThat(row.mime.startsWith('image/'), 'invalid')
+      const filePath = join(
+        sessionFolder(c.ports.sessionsDir, a.brand, a.sessionId),
+        'files',
+        row.storedName
+      )
+      const bytes = await readFile(filePath)
+      await persistSessionCover(
+        c,
+        a.brand,
+        a.sessionId,
+        a.presetId,
+        row.name,
+        row.mime,
+        new Uint8Array(bytes),
+        row.source === 'generated' ? 'generated' : 'upload'
+      )
+      await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, a.sessionId)
+      c.changed()
+      return readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, true)
+    }
+  ),
+
+  'content.chatGenerateCover': operation(
+    z.strictObject({
+      ...scope,
+      sessionId: id,
+      presetId: coverPresetId,
+      engine: engineId,
+      model: optionalModel,
+      effort: optionalEffort,
+      note: z.string().trim().max(2000).optional()
+    }),
+    async (c, a) => {
+      const detail = await readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, false)
+      const preset = coverPresetFor(a.presetId)!
+      const model = a.model?.trim() || null
+      const requestedEffort = a.effort?.trim().toLowerCase() || null
+      const effectiveEffort = a.engine === 'codex' ? 'low' : requestedEffort
+      const e = await engine(c, a.brand, a.engine, model || undefined, effectiveEffort || undefined)
+      const collected: AgentArtifact[] = []
+      const substantialDraft = [...detail.messages]
+        .reverse()
+        .find((m) => m.role === 'assistant' && m.content.trim().length >= 180)
+      const sourceText = (substantialDraft?.content || detail.latestMarkdown || detail.transcript).slice(
+        0,
+        4000
+      )
+      const prompt = [
+        'This is a non-interactive single-pass cover image generation task. Do NOT ask clarifying questions, do NOT wait for user input, and do NOT inspect workspace files. If the session title and content differ, always follow the content below.',
+        `Generate ONE high-impact social media cover image now for Target cover preset: ${preset.id} — ${preset.width}x${preset.height} (${preset.ratio}) for ${preset.use.en}.`,
+        'Requirements:',
+        `- Compose specifically for the ${preset.ratio} (${preset.width}x${preset.height}) frame with clear visual hierarchy and large readable headline typography.`,
+        '- Call your image generation tool once immediately to produce a clean PNG/JPEG cover image (only if no image generation tool exists, output a standalone ```svg ... ``` graphic with exact viewBox="0 0 ' +
+          preset.width +
+          ' ' +
+          preset.height +
+          '"), then return a 1-sentence summary.',
+        ...(a.note ? [`- Additional operator instruction: ${a.note}`] : []),
+        '',
+        `Session title: ${detail.session.title}`,
+        'Content summary:',
+        sourceText
+      ].join('\n')
+      const reply = (
+        await e.ask(prompt, undefined, (art) => {
+          if (art.mime.startsWith('image/')) collected.push(art)
+        })
+      ).trim()
+      c.signal.throwIfAborted()
+      requireThat(c.active === a.brand, 'forbidden')
+
+      if (!collected.length) {
+        const svgMatch = reply.match(/```svg\s*\n([\s\S]*?<svg[\s\S]*?<\/svg>[\s\S]*?)```/i)
+        if (svgMatch?.[1]) {
+          collected.push({
+            name: `${preset.id}-cover.svg`,
+            mime: 'image/svg+xml',
+            bytes: new TextEncoder().encode(svgMatch[1].trim())
+          })
+        }
+      }
+      requireThat(collected.length > 0, 'agent-unavailable')
+      const art = collected[0]
+      await persistSessionCover(
+        c,
+        a.brand,
+        a.sessionId,
+        preset.id,
+        art.name || `${preset.id}-cover.png`,
+        art.mime,
+        art.bytes,
+        'generated'
+      )
+      await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, a.sessionId)
+      c.changed()
+      return readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, true)
+    }
+  ),
+
+  'content.chatRemoveCover': operation(
+    z.strictObject({ ...scope, sessionId: id, coverId: id }),
+    async (c, a) => {
+      const row = c.db
+        .prepare(
+          'SELECT stored_name AS storedName FROM content_session_covers WHERE brand=? AND session_id=? AND id=?'
+        )
+        .get(a.brand, a.sessionId, a.coverId) as { storedName: string } | undefined
+      requireThat(row, 'forbidden')
+      c.db
+        .prepare('DELETE FROM content_session_covers WHERE brand=? AND session_id=? AND id=?')
+        .run(a.brand, a.sessionId, a.coverId)
+      const filePath = join(
+        sessionFolder(c.ports.sessionsDir, a.brand, a.sessionId),
+        'covers',
+        row.storedName
+      )
+      await rm(filePath, { force: true }).catch(() => {})
+      c.db
+        .prepare('UPDATE content_sessions SET updated_at=? WHERE brand=? AND id=?')
+        .run(Date.now(), a.brand, a.sessionId)
+      await syncSessionDisk(c.db, c.ports.sessionsDir, a.brand, a.sessionId)
+      c.changed()
+      return readContentSession(c.db, c.ports.sessionsDir, a.brand, a.sessionId, true)
+    }
+  ),
+
+  'content.chatOpenCover': operation(
+    z.strictObject({ ...scope, sessionId: id, coverId: id }),
+    async (c, a) => {
+      const row = c.db
+        .prepare(
+          'SELECT stored_name AS storedName FROM content_session_covers WHERE brand=? AND session_id=? AND id=?'
+        )
+        .get(a.brand, a.sessionId, a.coverId) as { storedName: string } | undefined
+      requireThat(row, 'forbidden')
+      const filePath = join(
+        sessionFolder(c.ports.sessionsDir, a.brand, a.sessionId),
+        'covers',
         row.storedName
       )
       await c.ports.openPath?.(filePath)

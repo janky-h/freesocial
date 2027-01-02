@@ -1,3 +1,4 @@
+import { traceEvent, traceSpan } from '../../main/runtime/core/trace'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { scope, operation, id, type Context } from '../../main/runtime/core/operation'
@@ -90,39 +91,42 @@ export async function requestText(
   headers: Record<string, string>,
   payload: Record<string, unknown>
 ): Promise<string> {
-  try {
-    const response = await fetch(target, {
-      method: 'POST',
-      redirect: 'error',
-      headers,
-      body: JSON.stringify(payload),
-      signal: c.signal
-    })
-    if (!response.ok) throw new Issue([401, 403].includes(response.status) ? 'denied' : 'connection')
-    const reader = response.body?.getReader()
-    requireThat(reader, 'connection')
-    const chunks: Buffer[] = []
-    let size = 0
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      size += value.length
-      if (size > 2_000_000) {
-        await reader.cancel()
-        throw new Issue('size')
+  return traceSpan('provider.request', async () => {
+    try {
+      const response = await fetch(target, {
+        method: 'POST',
+        redirect: 'error',
+        headers,
+        body: JSON.stringify(payload),
+        signal: c.signal
+      })
+      traceEvent('provider.response', response.status)
+      if (!response.ok) throw new Issue([401, 403].includes(response.status) ? 'denied' : 'connection')
+      const reader = response.body?.getReader()
+      requireThat(reader, 'connection')
+      const chunks: Buffer[] = []
+      let size = 0
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        size += value.length
+        if (size > 2_000_000) {
+          await reader.cancel()
+          throw new Issue('size')
+        }
+        chunks.push(Buffer.from(value))
       }
-      chunks.push(Buffer.from(value))
+      const data = JSON.parse(Buffer.concat(chunks).toString())
+      const text =
+        data.choices?.[0]?.message?.content ??
+        data.content?.[0]?.text ??
+        data.output?.find((v: { type: string }) => v.type === 'message')?.content?.[0]?.text
+      requireThat(typeof text === 'string' && text.trim() && text.length <= 250000, 'connection')
+      return text
+    } catch (err) {
+      throw err instanceof Issue ? err : new Issue('connection')
     }
-    const data = JSON.parse(Buffer.concat(chunks).toString())
-    const text =
-      data.choices?.[0]?.message?.content ??
-      data.content?.[0]?.text ??
-      data.output?.find((v: { type: string }) => v.type === 'message')?.content?.[0]?.text
-    requireThat(typeof text === 'string' && text.trim() && text.length <= 250000, 'connection')
-    return text
-  } catch (err) {
-    throw err instanceof Issue ? err : new Issue('connection')
-  }
+  })
 }
 const fields = {
   ...scope,

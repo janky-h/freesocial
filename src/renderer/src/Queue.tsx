@@ -15,11 +15,17 @@ import {
 } from 'lucide-react'
 import { ConfirmDialog, Drawer } from './Drawer'
 import { AccountName, DS } from './Identity'
-import { AccountMultiCombobox, ArtifactMultiCombobox, ContentCombobox } from './Combobox'
+import { AccountMultiCombobox, ArtifactMultiCombobox, ContentCombobox, CoverCombobox } from './Combobox'
 import { buildSessionArtifacts, defaultPublishArtifactIds } from './artifacts'
 import { Engines, Identity, JobCard, accountAutomated, useEngineReady } from './Social'
 import { useBrowserStatus, browserLabel } from './browser'
 import { channelFor, channelProblem } from '../../shared/channels'
+import {
+  bestCoverForPlatform,
+  coverPresetFor,
+  coverRatioMatches,
+  primaryCoverPreset
+} from '../../shared/covers'
 import type { Output } from '../../shared/api'
 import {
   brand,
@@ -69,6 +75,7 @@ export function PrepareModal() {
   const [chatList, setChatList] = useState<ChatList>([])
   const [selectedChat, setSelectedChat] = useState<ChatDetail | null>(null)
   const [selectedArtifacts, setSelectedArtifacts] = useState<string[]>(queueDraft.artifactIds ?? [])
+  const [accountCovers, setAccountCovers] = useState<Record<string, string>>({})
   const [docError, setDocError] = useState(false)
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(queueDraft.accounts)
   const [mode, setMode] = useState<'publish' | 'draft'>('publish')
@@ -128,14 +135,44 @@ export function PrepareModal() {
 
   useEffect(() => {
     setPermitted(false)
-  }, [selectedAccounts.join(','), selectedArtifacts.join(','), engine, due, mode, sessionId])
+  }, [
+    selectedAccounts.join(','),
+    selectedArtifacts.join(','),
+    JSON.stringify(accountCovers),
+    engine,
+    due,
+    mode,
+    sessionId
+  ])
 
   const sessionArtifacts = useMemo(
     () => buildSessionArtifacts(selectedChat, data?.locale || 'en', t),
     [selectedChat, data?.locale]
   )
 
+  useEffect(() => {
+    if (!selectedChat || !data) {
+      setAccountCovers({})
+      return
+    }
+    const validCoverIds = new Set(selectedChat.covers.map((c) => c.id))
+    setAccountCovers((prev) => {
+      const next: Record<string, string> = {}
+      for (const accId of selectedAccounts) {
+        const acc = data.accounts.find((a) => a.id === accId)
+        if (!acc) continue
+        if (prev[accId] !== undefined && (prev[accId] === '' || validCoverIds.has(prev[accId]))) {
+          next[accId] = prev[accId]
+        } else {
+          next[accId] = bestCoverForPlatform(acc.platform, selectedChat.covers)?.id ?? ''
+        }
+      }
+      return next
+    })
+  }, [selectedChat, selectedAccounts.join(','), data?.accounts])
+
   if (!queueDraft.open || !data) return null
+  const localeKey: 'en' | 'zh-CN' = data.locale === 'zh-CN' ? 'zh-CN' : 'en'
   const readyEngine = useEngineReady(engine)
   const selectedArtifactSet = new Set(selectedArtifacts)
   const chosenArtifacts = sessionArtifacts.filter((a) => selectedArtifactSet.has(a.id))
@@ -143,29 +180,45 @@ export function PrepareModal() {
     .map((a) => a.file)
     .filter((f): f is NonNullable<typeof f> => !!f && PUBLISHABLE_MEDIA_MIMES.has(f.mime))
     .map((f) => f.mime)
+  const sessionCovers = selectedChat?.covers ?? []
 
   const chosenAccounts = data.accounts.filter((a) => selectedAccounts.includes(a.id))
   const automatedTargets = chosenAccounts.filter((a) => accountAutomated(a))
   const manualTargets = chosenAccounts.filter((a) => !accountAutomated(a))
 
+  const effectiveMimesForAccount = (accountId: string, platform: string) => {
+    const ch = channelFor(platform)
+    const cover = sessionCovers.find((c) => c.id === accountCovers[accountId])
+    if (cover && PUBLISHABLE_MEDIA_MIMES.has(cover.mime)) {
+      if (ch?.media === 'cover') return [cover.mime]
+      if (ch?.media === 'video') {
+        const videos = sessionMediaMimes.filter((m) => m.startsWith('video/'))
+        return videos.length ? videos : []
+      }
+      return [cover.mime, ...sessionMediaMimes]
+    }
+    return sessionMediaMimes
+  }
+
   const validationIssues = automatedTargets.flatMap((a) => {
     const ch = channelFor(a.platform)
+    const mimes = effectiveMimesForAccount(a.id, a.platform)
     if (!ch) {
-      if (sessionMediaMimes.length > 4)
-        return [{ account: a, issue: t('Max 4 attachments', '最多 4 个附件') }]
+      if (mimes.length > 4) return [{ account: a, issue: t('Max 4 attachments', '最多 4 个附件') }]
       return []
     }
     if (mode === 'draft' && !ch.draft)
       return [{ account: a, issue: t('Platform draft save unsupported', '该平台不支持保存草稿') }]
-    if (!sessionMediaMimes.length) return []
-    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', sessionMediaMimes)
+    if (!mimes.length) return []
+    const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', mimes)
     if (!problem) return []
     return [{ account: a, issue: mediaRequirement(ch.media) }]
   })
 
   const mediaHints = automatedTargets.flatMap((a) => {
     const ch = channelFor(a.platform)
-    if (!ch || sessionMediaMimes.length > 0) return []
+    const mimes = effectiveMimesForAccount(a.id, a.platform)
+    if (!ch || mimes.length > 0) return []
     const problem = channelProblem(ch, 'ok', ch.title ? 'ok' : '', [])
     if (!problem) return []
     return [{ account: a, hint: mediaRequirement(ch.media) }]
@@ -196,7 +249,8 @@ export function PrepareModal() {
       engine,
       instance: a.instance!,
       mode,
-      due: due ? new Date(due).getTime() : null
+      due: due ? new Date(due).getTime() : null,
+      ...(accountCovers[a.id] ? { coverId: accountCovers[a.id] } : {})
     }))
     const snapshotDraft = {
       sessionId,
@@ -300,8 +354,34 @@ export function PrepareModal() {
                   {selectedChat.files.length > 0
                     ? ` · ${selectedChat.files.length} ${t('files', '个文件')}`
                     : ''}
+                  {sessionCovers.length > 0 ? ` · ${sessionCovers.length} ${t('covers', '张封面')}` : ''}
                 </small>
               </div>
+              {sessionCovers.length > 0 && automatedTargets.length === 0 && (
+                <div
+                  className="queueCoverStrip"
+                  aria-label={t('Session covers preview', '会话封面预览')}
+                >
+                  {sessionCovers.map((cv) => {
+                    const preset = coverPresetFor(cv.presetId)
+                    return (
+                      <div key={cv.id} className="queueCoverStripItem">
+                        {cv.previewUrl && (
+                          <img src={cv.previewUrl} alt={cv.name} className="queueCoverStripThumb" />
+                        )}
+                        <small>
+                          {preset ? preset.name[localeKey] : cv.name} ·{' '}
+                          {cv.width > 0
+                            ? `${cv.width}×${cv.height}`
+                            : preset
+                              ? `${preset.width}×${preset.height}`
+                              : ''}
+                        </small>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
               {selectedChat.session.excerpt && <p>{selectedChat.session.excerpt}</p>}
               <small>
                 {t(
@@ -363,6 +443,84 @@ export function PrepareModal() {
               )}
             </small>
           ))}
+          {selectedChat && automatedTargets.length > 0 && (
+            <div
+              className="queuePlatformCovers"
+              aria-label={t('Platform cover previews', '平台封面预览')}
+            >
+              <div className="row">
+                <b>{t('Platform covers & resolution preview', '各平台封面与分辨率预览')}</b>
+                <span className="push" />
+                <small>
+                  {sessionCovers.length} {t('available in session', '张会话封面可用')}
+                </small>
+              </div>
+              {automatedTargets.map((a) => {
+                const targetPreset = primaryCoverPreset(a.platform)
+                const chosenId = accountCovers[a.id] || ''
+                const chosenCover = sessionCovers.find((c) => c.id === chosenId) || null
+                const ratioMatches = chosenCover
+                  ? coverRatioMatches(
+                      chosenCover.width || coverPresetFor(chosenCover.presetId)?.width || 0,
+                      chosenCover.height || coverPresetFor(chosenCover.presetId)?.height || 0,
+                      targetPreset.width,
+                      targetPreset.height
+                    )
+                  : true
+                return (
+                  <div key={a.id} className="queuePlatformCoverRow">
+                    <div className="queuePlatformCoverInfo">
+                      <div className="row">
+                        <AccountName account={a} />
+                        <span className="push" />
+                        <small>
+                          {t('Target', '建议')}: {targetPreset.width}×{targetPreset.height} (
+                          {targetPreset.ratio})
+                        </small>
+                      </div>
+                      <CoverCombobox
+                        covers={sessionCovers}
+                        platform={a.platform}
+                        value={chosenId}
+                        onChange={(coverId) =>
+                          setAccountCovers((prev) => ({ ...prev, [a.id]: coverId }))
+                        }
+                        ariaLabel={`${a.label} ${t('cover', '封面')}`}
+                      />
+                      {chosenCover && (
+                        <div className="row">
+                          <span className={'pill ' + (ratioMatches ? 'ok' : 'warn')}>
+                            {ratioMatches
+                              ? t(`Matches ${targetPreset.ratio}`, `匹配 ${targetPreset.ratio}`)
+                              : t(
+                                  `Ratio differs · target ${targetPreset.width}×${targetPreset.height}`,
+                                  `比例不一致 · 建议 ${targetPreset.width}×${targetPreset.height}`
+                                )}
+                          </span>
+                          <small>
+                            {chosenCover.width > 0 ? `${chosenCover.width}×${chosenCover.height}` : ''} ·{' '}
+                            {chosenCover.name}
+                          </small>
+                        </div>
+                      )}
+                    </div>
+                    {chosenCover?.previewUrl && (
+                      <div
+                        className="queueCoverFrame"
+                        style={{ aspectRatio: `${targetPreset.width} / ${targetPreset.height}` }}
+                      >
+                        <img
+                          src={chosenCover.previewUrl}
+                          alt={chosenCover.name}
+                          className="queueCoverImg"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
           {missingBrowser.length > 0 && (
             <small className="alert">
               <DS />{' '}

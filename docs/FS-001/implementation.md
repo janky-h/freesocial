@@ -2,6 +2,8 @@
 
 [Product brief](product.md) · [Delivery plan and T01](delivery.md) · [Architecture](architecture.md) · [Standards and gates](../engineering-standards/adoption.md) · [Original design checks](verification.md)
 
+[Development diagnostics](development-tracing.md) cover startup, dispatch, queue waits, publication steps, DSphere calls and model requests in unpackaged builds. Trace files stay in the local application profile.
+
 See [direct local agents in 0.6](FS-001-T10.md) for current compatibility. For the current operations-first publishing and monitoring automation build (schema 5), see [FS-001-T10](FS-001-T10.md). For 0.5, see [local agent workflows](FS-001-T08.md) and [automatic browser setup](FS-001-T09.md). See [right-side drawers](FS-001-T05.md), [Agents & models and profile editing](FS-001-T06.md) and [background agent discovery](FS-001-T07.md) for earlier interface milestones. This page preserves the 0.1 baseline. See [0.2 publishing, monitoring and Work sync](social-implementation.md) and [0.3 platform workflows](channels.md) for intermediate builds.
 
 The first local workflow runs on macOS Apple silicon. Windows x64 has a local build awaiting a Windows run. The two screenshots below come from the built desktop renderer with disposable data. The [interactive design study](studio.html) continues to simulate later features.

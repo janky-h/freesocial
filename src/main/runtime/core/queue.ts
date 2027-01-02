@@ -1,4 +1,5 @@
 import type { ActiveJob } from '../../../shared/types'
+import { traceEvent, traceSpan } from './trace'
 import { Issue } from './storage'
 
 export type QueueMeta = Omit<ActiveJob, 'stage' | 'startedAt'>
@@ -21,6 +22,10 @@ export class InstanceQueue {
   ): void {
     const entry = this.active.get(id)
     if (!entry) return
+    if (patch.stage && patch.stage !== entry.job.stage) {
+      if (patch.stage === 'waiting-auth') traceEvent('queue.waiting-auth')
+      if (patch.stage === 'running') traceEvent('queue.running')
+    }
     entry.job = { ...entry.job, ...patch }
     this.notify(this.list())
   }
@@ -33,6 +38,7 @@ export class InstanceQueue {
   cancel(id: string): boolean {
     const entry = this.active.get(id)
     if (!entry) return false
+    traceEvent('queue.cancel')
     entry.abort.abort()
     return true
   }
@@ -42,6 +48,14 @@ export class InstanceQueue {
   }
 
   enqueue<T>(
+    meta: QueueMeta,
+    parentSignal: AbortSignal,
+    fn: (signal: AbortSignal) => Promise<T>
+  ): Promise<T> {
+    return traceSpan(`queue.${meta.kind}`, () => this.schedule(meta, parentSignal, fn))
+  }
+
+  private schedule<T>(
     meta: QueueMeta,
     parentSignal: AbortSignal,
     fn: (signal: AbortSignal) => Promise<T>
@@ -60,6 +74,7 @@ export class InstanceQueue {
         if (combined.aborted) throw new Issue('canceled')
         const entry = this.active.get(meta.id)
         if (entry) {
+          traceEvent('queue.running')
           entry.job = { ...entry.job, stage: 'running', startedAt: Date.now() }
           this.notify(this.list())
         }

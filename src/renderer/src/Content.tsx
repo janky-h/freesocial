@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   Square,
   Trash2,
   Upload,
@@ -34,9 +35,10 @@ import {
 } from './artifacts'
 import { ConfirmDialog, Drawer } from './Drawer'
 import { MarkdownView } from './MarkdownView'
-import { AgentLevelCombobox, AgentModelCombobox, EngineCombobox } from './Combobox'
+import { AgentLevelCombobox, AgentModelCombobox, CoverPresetCombobox, EngineCombobox } from './Combobox'
 import type { AgentModelsResult } from '../../features/setup/models'
 import { agentFor } from '../../shared/agents'
+import { coverPresetFor, coverRatioMatches } from '../../shared/covers'
 import { Identity, useEngineReady } from './Social'
 import { brand, call, errorText, notify, openQueueComposer, refresh, run, set, state, t } from './state'
 
@@ -300,7 +302,12 @@ function ContentChatWorkspace({
   const [dragging, setDragging] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(true)
+  const [catalogTab, setCatalogTab] = useState<'artifacts' | 'covers'>('artifacts')
+  const [coverPreset, setCoverPreset] = useState('portrait-3x4')
+  const [promotePreset, setPromotePreset] = useState('portrait-3x4')
+  const [workingCover, setWorkingCover] = useState(false)
   const [previewArtifactId, setPreviewArtifactId] = useState('')
+  const [previewCoverId, setPreviewCoverId] = useState('')
   const [artifactView, setArtifactView] = useState<'preview' | 'source'>('preview')
   const dragDepthRef = useRef(0)
   const endRef = useRef<HTMLDivElement>(null)
@@ -332,6 +339,7 @@ function ContentChatWorkspace({
 
   const messages = detail?.messages || []
   const files = detail?.files || []
+  const covers = detail?.covers || []
 
   const sessionImages = useMemo(() => {
     const map: Record<string, string> = {}
@@ -374,14 +382,31 @@ function ContentChatWorkspace({
     }
   }, [artifacts, previewArtifactId])
 
+  useEffect(() => {
+    if (previewCoverId && !covers.some((c) => c.id === previewCoverId)) {
+      setPreviewCoverId('')
+    }
+  }, [covers, previewCoverId])
+
   const previewArtifact = useMemo(
     () => (previewArtifactId ? artifacts.find((a) => a.id === previewArtifactId) || null : null),
     [artifacts, previewArtifactId]
   )
 
+  const previewCover = useMemo(
+    () => (previewCoverId ? covers.find((c) => c.id === previewCoverId) || null : null),
+    [covers, previewCoverId]
+  )
+
   function openArtifact(id: string) {
+    setPreviewCoverId('')
     setPreviewArtifactId(id)
     setArtifactView('preview')
+  }
+
+  function openCover(id: string) {
+    setPreviewArtifactId('')
+    setPreviewCoverId(id)
   }
 
   function openImageBySrc(rawSrc: string) {
@@ -413,6 +438,7 @@ function ContentChatWorkspace({
 
   useEffect(() => {
     setPreviewArtifactId('')
+    setPreviewCoverId('')
     if (!sessionId) {
       setDetail(null)
       setTitle('')
@@ -543,6 +569,93 @@ function ContentChatWorkspace({
     }
   }
 
+  async function uploadCover() {
+    if (!detail || workingCover || sending) return
+    setWorkingCover(true)
+    try {
+      const updated = await call('content.chatAddCoverFiles', {
+        brand: brand(),
+        sessionId: detail.session.id,
+        presetId: coverPreset
+      })
+      if (!updated) return
+      setDetail(updated)
+      onUpdated()
+      notify(t('Cover added to session', '已添加封面到当前会话'))
+    } catch (e) {
+      const err = errorText(e)
+      notify(err.message, true)
+    } finally {
+      setWorkingCover(false)
+    }
+  }
+
+  async function generateCover() {
+    if (!detail || !readyEngine || workingCover || sending) return
+    setWorkingCover(true)
+    try {
+      const updated = await call('content.chatGenerateCover', {
+        brand: brand(),
+        sessionId: detail.session.id,
+        presetId: coverPreset,
+        engine,
+        ...(isLocalAgent && agentModel ? { model: agentModel } : {}),
+        ...(isLocalAgent && (agentEffort || defaultLevel)
+          ? { effort: agentEffort || defaultLevel || undefined }
+          : {})
+      })
+      setDetail(updated)
+      onUpdated()
+      const created = updated.covers.find((c) => c.presetId === coverPreset)
+      if (created) openCover(created.id)
+      notify(t('Cover generated and saved', '封面已生成并保存'))
+    } catch (e) {
+      const err = errorText(e)
+      notify(err.message, err.code !== 'canceled')
+    } finally {
+      setWorkingCover(false)
+    }
+  }
+
+  async function promoteFileAsCover(fileId: string, presetId: string) {
+    if (!detail || workingCover) return
+    setWorkingCover(true)
+    try {
+      const updated = await call('content.chatPromoteCover', {
+        brand: brand(),
+        sessionId: detail.session.id,
+        fileId,
+        presetId
+      })
+      setDetail(updated)
+      onUpdated()
+      setCatalogTab('covers')
+      setCatalogOpen(true)
+      notify(t('Saved image as platform cover', '已设为平台封面'))
+    } catch (e) {
+      const err = errorText(e)
+      notify(err.message, true)
+    } finally {
+      setWorkingCover(false)
+    }
+  }
+
+  async function removeCover(coverId: string) {
+    if (!detail || workingCover) return
+    try {
+      const updated = await call('content.chatRemoveCover', {
+        brand: brand(),
+        sessionId: detail.session.id,
+        coverId
+      })
+      setDetail(updated)
+      if (previewCoverId === coverId) setPreviewCoverId('')
+      onUpdated()
+    } catch {
+      notify(t('Could not remove cover', '移除封面失败'), true)
+    }
+  }
+
   async function sendMessage(overrideText?: string) {
     const text = (overrideText ?? draftMsg).trim()
     if (!text || !readyEngine || sending) return
@@ -618,7 +731,8 @@ function ContentChatWorkspace({
   }
 
   const localeStr = data?.locale || 'en'
-  const isHero = messages.length === 0 && files.length === 0 && !sending
+  const localeKey: 'en' | 'zh-CN' = localeStr === 'zh-CN' ? 'zh-CN' : 'en'
+  const isHero = messages.length === 0 && files.length === 0 && covers.length === 0 && !sending
 
   const composer = (
     <div className={'ewComposerRoot' + (isHero ? ' hero' : '')}>
@@ -817,7 +931,7 @@ function ContentChatWorkspace({
         ) : (
           <span className="push" />
         )}
-        {detail && artifacts.length > 0 && (
+        {detail && (artifacts.length > 0 || covers.length > 0) && (
           <button
             type="button"
             className={'sm' + (catalogOpen ? '' : ' ghost')}
@@ -826,6 +940,7 @@ function ContentChatWorkspace({
           >
             <Layers />
             {t('Artifacts', '产物')} · {artifacts.length}
+            {covers.length > 0 ? ` / ${covers.length} ${t('covers', '封面')}` : ''}
           </button>
         )}
         {detail && (
@@ -880,7 +995,12 @@ function ContentChatWorkspace({
           </div>
         </div>
       ) : (
-        <div className={'chatSplit' + (catalogOpen && artifacts.length > 0 ? '' : ' single')}>
+        <div
+          className={
+            'chatSplit' +
+            (catalogOpen && (artifacts.length > 0 || covers.length > 0 || !!detail) ? '' : ' single')
+          }
+        >
           <div className="chatPane">
             <div className="chatMessages">
               <div className="chatMessagesInner">
@@ -974,67 +1094,213 @@ function ContentChatWorkspace({
             {composer}
           </div>
 
-          {catalogOpen && artifacts.length > 0 && (
+          {catalogOpen && (artifacts.length > 0 || covers.length > 0 || !!detail) && (
             <aside className="chatPreviewPane artifactsPane" aria-label={t('Artifacts', '会话产物')}>
               <div className="artifactsHead">
-                <Layers className="artifactsHeadIcon" aria-hidden />
-                <b>{t('Artifacts', '会话产物')}</b>
-                <span className="pill muted">{artifacts.length}</span>
+                <div className="artifactsTabGroup" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={catalogTab === 'artifacts'}
+                    className={catalogTab === 'artifacts' ? 'active' : ''}
+                    onClick={() => setCatalogTab('artifacts')}
+                  >
+                    {t('Artifacts', '产物')}
+                    <span className="pill muted">{artifacts.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={catalogTab === 'covers'}
+                    className={catalogTab === 'covers' ? 'active' : ''}
+                    onClick={() => setCatalogTab('covers')}
+                  >
+                    {t('Covers', '封面')}
+                    <span className="pill muted">{covers.length}</span>
+                  </button>
+                </div>
                 <span className="push" />
-                <button
-                  type="button"
-                  className="sm ghost"
-                  disabled={attaching || sending}
-                  onClick={() => void attachFromPicker()}
-                >
-                  <Plus />
-                  {t('Add file', '添加文件')}
-                </button>
+                {catalogTab === 'artifacts' && (
+                  <button
+                    type="button"
+                    className="sm ghost iconOnly"
+                    disabled={attaching || sending}
+                    title={t('Add files', '添加文件')}
+                    aria-label={t('Add file', '添加文件')}
+                    onClick={() => void attachFromPicker()}
+                  >
+                    <Plus />
+                  </button>
+                )}
               </div>
 
-              <div
-                className="artifactsCatalog fullHeight"
-                role="listbox"
-                aria-label={t('Artifact catalog', '产物目录')}
-              >
-                {artifacts.map((item) => {
-                  const active = previewArtifact?.id === item.id
-                  const Icon =
-                    item.kind === 'image'
-                      ? ImageIcon
-                      : item.kind === 'html'
-                        ? Globe
-                        : item.kind === 'code'
-                          ? Code2
-                          : item.kind === 'markdown'
-                            ? FileText
-                            : File
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      className={'artifactRow' + (active ? ' active' : '')}
-                      onClick={() => openArtifact(item.id)}
-                    >
-                      {item.file?.previewUrl ? (
-                        <img src={item.file.previewUrl} alt="" className="artifactThumb" />
-                      ) : (
-                        <span className="artifactIconBox" aria-hidden>
-                          <Icon />
+              {catalogTab === 'artifacts' ? (
+                <div
+                  className="artifactsCatalog fullHeight"
+                  role="listbox"
+                  aria-label={t('Artifact catalog', '产物目录')}
+                >
+                  {artifacts.map((item) => {
+                    const active = previewArtifact?.id === item.id
+                    const Icon =
+                      item.kind === 'image'
+                        ? ImageIcon
+                        : item.kind === 'html'
+                          ? Globe
+                          : item.kind === 'code'
+                            ? Code2
+                            : item.kind === 'markdown'
+                              ? FileText
+                              : File
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        className={'artifactRow' + (active ? ' active' : '')}
+                        onClick={() => openArtifact(item.id)}
+                      >
+                        {item.file?.previewUrl ? (
+                          <img src={item.file.previewUrl} alt="" className="artifactThumb" />
+                        ) : (
+                          <span className="artifactIconBox" aria-hidden>
+                            <Icon />
+                          </span>
+                        )}
+                        <span className="artifactRowMain">
+                          <span className="artifactRowTitle">{item.title}</span>
+                          <small className="artifactRowMeta">
+                            {item.badge} · {item.meta}
+                          </small>
                         </span>
+                      </button>
+                    )
+                  })}
+                  {!artifacts.length && (
+                    <div className="empty coverEmpty">
+                      <Layers />
+                      <small>{t('No artifacts yet', '暂无产物')}</small>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="coversPanel">
+                  <div className="coversControls">
+                    <CoverPresetCombobox
+                      compact
+                      value={coverPreset}
+                      onChange={setCoverPreset}
+                      ariaLabel={t('Target cover resolution', '目标封面分辨率')}
+                    />
+                    <div className="coversActionRow">
+                      <button
+                        type="button"
+                        className="sm"
+                        disabled={!detail || workingCover || sending}
+                        onClick={() => void uploadCover()}
+                      >
+                        <Upload />
+                        {t('Upload', '上传封面')}
+                      </button>
+                      {workingCover ? (
+                        <button type="button" className="sm" onClick={() => window.social.cancel()}>
+                          <Square style={{ width: 11, height: 11, fill: 'currentColor' }} />
+                          {t('Stop', '停止')}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="sm primary"
+                          disabled={!detail || !readyEngine || sending}
+                          onClick={() => void generateCover()}
+                        >
+                          <Sparkles />
+                          {t('Generate', '生成封面')}
+                        </button>
                       )}
-                      <span className="artifactRowMain">
-                        <span className="artifactRowTitle">{item.title}</span>
-                        <small className="artifactRowMeta">
-                          {item.badge} · {item.meta}
+                    </div>
+                    {workingCover && (
+                      <div className="chatThinking" style={{ padding: '2px 0' }}>
+                        <Loader2 className="spin" />
+                        <small>
+                          {t(
+                            `Generating ${coverPresetFor(coverPreset)?.width ?? ''}×${coverPresetFor(coverPreset)?.height ?? ''} cover…`,
+                            `正在生成 ${coverPresetFor(coverPreset)?.width ?? ''}×${coverPresetFor(coverPreset)?.height ?? ''} 封面…`
+                          )}
                         </small>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    className="artifactsCatalog fullHeight"
+                    role="listbox"
+                    aria-label={t('Session covers', '会话封面')}
+                  >
+                    {covers.map((cv) => {
+                      const preset = coverPresetFor(cv.presetId)
+                      const ratioOk =
+                        !preset || !cv.width || !cv.height
+                          ? true
+                          : coverRatioMatches(cv.width, cv.height, preset.width, preset.height)
+                      const active = previewCover?.id === cv.id
+                      return (
+                        <div key={cv.id} className={'coverRowWrap' + (active ? ' active' : '')}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            className="artifactRow"
+                            onClick={() => openCover(cv.id)}
+                          >
+                            {cv.previewUrl ? (
+                              <img src={cv.previewUrl} alt="" className="artifactThumb" />
+                            ) : (
+                              <span className="artifactIconBox" aria-hidden>
+                                <ImageIcon />
+                              </span>
+                            )}
+                            <span className="artifactRowMain">
+                              <span className="artifactRowTitle">
+                                {preset ? preset.name[localeKey] : cv.name}
+                              </span>
+                              <small className="artifactRowMeta">
+                                {cv.width > 0
+                                  ? `${cv.width}×${cv.height}`
+                                  : preset
+                                    ? `${preset.width}×${preset.height}`
+                                    : ''}
+                                {preset ? ` · ${preset.ratio}` : ''}
+                                {!ratioOk ? ` · ${t('Ratio differs', '比例不符')}` : ''}
+                              </small>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="coverRowRemove"
+                            aria-label={t('Remove cover', '移除封面')}
+                            onClick={() => void removeCover(cv.id)}
+                          >
+                            <Trash2 />
+                          </button>
+                        </div>
+                      )
+                    })}
+                    {!covers.length && (
+                      <div className="empty coverEmpty">
+                        <ImageIcon />
+                        <small>
+                          {t(
+                            'Upload or generate platform-sized covers (e.g. 1800×766 WeChat, 1080×1440 Xiaohongshu, 1080×1920 Douyin/TikTok).',
+                            '上传或生成适配各平台分辨率的封面（如公众号 1800×766、小红书 1080×1440、抖音 1080×1920）。'
+                          )}
+                        </small>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </aside>
           )}
         </div>
@@ -1049,6 +1315,25 @@ function ContentChatWorkspace({
                 <small>{previewArtifact.meta}</small>
               </div>
               <div className="artifactsStageActions">
+                {previewArtifact.kind === 'image' && previewArtifact.file && detail && (
+                  <div className="promoteCoverBar">
+                    <CoverPresetCombobox
+                      compact
+                      value={promotePreset}
+                      onChange={setPromotePreset}
+                      ariaLabel={t('Cover preset for promotion', '设为封面的规格')}
+                    />
+                    <button
+                      type="button"
+                      className="sm"
+                      disabled={workingCover}
+                      onClick={() => void promoteFileAsCover(previewArtifact.file!.id, promotePreset)}
+                    >
+                      <ImageIcon />
+                      {t('Set as cover', '设为封面')}
+                    </button>
+                  </div>
+                )}
                 {(previewArtifact.kind === 'markdown' ||
                   previewArtifact.kind === 'html' ||
                   previewArtifact.file?.mime === 'image/svg+xml') &&
@@ -1147,6 +1432,91 @@ function ContentChatWorkspace({
                       {t('Open in system app', '使用系统应用打开')}
                     </button>
                   )}
+                </div>
+              )}
+            </div>
+          </div>
+        </Drawer>
+      )}
+
+      {previewCover && detail && (
+        <Drawer
+          size="wide"
+          title={
+            (coverPresetFor(previewCover.presetId)?.name[localeKey] || previewCover.name) +
+            ` · ${previewCover.width > 0 ? `${previewCover.width}×${previewCover.height}` : ''}`
+          }
+          close={() => setPreviewCoverId('')}
+        >
+          <div className="artifactDrawerWrap">
+            <div className="artifactDrawerBar">
+              <div className="artifactDrawerMeta">
+                {(() => {
+                  const preset = coverPresetFor(previewCover.presetId)
+                  const matches =
+                    !preset || !previewCover.width || !previewCover.height
+                      ? true
+                      : coverRatioMatches(
+                          previewCover.width,
+                          previewCover.height,
+                          preset.width,
+                          preset.height
+                        )
+                  return (
+                    <>
+                      <span className={'pill ' + (matches ? 'ok' : 'warn')}>
+                        {preset
+                          ? `${preset.width}×${preset.height} (${preset.ratio})`
+                          : previewCover.presetId}
+                      </span>
+                      <small>
+                        {previewCover.name} · {formatArtifactSize(previewCover.size)}
+                        {!matches
+                          ? ` · ${t('Aspect ratio differs from target preset', '实际比例与目标规格不一致')}`
+                          : ''}
+                      </small>
+                    </>
+                  )
+                })()}
+              </div>
+              <div className="artifactsStageActions">
+                <button
+                  type="button"
+                  className="sm"
+                  onClick={() =>
+                    void call('content.chatOpenCover', {
+                      brand: brand(),
+                      sessionId: detail.session.id,
+                      coverId: previewCover.id
+                    })
+                  }
+                >
+                  <ExternalLink />
+                  {t('Open', '打开')}
+                </button>
+                <button
+                  type="button"
+                  className="sm ghost"
+                  onClick={() => void removeCover(previewCover.id)}
+                >
+                  <Trash2 />
+                  {t('Remove', '移除')}
+                </button>
+              </div>
+            </div>
+            <div className="artifactDrawerBody">
+              {previewCover.previewUrl ? (
+                <div className="artifactImageCanvas">
+                  <img
+                    src={previewCover.previewUrl}
+                    alt={previewCover.name}
+                    className="artifactPreviewImage"
+                  />
+                </div>
+              ) : (
+                <div className="empty artifactBinaryEmpty">
+                  <ImageIcon />
+                  <b>{previewCover.name}</b>
                 </div>
               )}
             </div>

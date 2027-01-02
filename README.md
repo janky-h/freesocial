@@ -23,6 +23,8 @@ pnpm start
 
 Use the bottom of the sidebar to switch workspaces, change the theme or select 简体中文. Before upgrading an existing installation, quit older copies and back up the application data folder, including the vault. This version upgrades the local database to schema 5.
 
+Unpackaged builds write [development trace logs](docs/FS-001/development-tracing.md) locally. Set `FREESOCIAL_TRACE=0` before launch to disable them.
+
 ## Set up your workspace
 
 | Screen | What to do |

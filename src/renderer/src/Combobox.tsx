@@ -21,8 +21,9 @@ import { channelFor } from '../../shared/channels'
 import { call, go, state, t } from './state'
 import { AccountName, DS, Model, ProfileName, Tool } from './Identity'
 import type { Account, Asset, BrowserStatus } from '../../shared/types'
-import type { ContentSessionSummary } from '../../features/content'
+import type { ContentSessionSummary, SessionCover } from '../../features/content'
 import type { AgentModelLevel, AgentModelsResult } from '../../features/setup/models'
+import { COVER_PRESETS, coverPresetFor, platformCoverPresets } from '../../shared/covers'
 import type { SessionArtifact } from './artifacts'
 
 type EngineOption =
@@ -1455,6 +1456,256 @@ export function ArtifactMultiCombobox({
                 <small>{t('No matching artifacts', '没有匹配的产物')}</small>
               </div>
             )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function CoverPresetCombobox({
+  value,
+  onChange,
+  compact = false,
+  ariaLabel
+}: {
+  value: string
+  onChange: (presetId: string) => void
+  compact?: boolean
+  ariaLabel?: string
+}) {
+  const { data } = state()
+  const locale: 'en' | 'zh-CN' = data?.locale === 'zh-CN' ? 'zh-CN' : 'en'
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listboxId = useId()
+
+  useEffect(() => {
+    if (open) searchRef.current?.focus({ preventScroll: true })
+    else setQuery('')
+  }, [open])
+
+  const selected = coverPresetFor(value)
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return COVER_PRESETS
+    return COVER_PRESETS.filter(
+      (p) =>
+        p.id.toLowerCase().includes(q) ||
+        p.name.en.toLowerCase().includes(q) ||
+        p.name['zh-CN'].toLowerCase().includes(q) ||
+        p.use.en.toLowerCase().includes(q) ||
+        p.use['zh-CN'].toLowerCase().includes(q) ||
+        `${p.width}x${p.height}`.includes(q) ||
+        p.ratio.toLowerCase().includes(q)
+    )
+  }, [query])
+
+  return (
+    <div className={'combobox' + (compact ? ' comboboxCompact' : '')} ref={rootRef}>
+      <button
+        type="button"
+        className={'comboboxTrigger' + (compact ? ' compact' : '')}
+        role="combobox"
+        aria-label={ariaLabel || t('Cover resolution preset', '封面分辨率规格')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selected ? (
+            <span className="identity">
+              <ImageIcon style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
+              <span>
+                {selected.name[locale]} · {selected.width}×{selected.height}
+              </span>
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {t('Select cover resolution…', '选择封面分辨率规格…')}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          <label className="search comboboxSearch">
+            <Search />
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('Filter platform, ratio, or resolution…', '搜索平台、比例或分辨率…')}
+              aria-label={t('Filter cover presets', '搜索封面规格')}
+            />
+          </label>
+          <div className="comboboxList">
+            {filtered.map((p) => {
+              const picked = value === p.id
+              return (
+                <button
+                  type="button"
+                  key={p.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  onClick={() => {
+                    onChange(p.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="coverPresetOptionText">
+                    <span>{p.name[locale]}</span>
+                    <small>{p.use[locale]}</small>
+                  </span>
+                  <span className="comboboxMeta">
+                    <small>
+                      {p.width}×{p.height} · {p.ratio}
+                    </small>
+                    {picked && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
+            {!filtered.length && (
+              <div className="comboboxEmpty">
+                <small>{t('No matching cover preset', '没有匹配的封面规格')}</small>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function CoverCombobox({
+  covers,
+  platform,
+  value,
+  onChange,
+  ariaLabel
+}: {
+  covers: SessionCover[]
+  platform: string
+  value: string
+  onChange: (coverId: string) => void
+  ariaLabel?: string
+}) {
+  const { data } = state()
+  const locale: 'en' | 'zh-CN' = data?.locale === 'zh-CN' ? 'zh-CN' : 'en'
+  const [open, setOpen] = useState(false)
+  const rootRef = useComboboxDismiss(open, () => setOpen(false))
+  const listboxId = useId()
+  const recommendedIds = useMemo(
+    () => new Set(platformCoverPresets(platform).map((p) => p.id)),
+    [platform]
+  )
+  const selected = covers.find((c) => c.id === value)
+  const selectedPreset = selected ? coverPresetFor(selected.presetId) : undefined
+
+  return (
+    <div className="combobox" ref={rootRef}>
+      <button
+        type="button"
+        className="comboboxTrigger"
+        role="combobox"
+        aria-label={ariaLabel || t('Platform cover', '平台封面')}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={listboxId}
+        disabled={!covers.length}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="comboboxValue">
+          {selected ? (
+            <span className="identity">
+              {selected.previewUrl ? (
+                <img src={selected.previewUrl} alt="" className="comboboxThumb" />
+              ) : (
+                <ImageIcon style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
+              )}
+              <span>
+                {selectedPreset ? selectedPreset.name[locale] : selected.name} ·{' '}
+                {selected.width > 0 ? `${selected.width}×${selected.height}` : selected.name}
+              </span>
+            </span>
+          ) : (
+            <span className="comboboxPlaceholder">
+              {covers.length
+                ? t('No cover selected', '不使用封面')
+                : t('No covers in this session yet', '当前会话暂无封面')}
+            </span>
+          )}
+        </span>
+        <ChevronDown className={'comboboxChevron' + (open ? ' open' : '')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="comboboxMenu" role="listbox" id={listboxId}>
+          <div className="comboboxList">
+            <button
+              type="button"
+              role="option"
+              className="comboboxOption"
+              aria-selected={!value}
+              onClick={() => {
+                onChange('')
+                setOpen(false)
+              }}
+            >
+              <span>{t('No cover', '不使用封面')}</span>
+              <span className="comboboxMeta">
+                {!value && <Check className="comboboxCheck" aria-hidden />}
+              </span>
+            </button>
+            {covers.map((c) => {
+              const preset = coverPresetFor(c.presetId)
+              const picked = value === c.id
+              const rec = recommendedIds.has(c.presetId)
+              return (
+                <button
+                  type="button"
+                  key={c.id}
+                  role="option"
+                  className="comboboxOption"
+                  aria-selected={picked}
+                  onClick={() => {
+                    onChange(c.id)
+                    setOpen(false)
+                  }}
+                >
+                  <span className="identity">
+                    {c.previewUrl ? (
+                      <img src={c.previewUrl} alt="" className="comboboxThumb" />
+                    ) : (
+                      <ImageIcon style={{ width: 14, height: 14, flex: 'none' }} aria-hidden />
+                    )}
+                    <span className="coverPresetOptionText">
+                      <span>{preset ? preset.name[locale] : c.name}</span>
+                      <small>{c.name}</small>
+                    </span>
+                  </span>
+                  <span className="comboboxMeta">
+                    {rec && <span className="pill ok">{t('Recommended', '推荐')}</span>}
+                    <small>
+                      {c.width > 0
+                        ? `${c.width}×${c.height}`
+                        : preset
+                          ? `${preset.width}×${preset.height}`
+                          : ''}
+                    </small>
+                    {picked && <Check className="comboboxCheck" aria-hidden />}
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}

@@ -609,11 +609,27 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   await ready()
   const previewImg = doc.querySelector<HTMLImageElement>('dialog[open] img.artifactPreviewImage')
   assert(previewImg && previewImg.src.startsWith('data:image/png;base64,'))
+  // Promote the poster directly into a platform cover slot from the preview drawer
+  await click('Set as cover')
   // Closing the preview drawer dismisses it
   q('dialog[open] button[aria-label="Close"]').click()
   await ready()
   assert.equal(doc.querySelector('dialog[open]'), null)
-  // Clicking a Markdown draft in the right Artifacts catalog opens its preview in the separate drawer
+  // Covers tab shows the saved platform cover
+  const coversTab = Array.from(doc.querySelectorAll('.artifactsTabGroup [role="tab"]')).find((el) =>
+    el.textContent?.includes('Covers')
+  ) as HTMLButtonElement
+  assert(coversTab)
+  coversTab.click()
+  await ready()
+  assert.match(q('.coversPanel').textContent!, /Portrait 3:4/)
+  // Switch back to Artifacts tab and click Markdown draft to open its preview in the separate drawer
+  const artifactsTab = Array.from(doc.querySelectorAll('.artifactsTabGroup [role="tab"]')).find((el) =>
+    el.textContent?.includes('Artifacts')
+  ) as HTMLButtonElement
+  assert(artifactsTab)
+  artifactsTab.click()
+  await ready()
   const draftRow = Array.from(doc.querySelectorAll('.artifactsCatalog [role="option"]')).find((el) =>
     el.textContent?.includes('Launch Story')
   ) as HTMLButtonElement
@@ -630,12 +646,13 @@ test('Content chat workspace manages chat-only content, attaches files into sess
   const out = readdirSync(f.dir).find((n) => n.startsWith('FreeSocial-'))
   assert(out)
   assert.match(readFileSync(join(f.dir, out, 'post.md'), 'utf8'), /Designed a poster/)
-  // Hand off to Publish Queue and verify conversation artifact multi-select combobox
+  // Hand off to Publish Queue and verify conversation artifact multi-select combobox + cover preview strip
   await click('Publish via DSphere…')
   assert.match(
     q('dialog[open] button[role="combobox"][aria-label="Content source"]').textContent!,
     /Launch Story/
   )
+  assert(doc.querySelector('dialog[open] .queueCoverStrip img.queueCoverStripThumb'))
   const artTrigger = q('dialog[open] button[role="combobox"][aria-label="Conversation artifacts"]')
   assert.match(artTrigger.textContent!, /launch-poster\.png/)
   assert.match(artTrigger.textContent!, /Launch Story/)
