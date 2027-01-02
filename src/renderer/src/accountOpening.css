@@ -1,0 +1,99 @@
+.openingPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 100%;
+  flex: none;
+  height: max-content;
+}
+.openingPanel .identity bdi {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.openingPanel .identity {
+  max-width: 100%;
+}
+.openingPreview {
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.openingPreview > .row {
+  padding: 9px 12px;
+  font-size: 12px;
+  background: var(--dsw-alias-bg-layer-1);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.openingPanel svg:not(.mark) {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.openingScreen {
+  aspect-ratio: 16/9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  gap: 10px;
+  color: var(--dsw-alias-label-secondary);
+}
+.openingScreen img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.openingTimeline {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 13px;
+}
+.openingTimeline h3 {
+  margin: 0 0 3px;
+}
+.openingTimeline .row small {
+  text-align: right;
+}
+.openingResult {
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: var(--dsw-alias-state-success-tertiary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.openingResult .row {
+  margin-bottom: 4px;
+}
+.openingPanel .openSuccess,
+.openingResult.success .row {
+  color: var(--dsw-alias-state-success-label);
+}
+.openingPanel .openFailed,
+.openingResult.failed .row {
+  color: var(--dsw-alias-state-error-primary);
+}
+.openingResult.failed {
+  background: var(--dsw-alias-state-error-tertiary);
+}
+.openingResult.attention {
+  background: var(--dsw-alias-state-warn-tertiary);
+}
+.openingResult.attention .row {
+  color: var(--dsw-alias-state-warn-label);
+}
+.openingActions {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.openingActions small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

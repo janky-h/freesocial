@@ -8,6 +8,7 @@
         "zh-CN": "领英"
       },
       "home": "https://www.linkedin.com/",
+      "accountCenter": "https://www.linkedin.com/in/me/",
       "category": "Professional",
       "identifier": "page",
       "aliases": [
@@ -28,6 +29,7 @@
         "zh-CN": "TikTok"
       },
       "home": "https://www.tiktok.com/",
+      "accountCenter": "https://www.tiktok.com/tiktokstudio",
       "category": "Video",
       "identifier": "handle",
       "aliases": [
@@ -48,6 +50,7 @@
         "zh-CN": "抖音"
       },
       "home": "https://www.douyin.com/",
+      "accountCenter": "https://www.douyin.com/user/self?from_tab_name=main",
       "category": "Video",
       "identifier": "handle",
       "aliases": [
@@ -68,6 +71,7 @@
         "zh-CN": "Facebook"
       },
       "home": "https://www.facebook.com/",
+      "accountCenter": "https://www.facebook.com/me/",
       "category": "Social",
       "identifier": "page",
       "aliases": [
@@ -89,6 +93,7 @@
         "zh-CN": "X"
       },
       "home": "https://x.com/",
+      "accountCenter": "https://x.com/i/profile",
       "category": "Social",
       "identifier": "handle",
       "aliases": [
@@ -110,6 +115,7 @@
         "zh-CN": "Instagram"
       },
       "home": "https://www.instagram.com/",
+      "accountCenter": "https://www.instagram.com/accounts/edit/",
       "category": "Social",
       "identifier": "handle",
       "aliases": [
@@ -132,6 +138,7 @@
         "zh-CN": "YouTube"
       },
       "home": "https://www.youtube.com/",
+      "accountCenter": "https://studio.youtube.com/",
       "category": "Video",
       "identifier": "channel",
       "aliases": [
@@ -153,6 +160,7 @@
         "zh-CN": "小红书"
       },
       "home": "https://www.xiaohongshu.com/",
+      "accountCenter": "https://creator.xiaohongshu.com/",
       "category": "Social",
       "identifier": "handle",
       "aliases": [
@@ -174,6 +182,7 @@
         "zh-CN": "微信公众号"
       },
       "home": "https://mp.weixin.qq.com/",
+      "accountCenter": "https://mp.weixin.qq.com/",
       "category": "Publishing",
       "identifier": "channel",
       "aliases": [
@@ -217,6 +226,7 @@
         "zh-CN": "哔哩哔哩"
       },
       "home": "https://www.bilibili.com/",
+      "accountCenter": "https://member.bilibili.com/platform/home",
       "category": "Video",
       "identifier": "channel",
       "aliases": [
@@ -238,6 +248,7 @@
         "zh-CN": "快手"
       },
       "home": "https://www.kuaishou.com/",
+      "accountCenter": "https://cp.kuaishou.com/",
       "category": "Video",
       "identifier": "handle",
       "aliases": [
@@ -258,6 +269,7 @@
         "zh-CN": "知乎"
       },
       "home": "https://www.zhihu.com/",
+      "accountCenter": "https://www.zhihu.com/creator",
       "category": "Community",
       "identifier": "handle",
       "aliases": [
@@ -337,6 +349,7 @@
         "zh-CN": "Pinterest"
       },
       "home": "https://www.pinterest.com/",
+      "accountCenter": "https://www.pinterest.com/me/",
       "category": "Social",
       "identifier": "handle",
       "aliases": [
@@ -357,6 +370,7 @@
         "zh-CN": "Reddit"
       },
       "home": "https://www.reddit.com/",
+      "accountCenter": "https://www.reddit.com/user/me/",
       "category": "Community",
       "identifier": "handle",
       "aliases": [
@@ -700,6 +714,7 @@
         "zh-CN": "Medium"
       },
       "home": "https://medium.com/",
+      "accountCenter": "https://medium.com/me/stories/public",
       "category": "Publishing",
       "identifier": "handle",
       "aliases": [
@@ -758,6 +773,7 @@
         "zh-CN": "Twitch"
       },
       "home": "https://www.twitch.tv/",
+      "accountCenter": "https://dashboard.twitch.tv/",
       "category": "Video",
       "identifier": "channel",
       "aliases": [
@@ -778,6 +794,7 @@
         "zh-CN": "Vimeo"
       },
       "home": "https://vimeo.com/",
+      "accountCenter": "https://vimeo.com/manage/videos",
       "category": "Video",
       "identifier": "channel",
       "aliases": [

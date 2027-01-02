@@ -1,3 +1,4 @@
+import { useAccountOpening } from './AccountOpening'
 import { Drawer } from './Drawer'
 import type { Account, SessionStatus } from '../../shared/types'
 import { WorkPanel } from './WorkPanel'
@@ -14,6 +15,8 @@ import {
   Link2
 } from 'lucide-react'
 import { platforms } from '../../shared/catalog'
+import { centerPreset, validCenterUrl } from '../../shared/accountCenter'
+import { AccountCenter } from './AccountCenter'
 import { channelFor } from '../../shared/channels'
 import { readRoutes } from '../../shared/sources'
 import { AccountName, DS } from './Identity'
@@ -31,7 +34,7 @@ function capabilitiesFor(a: Account) {
   if (readRoutes[a.platform]) return t('Monitor only', '仅监测')
   if (
     a.platform === 'bluesky' ||
-    (a.platform === 'mastodon' && a.handle.toLowerCase().endsWith('@mastodon.social'))
+    (a.platform === 'mastodon' && (a.handle || a.label).toLowerCase().endsWith('@mastodon.social'))
   )
     return t('Publish · Monitor', '发布 · 监测')
   return t('Manual export', '仅手动导出')
@@ -54,7 +57,7 @@ function sessionLabel(status: SessionStatus | undefined) {
   }
 }
 
-function SessionBadge({ status }: { status: SessionStatus | undefined }) {
+export function SessionBadge({ status }: { status: SessionStatus | undefined }) {
   const signedIn = status === 'signed-in'
   const warning = status === 'signed-out' || status === 'offline' || status === 'mismatch'
   const hint =
@@ -79,10 +82,20 @@ function SessionBadge({ status }: { status: SessionStatus | undefined }) {
   )
 }
 
-function OpenAccount({ account }: { account: Account }) {
-  const { instance, id, workId } = account
+function OpenAccount({
+  account,
+  center = false,
+  open
+}: {
+  account: Account
+  center?: boolean
+  open: (account: Account, center: boolean) => void
+}) {
+  const { instance, workId } = account
   if (!instance) return null
-  const label = t('Open in DSphere Browser', '在 DSphere 浏览器中打开')
+  const label = center
+    ? t('Open account page in DSphere', '在 DSphere 中打开账号主页')
+    : t('Open in DSphere Browser', '在 DSphere 浏览器中打开')
   const hint = account.pending
     ? t('Resolve the pending Work Portal sync first.', '请先处理待核查的工作门户同步。')
     : workId
@@ -97,92 +110,24 @@ function OpenAccount({ account }: { account: Account }) {
       disabled={!!account.pending}
       onClick={(event) => {
         event.stopPropagation()
-        void run(async () => {
-          try {
-            const status = await call('account.open', {
-              brand: brand(),
-              id,
-              instance,
-              workId: workId ?? null
-            })
-            // Page creation is independent of sign-in. Refresh from the browser's evidence.
-            if (status !== 'limit') {
-              void call('account.verifySession', { brand: brand(), id })
-                .then(() => refresh())
-                .catch(() => {})
-            }
-            const messages = {
-              managed: t(
-                'Account tab opened in DSphere Browser. Check sign-in there.',
-                '已在 DSphere 浏览器中打开账号页面，请在浏览器中确认登录状态。'
-              ),
-              local: t(
-                'Platform opened in the default DSphere session. Check the active account.',
-                '已在 DSphere 默认会话中打开平台，请确认当前登录的账号。'
-              ),
-              offline: t(
-                'The bound DSphere Browser is offline. Connect that instance or update the binding.',
-                '绑定的 DSphere 浏览器离线，请连接该实例或更新绑定。'
-              ),
-              limit: t(
-                'Your DSphere plan has reached its open account limit.',
-                '已达到 DSphere 套餐允许同时打开的账号数量上限。'
-              ),
-              review: t(
-                'Review the account request in DSphere Browser.',
-                '请在 DSphere 浏览器中确认账号打开请求。'
-              ),
-              'signing-in': t(
-                'Account tab opened. Sign-in is in progress in DSphere Browser.',
-                '账号页面已打开，DSphere 浏览器正在登录。'
-              ),
-              'account-details': t(
-                'Complete the extra sign-in fields in DSphere’s side panel under Account Details.',
-                '请在 DSphere 侧边栏的“账号详情”中补充登录所需的字段。'
-              ),
-              'sign-in': t(
-                'Account tab opened. Complete sign-in in DSphere Browser.',
-                '账号页面已打开，请在 DSphere 浏览器中完成登录。'
-              ),
-              unconfirmed: t(
-                'Could not confirm the tab opened. Check DSphere Browser before trying again.',
-                '无法确认页面是否已打开，请先检查 DSphere 浏览器再重试。'
-              )
-            }
-            notify(messages[status], ['offline', 'limit', 'unconfirmed'].includes(status))
-          } catch (error) {
-            if (error instanceof Error && error.message === 'denied')
-              return notify(
-                t(
-                  'Check this account’s Work Portal link and open permission.',
-                  '请检查该账号的工作门户关联和打开权限。'
-                ),
-                true
-              )
-            if (error instanceof Error && error.message === 'connection')
-              return notify(
-                t(
-                  'Connection interrupted. Check DSphere Browser before trying again.',
-                  '连接中断，请先检查 DSphere 浏览器再重试。'
-                ),
-                true
-              )
-            throw error
-          }
-        })
+        open(account, center)
       }}
     >
       <DS />
-      {t('Open', '打开')}
+      {center ? t('Open in DSphere', '在 DSphere 中打开') : t('Open', '打开')}
     </button>
   )
 }
 
 export function Accounts() {
+  const opening = useAccountOpening(sessionLabel)
   const data = state((s) => s.data!)
   const [editing, show] = useState<Account | 'new' | null>(null)
   const [binding, setBinding] = useState<Account | null>(null)
   const [sync, setSync] = useState(false)
+  const centerId = state((s) => s.accountCenterId)
+  const setCenterId = (accountCenterId: string) => state.setState({ accountCenterId })
+  const selectedAccount = data.accounts.find((a) => a.id === centerId)
 
   // Reading the session catalogue never opens a tab or runs a monitor.
   useEffect(() => {
@@ -218,26 +163,7 @@ export function Accounts() {
   return (
     <section className="view">
       <div className="viewInner">
-        <div className="heading">
-          <div>
-            <h1>{t('Accounts', '账号管理')}</h1>
-            <small>
-              {data.accounts.length}{' '}
-              {t(
-                'accounts · Bind directly to DSphere Browser or sync via Work Portal',
-                '个账号 · 支持直接绑定 DSphere 浏览器或通过工作门户同步'
-              )}
-            </small>
-          </div>
-          <button onClick={() => setSync(true)}>
-            <ArrowRightLeft />
-            {t('Work Portal', '工作门户')}
-          </button>
-          <button className="primary" onClick={() => show('new')}>
-            <Plus />
-            {t('Add account', '添加账号')}
-          </button>
-        </div>
+        {opening.panel}
         {sync && (
           <Drawer title={t('Work Portal', '工作门户')} close={() => setSync(false)} size="wide">
             <WorkPanel />
@@ -259,136 +185,42 @@ export function Accounts() {
           />
         )}
         {binding && <BindBrowserDrawer account={binding} close={() => setBinding(null)} />}
-        {data.accounts.length > 0 ? (
-          <div className="tableCard accountsTable">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('Account', '账号')}</th>
-                  <th>{t('DSphere Binding', 'DSphere 绑定')}</th>
-                  <th>{t('Capabilities', '支持能力')}</th>
-                  <th className="accountRightCol">{t('Session', '会话状态')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.accounts.map((a) => {
-                  const platform = platforms.find((p) => p.id === a.platform)
-                  const platformLabel = platform ? platform.name[data.locale] : a.platform
-                  const showHandle = !!a.handle && a.handle !== a.label
-                  const canBind = !a.workId && !a.browserInstance
-                  const canVerify = !!a.instance && !a.pending
-                  return (
-                    <tr
-                      key={a.id}
-                      className={'accountRow' + (a.pending ? '' : ' clickable')}
-                      role={a.pending ? undefined : 'button'}
-                      tabIndex={a.pending ? undefined : 0}
-                      onClick={() => {
-                        if (!a.pending) show(a)
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget || a.pending) return
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          show(a)
-                        }
-                      }}
-                    >
-                      <td>
-                        <div className="accountPrimaryCell">
-                          <AccountName account={a} />
-                          <small className="accountSub">
-                            {platformLabel}
-                            {showHandle ? ` · ${a.handle}` : ''}
-                          </small>
-                        </div>
-                      </td>
-                      <td className="nowrapCell">
-                        <small>
-                          {a.pending
-                            ? t('Check pending push', '待核查')
-                            : a.workId
-                              ? t('Linked · Work Portal', '已关联 · 工作门户')
-                              : a.browserInstance
-                                ? t('Bound · DSphere Browser', '已绑定 · DSphere 浏览器')
-                                : t('Not bound', '未绑定')}
-                        </small>
-                      </td>
-                      <td className="nowrapCell">
-                        <small>{capabilitiesFor(a)}</small>
-                      </td>
-                      <td className="accountRightCol">
-                        <div className="accountRight">
-                          <SessionBadge status={a.sessionStatus} />
-                          <div className="accountHoverActions">
-                            {canBind && (
-                              <button
-                                type="button"
-                                className="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  setBinding(a)
-                                }}
-                              >
-                                <Link2 />
-                                {t('Bind DSphere', '绑定浏览器')}
-                              </button>
-                            )}
-                            {!canBind && canVerify && (
-                              <button
-                                type="button"
-                                className="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  void run(async () => {
-                                    const res = await call('account.verifySession', {
-                                      brand: brand(),
-                                      id: a.id
-                                    })
-                                    await refresh()
-                                    notify(
-                                      t('DSphere session · ', 'DSphere 会话 · ') +
-                                        sessionLabel(res.status)
-                                    )
-                                  })
-                                }}
-                              >
-                                <ShieldCheck />
-                                {t('Verify', '核验')}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="sm"
-                              disabled={!!a.pending}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                show(a)
-                              }}
-                            >
-                              <Pencil />
-                              {t('Edit', '编辑')}
-                            </button>
-                          </div>
-                          <OpenAccount account={a} />
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+        {selectedAccount ? (
+          <AccountCenter
+            key={JSON.stringify([
+              selectedAccount.id,
+              selectedAccount.instance,
+              selectedAccount.workId,
+              selectedAccount.centerUrl
+            ])}
+            account={selectedAccount}
+            back={() => setCenterId('')}
+            edit={() => show(selectedAccount)}
+            session={<SessionBadge status={selectedAccount.sessionStatus} />}
+            open={
+              selectedAccount.instance ? (
+                <OpenAccount open={opening.start} account={selectedAccount} center />
+              ) : (
+                <button className="primary" onClick={() => setBinding(selectedAccount)}>
+                  <Link2 />
+                  {t('Bind DSphere', '绑定浏览器')}
+                </button>
+              )
+            }
+          />
         ) : (
-          <div className="empty">
-            <h2>{t('No accounts yet', '暂无账号')}</h2>
-            <p>
-              {t(
-                'Add an account and bind it to DSphere Browser, or import from Work Portal.',
-                '添加账号并绑定到 DSphere 浏览器，或从工作门户导入。'
-              )}
-            </p>
-            <div className="row">
+          <>
+            <div className="heading">
+              <div>
+                <h1>{t('Accounts', '账号管理')}</h1>
+                <small>
+                  {data.accounts.length}{' '}
+                  {t(
+                    'accounts · Bind directly to DSphere Browser or sync via Work Portal',
+                    '个账号 · 支持直接绑定 DSphere 浏览器或通过工作门户同步'
+                  )}
+                </small>
+              </div>
               <button onClick={() => setSync(true)}>
                 <ArrowRightLeft />
                 {t('Work Portal', '工作门户')}
@@ -398,7 +230,148 @@ export function Accounts() {
                 {t('Add account', '添加账号')}
               </button>
             </div>
-          </div>
+            {data.accounts.length > 0 ? (
+              <div className="tableCard accountsTable">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Account', '账号')}</th>
+                      <th>{t('DSphere Binding', 'DSphere 绑定')}</th>
+                      <th>{t('Capabilities', '支持能力')}</th>
+                      <th className="accountRightCol">{t('Session', '会话状态')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.accounts.map((a) => {
+                      const platform = platforms.find((p) => p.id === a.platform)
+                      const platformLabel = platform ? platform.name[data.locale] : a.platform
+                      const canBind = !a.workId && !a.browserInstance
+                      const canVerify = !!a.instance && !a.pending
+                      return (
+                        <tr
+                          key={a.id}
+                          className={'accountRow' + (a.pending ? '' : ' clickable')}
+                          title={t('Account Center', '账号中心')}
+                          role={a.pending ? undefined : 'button'}
+                          tabIndex={a.pending ? undefined : 0}
+                          onClick={() => {
+                            if (!a.pending) setCenterId(a.id)
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget || a.pending) return
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault()
+                              setCenterId(a.id)
+                            }
+                          }}
+                        >
+                          <td>
+                            <div className="accountPrimaryCell">
+                              <div className="accountCenterLink">
+                                <AccountName account={a} />
+                                {!a.pending && <ChevronRight aria-hidden />}
+                              </div>
+                              <small className="accountSub">{platformLabel}</small>
+                            </div>
+                          </td>
+                          <td className="nowrapCell">
+                            <small>
+                              {a.pending
+                                ? t('Check pending push', '待核查')
+                                : a.workId
+                                  ? t('Linked · Work Portal', '已关联 · 工作门户')
+                                  : a.browserInstance
+                                    ? t('Bound · DSphere Browser', '已绑定 · DSphere 浏览器')
+                                    : t('Not bound', '未绑定')}
+                            </small>
+                          </td>
+                          <td className="nowrapCell">
+                            <small>{capabilitiesFor(a)}</small>
+                          </td>
+                          <td className="accountRightCol">
+                            <div className="accountRight">
+                              <SessionBadge status={a.sessionStatus} />
+                              <div className="accountHoverActions">
+                                {canBind && (
+                                  <button
+                                    type="button"
+                                    className="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      setBinding(a)
+                                    }}
+                                  >
+                                    <Link2 />
+                                    {t('Bind DSphere', '绑定浏览器')}
+                                  </button>
+                                )}
+                                {!canBind && canVerify && (
+                                  <button
+                                    type="button"
+                                    className="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void run(async () => {
+                                        const res = await call('account.verifySession', {
+                                          brand: brand(),
+                                          id: a.id
+                                        })
+                                        await refresh()
+                                        notify(
+                                          t('DSphere session · ', 'DSphere 会话 · ') +
+                                            sessionLabel(res.status)
+                                        )
+                                      })
+                                    }}
+                                  >
+                                    <ShieldCheck />
+                                    {t('Verify', '核验')}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="sm"
+                                  disabled={!!a.pending}
+                                  onClick={(e) => {
+                                    e.stopPropagation()
+                                    show(a)
+                                  }}
+                                >
+                                  <Pencil />
+                                  {t('Edit', '编辑')}
+                                </button>
+                              </div>
+                              <OpenAccount open={opening.start} account={a} />
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="empty">
+                <h2>{t('No accounts yet', '暂无账号')}</h2>
+                <p>
+                  {t(
+                    'Add an account and bind it to DSphere Browser, or import from Work Portal.',
+                    '添加账号并绑定到 DSphere 浏览器，或从工作门户导入。'
+                  )}
+                </p>
+                <div className="row">
+                  <button onClick={() => setSync(true)}>
+                    <ArrowRightLeft />
+                    {t('Work Portal', '工作门户')}
+                  </button>
+                  <button className="primary" onClick={() => show('new')}>
+                    <Plus />
+                    {t('Add account', '添加账号')}
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </section>
@@ -460,7 +433,6 @@ function BindBrowserDrawer({ account, close }: { account: Account; close: () => 
     >
       <div className="form">
         <AccountName account={account} />
-        <AccountName account={account} handle />
         <small>
           {t(
             'Choose the DSphere Browser instance signed in to this account. No passwords or cookies are read by FreeSocial.',
@@ -500,7 +472,7 @@ function AccountDrawer({
     [query, filter] = useState(''),
     [selected, select] = useState(account?.platform || ''),
     [label, name] = useState(account?.label || ''),
-    [handle, identify] = useState(account?.handle || '')
+    [centerUrl, setCenterUrl] = useState(account?.centerUrl ?? centerPreset(account?.platform || ''))
   const results = platforms.filter((p) =>
     [p.name.en, p.name['zh-CN'], ...p.aliases, p.home]
       .join(' ')
@@ -513,24 +485,22 @@ function AccountDrawer({
       )
   )
   const platform = platforms.find((p) => p.id === selected)
-  const hint =
-    platform?.identifier === 'federated'
-      ? '@creator@server.example'
-      : platform?.identifier === 'page'
-        ? t('Profile or page ID', '个人主页或专页 ID')
-        : platform?.identifier === 'channel'
-          ? t('Channel name or ID', '频道名称或 ID')
-          : t('Username or public ID', '用户名或公开号')
+  const preset = centerPreset(selected)
+  const validUrl = validCenterUrl(selected, centerUrl.trim())
   function submit() {
     if (!platform) return
     run(async () => {
-      const fields = { brand: brand(), platform: platform.id, label, handle }
+      const fields = { brand: brand(), platform: platform.id, label, centerUrl: centerUrl.trim() }
       if (account) {
         try {
           await call('account.update', {
             ...fields,
             id: account.id,
-            before: { label: account.label, handle: account.handle }
+            before: {
+              label: account.label,
+              handle: account.handle,
+              centerUrl: account.centerUrl ?? null
+            }
           })
         } catch (e) {
           if (e instanceof Error && e.message === 'denied')
@@ -559,7 +529,10 @@ function AccountDrawer({
       notify(t('Account saved locally', '账号已在本地保存'))
     })
   }
-  const unchanged = account && account.label === label.trim() && account.handle === handle.trim()
+  const unchanged =
+    account &&
+    account.label === label.trim() &&
+    (account.centerUrl ?? preset) === (centerUrl.trim() || preset)
   return (
     <Drawer
       title={account ? t('Edit account', '编辑账号') : t('Add account', '添加账号')}
@@ -569,7 +542,7 @@ function AccountDrawer({
           form="accountForm"
           type="submit"
           className="primary"
-          disabled={picker || !platform || !label.trim() || !handle.trim() || unchanged}
+          disabled={picker || !platform || !label.trim() || !validUrl || unchanged}
         >
           <Check />
           {account ? t('Save changes', '保存更改') : t('Save account', '保存账号')}
@@ -599,7 +572,7 @@ function AccountDrawer({
                 aria-pressed={selected === p.id}
                 onClick={() => {
                   select(p.id)
-                  if (p.id !== selected) identify('')
+                  if (p.id !== selected) setCenterUrl(centerPreset(p.id))
                   picking(false)
                 }}
               >
@@ -654,15 +627,29 @@ function AccountDrawer({
               />
             </label>
             <label>
-              {hint}
+              {t('Account Center URL', '账号中心网址')}
               <input
-                required
-                placeholder={hint}
-                value={handle}
-                onChange={(e) => identify(e.target.value)}
-                maxLength={120}
+                type="url"
+                value={centerUrl}
+                placeholder={preset || t('Optional profile URL', '可选的账号主页网址')}
+                onChange={(e) => setCenterUrl(e.target.value)}
+                aria-invalid={!validUrl}
+                maxLength={1024}
               />
+              {!validUrl && (
+                <small className="alert">
+                  {t(
+                    'Use a secure profile URL on this platform without sign-in or tracking parameters.',
+                    '请使用该平台的 HTTPS 主页网址，移除登录和跟踪参数。'
+                  )}
+                </small>
+              )}
             </label>
+            {centerUrl !== preset && (
+              <button type="button" className="sm ghost" onClick={() => setCenterUrl(preset)}>
+                {t('Restore platform default', '恢复平台默认网址')}
+              </button>
+            )}
             {account && onBindBrowser && (
               <div className="formSection">
                 <div className="row">

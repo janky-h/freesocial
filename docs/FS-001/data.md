@@ -11,7 +11,8 @@
 | Post metrics | Visible post or creator dashboard in DSphere | Append-only samples with platform label, time window, typed unit, numeric value or missing reason |
 | Comments, replies and permitted inbox items | DSphere collection wizard | Stable scoped identity, parent, permitted text, observed edits, source time and local read state |
 | Work Portal account administration | DSphere's dedicated account MCP methods, scoped to the selected Work organization | Non-secret mapping, allowed fields, merge baseline, conflict state and verification receipt |
-| Manual account setup | Operator-entered label and public identifier plus bundled directory defaults | Local account ID, brand, platform ID, original and normalized identifier, origin, revision and verification state |
+| Manual account setup | Operator-entered name and optional platform page override | Local account ID, brand, platform ID, saved legacy identifier if present, normalized key, page override and verification state |
+| Account Center profile | Visible Douyin self-profile in the selected DSphere session | Account, binding, page URL, source, revision, read time, profile name when available, public ID, displayed counts or null, review state |
 | Logo preferences | Packaged assets or locally assigned profile marks | Versioned asset reference or sanitized image bytes per profile, retained for historical displays |
 | Local work | Operator input, eligible creative providers and runtime decisions | Drafts, generated assets, media chunks, preferences, approvals, schedules, alerts and job history |
 

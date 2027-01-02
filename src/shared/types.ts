@@ -7,6 +7,7 @@ export type Account = {
   platform: string
   label: string
   handle: string
+  centerUrl?: string | null
   workId?: string
   instance?: string
   application?: string
@@ -98,7 +99,31 @@ export type Code =
   | 'timeout'
   | 'canceled'
   | 'unexpected'
+export type OpenProgress =
+  | {
+      stage:
+        | 'queued'
+        | 'detect'
+        | 'launch'
+        | 'access'
+        | 'open'
+        | 'confirm'
+        | 'preview'
+        | 'preview-unavailable'
+        | 'verify'
+    }
+  | { stage: 'verified'; status: SessionStatus }
+  | { stage: 'frame'; jpeg: string; at: number }
+export type AccountOpenEvent = {
+  type: 'account-open'
+  brand: string
+  account: string
+  requestId: string
+  jobId: string
+  progress: OpenProgress
+}
 export type Event =
+  | AccountOpenEvent
   | { type: 'changed'; brand: string }
   | { type: 'jobs'; jobs: ActiveJob[] }
   | { type: 'menu'; command: 'new' | 'save' | 'export' | 'close' | 'review' | 'locale' }

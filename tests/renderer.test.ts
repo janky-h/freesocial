@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { JSDOM } from 'jsdom'
 import { setTimeout as delay } from 'node:timers/promises'
 import { doc as draftFixture, fixture } from './support'
+import { checkDashboardIdentity } from './dashboard-identity'
 import { saveInventory } from '../src/features/setup/inventory'
 import type { Output, Reply } from '../src/shared/api'
 async function desktop(
@@ -153,7 +154,11 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   q('.platformPicker button').click()
   await ready()
   await enter('form.form input[maxlength="80"]', '海边日记')
-  await enter('form.form input[maxlength="120"]', 'sample-id')
+  assert.equal(doc.querySelector('form.form input[maxlength="120"]'), null)
+  assert.equal(
+    (q('form.form input[type="url"]') as HTMLInputElement).value,
+    'https://creator.xiaohongshu.com/'
+  )
   await click('Save account')
   assert(!doc.querySelector('dialog'))
   await click('Edit')
@@ -193,7 +198,9 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
           sessions: [
             {
               session: { kind: 'default' },
-              sites: [{ site: 'xiaohongshu.com', state: 'signed-in', observedAccountLabel: 'sample-id' }]
+              sites: [
+                { site: 'xiaohongshu.com', state: 'signed-in', observedAccountLabel: '海边日记 2' }
+              ]
             }
           ]
         }
@@ -203,8 +210,20 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   q('.accountRow button[aria-label="Open in DSphere Browser"]').click()
   await ready()
   assert.deepEqual(actions, ['page.open', 'agent.work.finish', 'browser.sessions.list'])
+  assert.match(q('dialog[open] .openingResult').textContent!, /Tab opened/)
+  assert.match(q('.openingTimeline').textContent!, /Signed in/)
+  assert.match(q('.openingScreen').textContent!, /No preview/)
+  await click('Done')
   assert.equal(doc.querySelector('dialog[open]'), null)
   assert.match(q('.accountStatus').textContent!, /Signed in/)
+  q('.accountRow').click()
+  await ready()
+  assert.equal(q('.viewInner h1').textContent, 'Account Center')
+  assert.match(q('.centerAddress').textContent!, /creator\.xiaohongshu\.com/)
+  assert.deepEqual(actions, ['page.open', 'agent.work.finish', 'browser.sessions.list'])
+  q('.viewInner button').click()
+  await ready()
+  assert(q('.accountRow'))
 
   await click('Trends')
   await click('Watch trends')
@@ -234,7 +253,7 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   await click('Work Portal')
   await click('Read Work accounts')
   await click('Import')
-  await enter('.work input[maxlength="120"]', 'notes@mastodon.social')
+  assert.equal(doc.querySelector('.work input[maxlength="120"]'), null)
   await click('Import name and remark')
   assert.equal((await f.call('workspace.list', {})).accounts.length, 2)
   assert(doc.body.textContent?.includes('Linked'))
@@ -767,4 +786,43 @@ test('Operations Dashboard renders overall account status overview and per-accou
   assert.match(doc.querySelector('.dashAccountGrid')!.textContent!, /Studio Douyin/)
   // Unsampled accounts must display '—' rather than invented zeros
   assert.match(accountCards[0].querySelector('.dashAccountNum')!.textContent!, /^—$/)
+})
+
+test('Dashboard shows a reviewed profile before the first monitor and links to the correct account', async (t) => {
+  const { q, doc, ready, click } = await desktop(t, async (f) => {
+    const brand = (await f.call('workspace.create', { name: 'Profiles' })).active
+    const { id } = await f.call('account.add', { brand, platform: 'douyin', label: 'Harbor' })
+    await f.call('account.bindBrowser', { brand, id, instance: 'desk' })
+    const details = {
+      name: 'Sample studio',
+      publicId: 'sample_studio',
+      followers: '3.2万',
+      following: '0',
+      likes: null,
+      posts: '8'
+    }
+    f.app.state.db
+      .prepare(
+        `INSERT INTO account_profiles(brand,id,sample,instance,work_id,source,url,revision,observed_at,details,accepted)
+      VALUES(?,?,'profile','desk','','dsphere-agent','https://www.douyin.com/user/self?from_tab_name=main','r1',?,?,1)`
+      )
+      .run(brand, id, Date.now(), JSON.stringify(details))
+  })
+  const row = q('.dashSavedProfile')
+  await t.test('one logo identifies the entire saved profile', () => checkDashboardIdentity(row, 'en'))
+  assert.deepEqual(
+    Array.from(row.querySelectorAll('strong'), (element) => element.textContent),
+    ['3.2万', '0', '—', '8']
+  )
+  assert(row.querySelector('time'))
+  assert.equal(doc.querySelector('.dashHeroStat'), null)
+  assert.equal(doc.querySelector('.dashAccountCard'), null)
+  row.click()
+  await ready()
+  assert.match(q('.centerPanel').textContent!, /Harbor/)
+  assert.match(q('.profileTotals').textContent!, /3.2万/)
+  await click('Dashboard')
+  await click('简体中文')
+  assert.match(q('.dashSavedProfile').textContent!, /粉丝/)
+  checkDashboardIdentity(q('.dashSavedProfile'), 'zh-CN')
 })

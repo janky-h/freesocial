@@ -22,7 +22,13 @@ import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { openDb, pref, Issue } from './runtime/core/storage'
 import { Runtime } from './runtime/core/dispatch'
 import { Scheduler } from './runtime/core/scheduler'
-import { detect, launchBrowser, workRequest, browserSession } from '../features/setup/connector'
+import {
+  detect,
+  launchBrowser,
+  workRequest,
+  browserSession,
+  closeConnector
+} from '../features/setup/connector'
 import type { Event } from '../shared/types'
 const here = fileURLToPath(new URL('.', import.meta.url))
 const appIconPath = join(here, '../../build/icon.png')
@@ -165,6 +171,7 @@ app
     const stopDiagnostics = startDiagnostics(dir, app.isPackaged, __BUILD__)
     app.once('quit', () => {
       traceEvent('app.quit')
+      void closeConnector()
       stopDiagnostics()
     })
     mkdirSync(join(dir, 'vault'), { recursive: true, mode: 0o700 })
@@ -200,6 +207,7 @@ app
           site: siteFor,
           work: workRequest,
           session: browserSession,
+          accountOpenProgress: send,
           agentPaths,
           planAgent: (...args) => traceSpan('agent.run', () => runAgent(...args)),
           approve: async (a) => {

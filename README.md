@@ -29,7 +29,7 @@ Unpackaged builds write [development trace logs](docs/FS-001/development-tracing
 
 | Screen | What to do |
 |---|---|
-| [Accounts](docs/FS-001/desktop/0.6/accounts.png) | Choose **Add account**, search the [platform directory](docs/FS-001/platforms.json), and save the display name and public handle. Use **Bind DSphere** and **Verify** to check the right browser session. |
+| [Accounts](docs/FS-001/desktop/0.6/accounts.png) | Choose **Add account**, search the [platform directory](docs/FS-001/platforms.json), and enter the account name. Use **Bind DSphere** and **Verify** to check the browser session. Choose **Open** to see progress, a live DSphere tab preview through sign-in verification when available, and the result. Select the row to open **Account Center**. On Douyin, choose **Read profile** and review the totals before saving. |
 | [Work Portal](docs/FS-001/desktop/0.6/sync.png) | In **Accounts**, open **Work Portal → Read Work accounts**. Import selected accounts or compare a linked record before pulling or pushing changes. A push changes the remote record. |
 | [Local agents](docs/FS-001/desktop/0.6/agents.png) | Open **Agents & models**. The startup scan lists detected agents first. Select a row for version, installation and connection details. See [agent compatibility](docs/FS-001/FS-001-T10.md). |
 | [LLM providers](docs/FS-001/desktop/0.6/providers.png) | Switch tabs to configure a [provider](docs/FS-001/providers.json) or edit a saved profile. Leave the key blank to reuse it for the same destination. For a local server, choose **Custom endpoint** and enter its loopback URL. |

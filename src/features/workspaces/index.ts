@@ -4,7 +4,8 @@ import { z } from 'zod'
 import { id, operation, scope, type Context } from '../../main/runtime/core/operation'
 import { setPref, pref, requireThat, transaction } from '../../main/runtime/core/storage'
 import { drafts } from '../studio'
-import { platforms } from '../../shared/catalog'
+import { accountKey } from './accountIdentity'
+import { centerPreset, validCenterUrl } from '../../shared/accountCenter'
 import type { Account, AutomationBinding, Snapshot } from '../../shared/types'
 function readBinding(db: Context['db'], brand: string): AutomationBinding | null {
   if (!brand) return null
@@ -28,8 +29,9 @@ function readBinding(db: Context['db'], brand: string): AutomationBinding | null
 export function listAccounts(db: Context['db'], active: string) {
   return db
     .prepare(
-      `SELECT a.id,a.platform,a.label,a.handle,w.accountId workId,w.appId application,coalesce(w.instance,b.instance) instance,w.local remark,w.pending,b.instance browserInstance,coalesce(s.status,'unchecked') sessionStatus,s.verified_at verifiedAt
+      `SELECT a.id,a.platform,a.label,a.handle,p.url centerUrl,w.accountId workId,w.appId application,coalesce(w.instance,b.instance) instance,w.local remark,w.pending,b.instance browserInstance,coalesce(s.status,'unchecked') sessionStatus,s.verified_at verifiedAt
          FROM accounts a
+         LEFT JOIN account_pages p ON p.id=a.id AND p.brand=a.brand
          LEFT JOIN work_links w ON w.id=a.id AND w.brand=a.brand
          LEFT JOIN browser_bindings b ON b.id=a.id AND b.brand=a.brand
          LEFT JOIN account_sessions s ON s.id=a.id AND s.brand=a.brand
@@ -66,14 +68,21 @@ const accountFields = {
   ...scope,
   platform: z.string(),
   label,
-  handle: z.string().trim().min(1).max(120)
+  handle: z.string().trim().min(1).max(120).optional(),
+  centerUrl: z.string().trim().max(1024).optional()
 }
-function publicId(platform: string, handle: string) {
-  const p = platforms.find((p) => p.id === platform)
-  const canonical = handle.normalize('NFKC').replace(/^@/, '').trim().toLowerCase()
-  requireThat(p && canonical && !/[\p{Cc}\/\\]/u.test(canonical))
-  if (p.identifier === 'federated') requireThat(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(canonical))
-  return canonical
+function saveCenter(c: Context, brand: string, id: string, platform: string, value?: string) {
+  if (value === undefined) return
+  requireThat(validCenterUrl(platform, value))
+  if (!value || value === centerPreset(platform)) {
+    c.db.prepare('DELETE FROM account_pages WHERE brand=? AND id=?').run(brand, id)
+  } else {
+    c.db
+      .prepare(
+        'INSERT INTO account_pages(brand,id,url) VALUES(?,?,?) ON CONFLICT(brand,id) DO UPDATE SET url=excluded.url'
+      )
+      .run(brand, id, value)
+  }
 }
 export const workspaces = {
   'workspace.list': operation(z.strictObject({}), snapshot),
@@ -144,19 +153,26 @@ export const workspaces = {
     z.strictObject({
       ...accountFields,
       id,
-      before: z.strictObject({ label: z.string(), handle: z.string() })
+      before: z.strictObject({
+        label: z.string(),
+        handle: z.string(),
+        centerUrl: z.string().nullable().optional()
+      })
     }),
     (c, a) => {
       requireThat(c.active === a.brand, 'forbidden')
-      const canonical = publicId(a.platform, a.handle)
       transaction(c.db, () => {
         const old = c.db
           .prepare(
-            'SELECT a.platform,a.label,a.handle,w.pending FROM accounts a LEFT JOIN work_links w ON w.brand=a.brand AND w.id=a.id WHERE a.brand=? AND a.id=?'
+            'SELECT a.platform,a.label,a.handle,p.url centerUrl,w.pending FROM accounts a LEFT JOIN account_pages p ON p.id=a.id AND p.brand=a.brand LEFT JOIN work_links w ON w.brand=a.brand AND w.id=a.id WHERE a.brand=? AND a.id=?'
           )
           .get(a.brand, a.id)
         requireThat(old && old.platform === a.platform, 'forbidden')
         requireThat(old.label === a.before.label && old.handle === a.before.handle, 'stale')
+        if (a.centerUrl !== undefined)
+          requireThat((a.before.centerUrl ?? null) === old.centerUrl, 'stale')
+        const handle = a.handle ?? a.before.handle
+        const canonical = accountKey(a.platform, a.label, handle)
         requireThat(
           !old.pending &&
             !c.db.prepare('SELECT 1 FROM work_creations WHERE brand=? AND id=?').get(a.brand, a.id),
@@ -170,12 +186,17 @@ export const workspaces = {
             .get(a.brand, a.id),
           'denied'
         )
-        requireThat(
-          c.db
-            .prepare('UPDATE OR IGNORE accounts SET label=?,handle=?,canonical=? WHERE brand=? AND id=?')
-            .run(a.label, a.handle, canonical, a.brand, a.id).changes,
-          'duplicate'
-        )
+        // A page preference is independent of the signed-in identity.
+        if (old.label !== a.label || old.handle !== handle)
+          requireThat(
+            c.db
+              .prepare(
+                'UPDATE OR IGNORE accounts SET label=?,handle=?,canonical=? WHERE brand=? AND id=?'
+              )
+              .run(a.label, handle, canonical, a.brand, a.id).changes,
+            'duplicate'
+          )
+        saveCenter(c, a.brand, a.id, a.platform, a.centerUrl)
       })
       c.changed()
       return a.id
@@ -183,15 +204,19 @@ export const workspaces = {
   ),
   'account.add': operation(z.strictObject(accountFields), (c, a) => {
     requireThat(c.active === a.brand, 'forbidden')
-    const key = randomUUID(),
-      canonical = publicId(a.platform, a.handle)
-    requireThat(
-      c.db
-        .prepare('INSERT OR IGNORE INTO accounts VALUES(?,?,?,?,?,?)')
-        .run(key, a.brand, a.platform, a.label, a.handle, canonical).changes,
-      'duplicate'
-    )
+    const key = randomUUID()
+    const canonical = accountKey(a.platform, a.label, a.handle)
+    const handle = a.handle ?? ''
+    transaction(c.db, () => {
+      requireThat(
+        c.db
+          .prepare('INSERT OR IGNORE INTO accounts VALUES(?,?,?,?,?,?)')
+          .run(key, a.brand, a.platform, a.label, handle, canonical).changes,
+        'duplicate'
+      )
+      saveCenter(c, a.brand, key, a.platform, a.centerUrl)
+    })
     c.changed()
-    return { id: key, platform: a.platform, label: a.label, handle: a.handle }
+    return { id: key, platform: a.platform, label: a.label, handle }
   })
 }

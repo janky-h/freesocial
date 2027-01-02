@@ -37,7 +37,7 @@ export const target = z.object({
   navigationUrl: z.string().optional(),
   capabilities: z.array(z.string()).optional()
 })
-const view = z.object({
+export const view = z.object({
   semanticText: z.string().optional(),
   pageContextId: z.string().min(1),
   revision: z.string().min(1),

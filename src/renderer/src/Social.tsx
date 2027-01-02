@@ -42,7 +42,7 @@ export const accountAutomated = (a: Account) =>
   !a.pending &&
   ((!!channelFor(a.platform) && !channelFor(a.platform)?.manual) ||
     a.platform === 'bluesky' ||
-    (a.platform === 'mastodon' && a.handle.toLowerCase().endsWith('@mastodon.social')))
+    (a.platform === 'mastodon' && (a.handle || a.label).toLowerCase().endsWith('@mastodon.social')))
 
 export const accountMonitorable = (a: Account) =>
   accountAutomated(a) || (!!a.instance && !a.pending && !!readRoutes[a.platform])
@@ -483,7 +483,9 @@ function WatchForm({
     if (kind === 'account') {
       if (ch?.feed) return ch.feed
       return (
-        route(a) + (ch?.profile || readRoutes[a.platform]?.profile || '/') + a.handle.replace(/^@/, '')
+        route(a) +
+        (ch?.profile || readRoutes[a.platform]?.profile || '/') +
+        (a.handle || a.label).replace(/^@/, '')
       )
     }
     return ''

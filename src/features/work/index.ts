@@ -1,3 +1,4 @@
+import { accountKey } from '../workspaces/accountIdentity'
 import { workPlatform } from '../../shared/catalog'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
@@ -110,7 +111,7 @@ async function importOne(
     appId: string
     accountId: string
     accountName: string
-    handle: string
+    handle?: string
   }
 ) {
   const parsed = detail.safeParse(
@@ -129,15 +130,14 @@ async function importOne(
       r.account.accountName === a.accountName,
     'denied'
   )
-  const canonical = a.handle.normalize('NFKC').replace(/^@/, '').trim().toLowerCase()
-  requireThat(canonical && !/[\p{Cc}\/\\]/u.test(canonical) && label.safeParse(a.accountName).success)
-  if (p.identifier === 'federated') requireThat(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(canonical))
+  requireThat(label.safeParse(a.accountName).success)
+  const canonical = accountKey(p.id, a.accountName, a.handle)
   const id = randomUUID()
   transaction(c.db, () => {
     requireThat(
       c.db
         .prepare('INSERT OR IGNORE INTO accounts VALUES(?,?,?,?,?,?)')
-        .run(id, a.brand, p.id, a.accountName, a.handle, canonical).changes,
+        .run(id, a.brand, p.id, a.accountName, a.handle ?? '', canonical).changes,
       'duplicate'
     )
     requireThat(
@@ -169,7 +169,7 @@ export const work = {
       appId: ref,
       accountId: ref,
       accountName: ref,
-      handle: z.string().trim().min(1).max(120)
+      handle: z.string().trim().min(1).max(120).optional()
     }),
     async (c, a) => {
       const id = await importOne(c, a)
@@ -187,7 +187,7 @@ export const work = {
             appId: ref,
             accountId: ref,
             accountName: ref,
-            handle: z.string().trim().min(1).max(120)
+            handle: z.string().trim().min(1).max(120).optional()
           })
         )
         .min(1)
@@ -467,7 +467,13 @@ export const work = {
             a.direction === 'local' ? (previous?.baseName ?? a.accountName) : a.accountName,
             a.id
           )
-        c.db.prepare('UPDATE accounts SET label=? WHERE id=? AND brand=?').run(name, a.id, a.brand)
+        const existing = owner(c, a)
+        requireThat(
+          c.db
+            .prepare('UPDATE OR IGNORE accounts SET label=?,canonical=? WHERE id=? AND brand=?')
+            .run(name, accountKey(existing.platform, name, existing.handle), a.id, a.brand).changes,
+          'duplicate'
+        )
         c.db.prepare('DELETE FROM work_creations WHERE id=?').run(a.id)
       })
       if (push && action) {

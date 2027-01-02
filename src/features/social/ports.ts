@@ -10,6 +10,7 @@ export type Method =
   | 'upload'
   | 'page.open'
   | 'page.observe'
+  | 'page.visual.observe'
   | 'page.markdown'
   | 'page.find'
   | 'page.action'
@@ -21,7 +22,12 @@ export type Method =
   | 'workflows.list'
   | 'browser.sessions.list'
   | 'site.knowledge.record'
-export type Invoke = (method: Method, payload: Record<string, unknown>, key?: string) => Promise<unknown>
+export type Invoke = (
+  method: Method,
+  payload: Record<string, unknown>,
+  key?: string,
+  deadline?: AbortSignal
+) => Promise<unknown>
 export type Session = <T>(
   signal: AbortSignal,
   instance: string,

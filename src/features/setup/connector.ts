@@ -1,4 +1,5 @@
 import { traceEvent, traceSpan } from '../../main/runtime/core/trace'
+import { viewportJpeg } from './viewportJpeg'
 import { browserResult, installedBrowser } from './browser'
 import type { Ports } from '../../main/runtime/core/operation'
 import type { Session, Method } from '../social/ports'
@@ -109,7 +110,64 @@ export function discoveryEnvironment(env: NodeJS.ProcessEnv): Record<string, str
   return env.TMPDIR ? { TMPDIR: env.TMPDIR } : {}
 }
 import { Issue, requireThat } from '../../main/runtime/core/storage'
-async function withClient<T>(signal: AbortSignal, fn: (client: Client) => Promise<T>): Promise<T> {
+
+function waitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(v)
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      }
+    )
+  })
+}
+
+export function createClientPool<T extends { close: () => Promise<void> }>(
+  connect: () => Promise<{ client: T; onClose: (fn: () => void) => void }>
+) {
+  let active: T | null = null
+  let connecting: Promise<T> | null = null
+
+  function getClient(signal: AbortSignal): Promise<T> {
+    if (signal.aborted) return Promise.reject(signal.reason)
+    if (active) return Promise.resolve(active)
+    if (!connecting) {
+      connecting = connect()
+        .then(({ client, onClose }) => {
+          active = client
+          onClose(() => {
+            if (active === client) active = null
+          })
+          return client
+        })
+        .finally(() => {
+          connecting = null
+        })
+    }
+    return waitWithSignal(connecting, signal)
+  }
+
+  return {
+    async use<R>(signal: AbortSignal, fn: (client: T) => Promise<R>): Promise<R> {
+      const client = await getClient(signal)
+      return await fn(client)
+    },
+    async close(): Promise<void> {
+      const current = active
+      active = null
+      if (current) await current.close().catch(() => {})
+    }
+  }
+}
+
+async function resolveCommand(): Promise<string> {
   const build = descriptor.builds.find(
     (x) =>
       x.os === (process.platform === 'win32' ? 'windows' : process.platform) && x.arch === process.arch
@@ -119,7 +177,6 @@ async function withClient<T>(signal: AbortSignal, fn: (client: Client) => Promis
     throw new Error(status)
   }
   if (!build) return result('unsupported')
-  let command = ''
   for (const root of ['.agents', '.codex', '.claude', join('.gemini', 'config')]) {
     const path = join(homedir(), root, 'skills', 'dsphere-agent', 'assets', 'native', build.path)
     const info = await stat(path).catch(() => null)
@@ -131,10 +188,16 @@ async function withClient<T>(signal: AbortSignal, fn: (client: Client) => Promis
         .digest('hex') !== build.sha256
     )
       return result('untrusted')
-    command = path
-    break
+    return path
   }
-  if (!command) return result('missing')
+  return result('missing')
+}
+
+// Keep one persistent DSphere MCP stdio caller session across requests so
+// caller-scoped account operations (accounts.open / create -> operations.get)
+// and page previews share the same caller identity.
+const mcpPool = createClientPool<Client>(async () => {
+  const command = await resolveCommand()
   const client = new Client({ name: 'freesocial', version: '0.6.0' })
   const transport = new StdioClientTransport({
     command,
@@ -143,12 +206,39 @@ async function withClient<T>(signal: AbortSignal, fn: (client: Client) => Promis
     stderr: 'ignore',
     maxBufferSize: 1024 * 1024
   })
-  try {
-    await traceSpan('dsphere.connect', () => client.connect(transport, { timeout: 8000, signal }))
-    return await fn(client)
-  } finally {
-    await client.close().catch(() => {})
+  const listeners: Array<() => void> = []
+  let closed = false
+  const notifyClosed = () => {
+    if (closed) return
+    closed = true
+    for (const fn of listeners) fn()
   }
+  transport.onclose = notifyClosed
+  transport.onerror = notifyClosed
+  client.onclose = notifyClosed
+  try {
+    await traceSpan('dsphere.connect', () =>
+      client.connect(transport, { timeout: 8000, signal: AbortSignal.timeout(8000) })
+    )
+  } catch (err) {
+    await client.close().catch(() => {})
+    throw err
+  }
+  return {
+    client,
+    onClose: (fn) => {
+      if (closed) fn()
+      else listeners.push(fn)
+    }
+  }
+})
+
+export function closeConnector() {
+  return mcpPool.close()
+}
+
+async function withClient<T>(signal: AbortSignal, fn: (client: Client) => Promise<T>): Promise<T> {
+  return mcpPool.use(signal, fn)
 }
 export async function detect(signal: AbortSignal): Promise<BrowserStatus> {
   const [connection, local] = await Promise.all([connectionStatus(signal), installedBrowser(signal)])
@@ -220,7 +310,7 @@ export async function workRequest(
               }
             },
             undefined,
-            { signal, timeout: op === 'create' ? 260000 : 30000 }
+            { signal, timeout: op === 'create' ? 260000 : op === 'open' ? 60000 : 30000 }
           )
         let raw = await invoke()
         if (!write && isRetryableWorkReadError(raw.structuredContent) && !signal.aborted) {
@@ -274,7 +364,7 @@ const effects = new Set<Method>([
 ])
 export const browserSession: Session = (signal, instance, run) =>
   withClient(signal, async (client) => {
-    return run((method, args, key) =>
+    return run((method, args, key, deadline) =>
       traceSpan(`dsphere.${method}`, async () => {
         const write = effects.has(method)
         const cleanup = [
@@ -296,7 +386,10 @@ export const browserSession: Session = (signal, instance, run) =>
               : { ...params, method: 'dsagent.' + method, args }
           },
           undefined,
-          { timeout: cleanup ? 6000 : 45000, signal: cleanup ? undefined : signal }
+          {
+            timeout: cleanup ? 6000 : 45000,
+            signal: cleanup ? undefined : deadline ? AbortSignal.any([signal, deadline]) : signal
+          }
         )
         if (method === 'upload') {
           const file = z
@@ -309,6 +402,9 @@ export const browserSession: Session = (signal, instance, run) =>
           .object({ ok: z.literal(true), data: z.object({ data: z.unknown() }) })
           .safeParse(result.structuredContent)
         requireThat(reply.success, 'connection')
+        if (method === 'page.visual.observe') {
+          return viewportJpeg(reply.data.data.data, result.content, args)
+        }
         return reply.data.data.data
       })
     )

@@ -29,21 +29,22 @@ export async function checkAccountPicker(wc) {
     }
     await choose()
     const values = () => [...document.querySelectorAll('#accountForm input')].map(input => input.value)
-    for (const [i, input] of [...document.querySelectorAll('#accountForm input')].entries()) {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'sample' + i)
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    }
+    const preset = document.querySelector('#accountForm input[type="url"]').value
+    const input = document.querySelector('#accountForm input[maxlength="80"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'sample')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
     await nextFrame()
     document.querySelector('.selectedPlatform button[aria-label]').click()
     await nextFrame()
     const returning = measure()
     await choose()
-    return { first, returning, fields: values() }
+    return { first, returning, preset, fields: values() }
   })()`)
   for (const step of [result.first, result.returning]) {
     assert(Math.abs(step.gap) <= 1, 'The platform step should fill the drawer body')
     assert(step.scrolls, 'Only the platform list should scroll')
   }
   assert(result.returning.height < result.first.height, 'Allow room for the keep-platform action')
-  assert.deepEqual(result.fields, ['sample0', 'sample1'])
+  assert.match(result.preset, /^https:\/\//)
+  assert.deepEqual(result.fields, ['sample', result.preset])
 }

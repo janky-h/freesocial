@@ -49,7 +49,7 @@ The [three setup pages](setup.md) are part of pilot scope. Re-estimate integrati
 
 ## Account and engine display tests
 
-- M0 and M1 validate each directory entry, search by name, alias and host in both locales, and check URL, identity prompt and logo together. Save multiple accounts offline. Reject only duplicate scoped identifiers. Restart and confirm the same unverified accounts are available to Studio.
+- M0 and M1 validate each directory entry, search by name, alias and host in both locales, and check the optional Account Center URL and logo together. Save multiple accounts offline. Reject only duplicate scoped identifiers. Restart and confirm the same unverified accounts are available to Studio.
 - M2 and M6a exercise explicit binding, identity mismatch, matching Work records, cancellation and unlinked local edits. A local save must produce zero browser or Work calls.
 - M3 through M7 test known, custom, renamed, missing and removed agents and models. Inspect unselected menu options, selected values, task defaults, run history, approvals, receipts, comments, sync and notification details. Require the correct adjacent logo and a single accessible identity at normal and increased scaling on each OS.
 - Before public distribution, check each site's home URL, regional conventions, logo provenance and permitted use. Review brand requirements separately from the code license. Document directory coverage separately from verified browser operations.

@@ -65,6 +65,7 @@ export const state = create<{
   draft: Draft
   dirty: boolean
   page: Page
+  accountCenterId: string
   engineTab: 'local' | 'providers'
   busy: boolean
   notice: string
@@ -81,6 +82,7 @@ export const state = create<{
   draft: blank(),
   dirty: false,
   page: 'dashboard',
+  accountCenterId: '',
   engineTab: 'local',
   busy: false,
   notice: '',
@@ -180,7 +182,10 @@ export async function init() {
   void scanAgents()
 }
 export function go(page: Page, engineTab?: 'local' | 'providers') {
-  set({ page, ...(engineTab ? { engineTab } : {}) })
+  set({ page, accountCenterId: '', ...(engineTab ? { engineTab } : {}) })
+}
+export function openAccountCenter(id: string) {
+  set({ page: 'accounts', accountCenterId: id })
 }
 export function openQueueComposer(prefill?: Partial<Omit<QueueDraft, 'open'>>) {
   set({
@@ -202,6 +207,7 @@ export function changeBrand(id: string, name?: string) {
     set({
       data,
       page: 'dashboard',
+      accountCenterId: '',
       profile: data.automationBinding?.engine || '',
       queueDraft: emptyQueueDraft(),
       socialTick: get().socialTick + 1

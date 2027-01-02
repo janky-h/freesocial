@@ -1,5 +1,4 @@
 import { useBrowserStatus, browserLabel } from './browser'
-import { channelFor } from '../../shared/channels'
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowRightLeft, Download, Link2, Search, X } from 'lucide-react'
 import type { Output } from '../../shared/api'
@@ -9,19 +8,6 @@ import { AccountName, DS } from './Identity'
 import { AccountCombobox, InstanceCombobox } from './Combobox'
 
 type Remote = Output<'work.list'>['records'][number]
-
-function defaultHandleFor(r: Remote): string {
-  const p = workPlatform(r.appName)
-  const clean = r.accountName
-    .normalize('NFKC')
-    .replace(/[\p{Cc}\/\\]+/gu, '')
-    .trim()
-    .slice(0, 120)
-  if (p?.identifier === 'federated') {
-    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean.replace(/^@/, '')) ? clean : ''
-  }
-  return clean
-}
 
 export function WorkPanel() {
   const { data } = state()
@@ -40,11 +26,10 @@ export function WorkPanel() {
     [comparison, preview] = useState<Output<'work.preview'>>()
   const [name, rename] = useState(''),
     [apps, options] = useState<Output<'work.apps'>>([]),
-    [adding, prepare] = useState<Remote>(),
-    [handle, identify] = useState('')
+    [adding, prepare] = useState<Remote>()
   const [remark, change] = useState('')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [batchItems, setBatchItems] = useState<Array<{ remote: Remote; handle: string }> | null>(null)
+  const [batchItems, setBatchItems] = useState<Remote[] | null>(null)
   const account = data!.accounts.find((a) => a.id === id)
 
   function clear() {
@@ -184,19 +169,8 @@ export function WorkPanel() {
     if (!chosen.length) return
     preview(undefined)
     prepare(undefined)
-    setBatchItems(chosen.map((r) => ({ remote: r, handle: defaultHandleFor(r) })))
+    setBatchItems(chosen)
   }
-
-  const batchValid =
-    !!batchItems &&
-    batchItems.length > 0 &&
-    batchItems.every(({ remote: r, handle: h }) => {
-      const clean = h.normalize('NFKC').replace(/^@/, '').trim()
-      if (!clean || /[\p{Cc}\/\\]/u.test(clean)) return false
-      const p = workPlatform(r.appName)
-      if (p?.identifier === 'federated') return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean)
-      return true
-    })
 
   return (
     <div className="work">
@@ -536,7 +510,6 @@ export function WorkPanel() {
                             preview(undefined)
                             setBatchItems(null)
                             prepare(r)
-                            identify('')
                           }}
                         >
                           {t('Import', '导入')}
@@ -600,27 +573,21 @@ export function WorkPanel() {
               {t('Back to list', '返回列表')}
             </button>
           </div>
-          <small>
-            {t(
-              'Review or edit the public social handle for each selected account (never enter a password).',
-              '请核对或编辑每个账号的公开标识（切勿输入密码）。'
-            )}
-          </small>
           <div className="workBatchList">
             {batchItems.map((entry, idx) => {
-              const p = workPlatform(entry.remote.appName)!
+              const p = workPlatform(entry.appName)!
               return (
-                <div className="workBatchItem" key={entry.remote.accountId}>
+                <div className="workBatchItem" key={entry.accountId}>
                   <div className="row">
                     <AccountName
                       account={{
                         id: '',
                         platform: p.id,
-                        label: entry.remote.accountName,
+                        label: entry.accountName,
                         handle: ''
                       }}
                     />
-                    <small className="push">{entry.remote.appName}</small>
+                    <small className="push">{entry.appName}</small>
                     {batchItems.length > 1 && (
                       <button
                         type="button"
@@ -634,23 +601,6 @@ export function WorkPanel() {
                       </button>
                     )}
                   </div>
-                  <input
-                    value={entry.handle}
-                    maxLength={120}
-                    aria-label={t('Public handle for ', '公开标识：') + entry.remote.accountName}
-                    placeholder={
-                      p.identifier === 'federated'
-                        ? '@user@server.example'
-                        : t('Public handle or profile ID', '公开标识或主页 ID')
-                    }
-                    onChange={(e) =>
-                      setBatchItems((prev) =>
-                        prev
-                          ? prev.map((row, i) => (i === idx ? { ...row, handle: e.target.value } : row))
-                          : null
-                      )
-                    }
-                  />
                 </div>
               )
             })}
@@ -659,17 +609,16 @@ export function WorkPanel() {
             <button
               type="button"
               className="primary"
-              disabled={!batchValid}
+              disabled={!batchItems.length}
               onClick={() =>
                 run(async () => {
                   const res = await call('work.importBatch', {
                     brand: brand(),
                     instance,
-                    items: batchItems.map(({ remote: r, handle: h }) => ({
+                    items: batchItems.map((r) => ({
                       appId: r.appId,
                       accountId: r.accountId,
-                      accountName: r.accountName,
-                      handle: h.trim()
+                      accountName: r.accountName
                     }))
                   })
                   await refresh()
@@ -714,34 +663,10 @@ export function WorkPanel() {
                 }}
               />
               <small>{adding.appName}</small>
-              <label>
-                {t('Public social handle (never a password)', '公开账号标识（切勿输入密码）')}
-                <input
-                  autoFocus
-                  value={handle}
-                  maxLength={120}
-                  placeholder={t('e.g. @username or public profile ID', '例如 @用户名或公开主页 ID')}
-                  onChange={(e) => identify(e.target.value)}
-                />
-              </label>
-              {channelFor(workPlatform(adding.appName)!.id) && (
-                <small>
-                  {workPlatform(adding.appName)!.id === 'weixin-official'
-                    ? t(
-                        'Use the public profile identifier (__biz) when available. Never paste a console URL or a sign-in value.',
-                        '如有公开主页标识（__biz），请填写该标识。请勿粘贴后台网址或登录凭据。'
-                      )
-                    : t(
-                        'Use the identifier from the public profile address after ',
-                        '请填写公开主页地址中此路径后的标识 '
-                      ) + channelFor(workPlatform(adding.appName)!.id)!.profile}
-                </small>
-              )}
               <div className="row">
                 <button
                   type="button"
                   className="primary"
-                  disabled={!handle.trim()}
                   onClick={() =>
                     run(async () => {
                       await call('work.import', {
@@ -749,8 +674,7 @@ export function WorkPanel() {
                         accountId: adding.accountId,
                         accountName: adding.accountName,
                         appId: adding.appId,
-                        instance,
-                        handle
+                        instance
                       })
                       await refresh()
                       clear()

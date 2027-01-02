@@ -2,7 +2,7 @@ import type { siteFor } from '../../../features/social'
 import type { Session, Approval } from '../../../features/social/ports'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import type { BrowserStatus, Locale } from '../../../shared/types'
+import type { AccountOpenEvent, BrowserStatus, Locale } from '../../../shared/types'
 import { requireThat } from './storage'
 import type { LocalLaunch } from '../../../features/setup/launch'
 import type { AgentModelsResult } from '../../../features/setup/models'
@@ -10,6 +10,7 @@ import type { InstanceQueue } from './queue'
 export type Ports = {
   site: typeof siteFor
   session: Session
+  accountOpenProgress?: (event: AccountOpenEvent) => void
   approve: (a: Approval) => Promise<boolean>
   agentPaths: (signal: AbortSignal, id: string) => Promise<string[]>
   agentModels?: (id: string) => Promise<AgentModelsResult>

@@ -18,11 +18,19 @@ import {
   type ContentSessionDetail
 } from '../content'
 import { platforms } from '../../shared/catalog'
+import type { ReportOpen } from './openPreview'
 import { checkWorkAccess, openAccount } from './openAccount'
 import type { QueueMeta } from '../../main/runtime/core/queue'
 import { engine, engineId, planner, type Engine } from './engine'
 import { publish, monitor, verify, replyToPost, postPath, type Site, type Observation } from './browser'
 import type { Invoke } from './ports'
+import {
+  centerAddress,
+  captureProfile,
+  readProfile,
+  reviewProfile,
+  savedProfiles
+} from './accountCenter'
 import { refreshSessions } from './accountSession'
 import type { AutomationBinding, JobStep } from '../../shared/types'
 export type Link = {
@@ -117,6 +125,7 @@ function safeHandle(handle: string, allowSpaces = false) {
   return clean
 }
 export function siteFor(l: Link): Site {
+  if (!l.handle) l = { ...l, handle: l.label }
   const user = l.handle.replace(/^@/, '').toLowerCase()
   const accountId = l.accountId || undefined
   if (l.platform === 'mastodon' && /^[a-z0-9_]+@mastodon\.social$/.test(user)) {
@@ -218,7 +227,7 @@ function message(
     purpose,
     platform: l.platform,
     engine: e.destination,
-    target: [l.label, l.handle, l.instance].join(' · '),
+    target: [l.label, l.handle, l.instance].filter(Boolean).join(' · '),
     destination: site.url,
     description
   }
@@ -658,7 +667,42 @@ async function adaptSessionForPlatform(
   }
 }
 
+const boundAccount = z.strictObject({
+  ...key,
+  instance: z.string().min(1).max(180),
+  workId: z.string().min(1).max(180).nullable()
+})
+function withAccount<T>(
+  c: Context,
+  a: z.infer<typeof boundAccount>,
+  kind: 'open' | 'discover',
+  center: boolean,
+  action: (ctx: Context, l: Link, recheck: () => void, address: string | undefined) => Promise<T>,
+  jobId: string = randomUUID()
+) {
+  const selected = link(c, a.brand, a.id)
+  requireThat(selected.instance === a.instance && (selected.accountId || null) === a.workId, 'stale')
+  const binding = sum(selected)
+  const resolve = () => (center ? centerAddress(c, a.brand, a.id, selected.platform) : undefined)
+  const address = resolve()
+  return enqueue(
+    c,
+    { id: jobId, brand: a.brand, account: a.id, instance: a.instance, kind },
+    async (ctx) => {
+      const recheck = () => {
+        ctx.signal.throwIfAborted()
+        requireThat(sum(link(ctx, a.brand, a.id)) === binding && resolve() === address, 'stale')
+      }
+      recheck()
+      return action(ctx, selected, recheck, address)
+    }
+  )
+}
 export const social = {
+  'social.dashboard': operation(z.strictObject(scope), (c, a) => ({
+    profiles: savedProfiles(c, a.brand),
+    ...summary(c, a.brand)
+  })),
   'social.list': operation(z.strictObject(scope), (c, a) => summary(c, a.brand)),
   'social.scheduleAll': operation(z.strictObject({}), (c) => {
     const deliveries = c.db
@@ -711,34 +755,47 @@ export const social = {
     return { deliveries, watches, activeJobs: c.queue.list() }
   }),
   'account.open': operation(
-    z.strictObject({
-      ...key,
-      instance: z.string().min(1).max(180),
-      workId: z.string().min(1).max(180).nullable()
-    }),
-    async (c, a) => {
-      const selected = link(c, a.brand, a.id)
-      requireThat(selected.instance === a.instance && (selected.accountId || null) === a.workId, 'stale')
-      const binding = sum(selected)
-      return enqueue(
+    boundAccount.extend({ center: z.boolean().optional(), requestId: id.optional() }),
+    (c, a) => {
+      const jobId = randomUUID()
+      const { requestId, brand } = a
+      const send = c.ports.accountOpenProgress
+      const report: ReportOpen | undefined =
+        requestId && send
+          ? (progress) => {
+              if (c.active === brand && !c.signal.aborted)
+                send({ type: 'account-open', brand, requestId, jobId, account: a.id, progress })
+            }
+          : undefined
+      const opened = withAccount(
         c,
-        {
-          id: randomUUID(),
-          brand: a.brand,
-          account: a.id,
-          instance: selected.instance,
-          kind: 'open'
-        },
-        async (ctx) => {
-          const recheck = () => {
-            ctx.signal.throwIfAborted()
-            requireThat(sum(link(ctx, a.brand, a.id)) === binding, 'stale')
-          }
-          recheck()
-          return openAccount(ctx, selected, recheck)
-        }
+        a,
+        'open',
+        !!a.center,
+        (ctx, l, recheck, address) =>
+          openAccount(ctx, l, recheck, address, report, async () => {
+            recheck()
+            report?.({ stage: 'verify' })
+            const checks = await refreshSessions(ctx, brand, { id: a.id }).catch(() => null)
+            recheck()
+            report?.({ stage: 'verified', status: checks?.get(a.id)?.status ?? 'unchecked' })
+          }),
+        jobId
       )
+      report?.({ stage: 'queued' })
+      return opened
     }
+  ),
+  'account.center': operation(z.strictObject(key), (c, a) => readProfile(c, a.brand, a.id)),
+  'account.profileRefresh': operation(boundAccount, (c, a) =>
+    withAccount(c, a, 'discover', true, async (ctx, l, recheck, address) => {
+      requireThat(address, 'unsupported')
+      return captureProfile(ctx, a.brand, a.id, l, recheck, address)
+    })
+  ),
+  'account.profileReview': operation(
+    z.strictObject({ ...key, sample: id, accept: z.boolean() }),
+    (c, a) => reviewProfile(c, a.brand, a.id, a.sample, a.accept)
   ),
   'account.refreshSessions': operation(z.strictObject(scope), async (c, a) => {
     return (await refreshSessions(c, a.brand)).size

@@ -61,6 +61,17 @@ export function ensureDeliveryProgress(db: import('node:sqlite').DatabaseSync) {
 
 // Session observations must never create or replace a binding, especially for Work accounts.
 export const accountSessionSchema = `
+CREATE TABLE IF NOT EXISTS account_pages (
+  brand TEXT NOT NULL, id TEXT NOT NULL, url TEXT NOT NULL,
+  PRIMARY KEY(brand,id), FOREIGN KEY(brand,id) REFERENCES accounts(brand,id) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS account_profiles (
+  brand TEXT NOT NULL, id TEXT NOT NULL, sample TEXT PRIMARY KEY, instance TEXT NOT NULL,
+  work_id TEXT NOT NULL, source TEXT NOT NULL CHECK(source='dsphere-agent'), url TEXT NOT NULL,
+  revision TEXT NOT NULL, observed_at INTEGER NOT NULL, details TEXT NOT NULL,
+  accepted INTEGER NOT NULL DEFAULT 0, FOREIGN KEY(brand,id) REFERENCES accounts(brand,id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS account_profile_lookup ON account_profiles(brand,id,accepted,observed_at DESC);
 CREATE TABLE IF NOT EXISTS account_sessions (
   brand TEXT NOT NULL, id TEXT NOT NULL, instance TEXT NOT NULL, work_id TEXT NOT NULL,
   status TEXT NOT NULL, verified_at INTEGER NOT NULL, PRIMARY KEY(brand,id),
