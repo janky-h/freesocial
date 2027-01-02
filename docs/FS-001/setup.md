@@ -48,6 +48,8 @@ Show the DSphere Browser logo in navigation, the page title, the tab, the instan
 |---|---|
 | Online instances | Show their names and an Accounts shortcut. Verify the selected account separately before use. |
 | Installed with no connected instance | Show the offline state and instructions to open the browser. |
+| Open but not connected | Say that the browser is open and ask the user to check it for a device restriction notice or a disconnected extension. Offer no launch. |
+| Browser state unclear | Explain that the check will retry and ask the user to look for a device restriction notice. Offer no launch. |
 | No installation detected | Show the current operating system's installation steps and the official download URL. |
 | Inconclusive | Explain that the check will retry automatically. |
 

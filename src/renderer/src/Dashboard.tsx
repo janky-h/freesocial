@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, CalendarDays, Plus, RefreshCw, Users, Zap } from 'lucide-react'
-import { useBrowserStatus, browserLabel } from './browser'
+import { useBrowserStatus, browserGuidance, browserLabel } from './browser'
 import { AccountName, DS, Logo } from './Identity'
 import { platforms } from '../../shared/catalog'
 import { Identity } from './Social'
@@ -261,7 +261,8 @@ export function Dashboard() {
   }, [summary.watches])
 
   const browserOnline = !!browser?.instances.length
-  const installedOffline = !browserOnline && browser?.installation === 'detected'
+  const guidance = browserGuidance(browser)
+  const installedOffline = !browserOnline && !guidance && browser?.installation === 'detected'
   const binding = data?.automationBinding ?? null
   const signedInCount = accounts.filter((a) => a.sessionStatus === 'signed-in').length
   const verifiedAny = accounts.some((a) => a.sessionStatus && a.sessionStatus !== 'unchecked')
@@ -315,7 +316,8 @@ export function Dashboard() {
 
             <button
               type="button"
-              className={'dashSysPill ' + (browserOnline ? 'ok' : 'danger')}
+              className={'dashSysPill ' + (browserOnline ? 'ok' : guidance ? 'warn' : 'danger')}
+              title={guidance || undefined}
               onClick={() => {
                 if (installedOffline) {
                   void run(async () => {
@@ -324,7 +326,8 @@ export function Dashboard() {
                     notify(
                       status.instances.length
                         ? t('DSphere Browser connected', 'DSphere 浏览器已连接')
-                        : t('Launch requested · waiting for extension', '已请求启动 · 等待浏览器连接')
+                        : browserGuidance(status) ||
+                            t('Launch requested · waiting for extension', '已请求启动 · 等待浏览器连接')
                     )
                   })
                 } else {
@@ -333,7 +336,7 @@ export function Dashboard() {
               }}
             >
               <DS />
-              <span className={'dot ' + (browserOnline ? 'online' : 'danger')} />
+              <span className={'dot ' + (browserOnline ? 'online' : guidance ? 'warn' : 'danger')} />
               {browserOnline
                 ? t('DSphere connected', '专用浏览器 已连接')
                 : installedOffline

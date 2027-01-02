@@ -4,8 +4,9 @@ import type { Account, OpenProgress, SessionStatus } from '../../shared/types'
 import type { Output } from '../../shared/api'
 import { AccountPreview } from './AccountPreview'
 import { Drawer } from './Drawer'
+import { browserGuidance, checkBrowser } from './browser'
 import { AccountName, DS } from './Identity'
-import { brand, call, errorText, refresh, t } from './state'
+import { brand, call, errorText, get, refresh, t } from './state'
 
 type Outcome = Output<'account.open'>
 type Step = Exclude<OpenProgress['stage'], 'frame' | 'preview-unavailable' | 'verified'>
@@ -48,10 +49,12 @@ function resultMessage(result: Outcome, session?: SessionStatus) {
       'Platform opened in the default DSphere session. Check the active account.',
       '已在 DSphere 默认会话中打开平台，请确认当前登录的账号。'
     ),
-    offline: t(
-      'The bound DSphere Browser is offline. Connect that instance or update the binding.',
-      '绑定的 DSphere 浏览器离线，请连接该实例或更新绑定。'
-    ),
+    offline:
+      browserGuidance(get().browser) ||
+      t(
+        'The bound DSphere Browser is offline. Connect that instance or update the binding.',
+        '绑定的 DSphere 浏览器离线，请连接该实例或更新绑定。'
+      ),
     limit: t(
       'Your DSphere plan has reached its open account limit.',
       '已达到 DSphere 套餐允许同时打开的账号数量上限。'
@@ -286,6 +289,7 @@ export function useAccountOpening(sessionLabel: (status: SessionStatus) => strin
           center,
           requestId
         })
+        if (result === 'offline') await checkBrowser()
         if (closed || brand() !== workspace) return
         update({ result })
         if (!current.session && !['offline', 'limit', 'unconfirmed', 'review'].includes(result)) {

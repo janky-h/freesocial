@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join, delimiter, isAbsolute, basename, dirname, sep } from 'node:path'
 import { operation } from '../../main/runtime/core/operation'
 import { tools } from '../../shared/catalog'
+import { launchHeld } from '../../shared/types'
 import { readInventory, saveInventory, type AgentDetection } from './inventory'
 import { discoverAgentModels } from './models'
 import { agentFor, directExecutable } from '../../shared/agents'
@@ -226,7 +227,9 @@ export const setup = {
   }),
   'browser.check': operation(z.strictObject({}), (c) => c.ports.detect(c.signal)),
   'browser.launch': operation(z.strictObject({}), async (c) => {
-    if (!c.ports.launchBrowser) return c.ports.detect(c.signal)
+    const current = await c.ports.detect(c.signal)
+    if (!c.ports.launchBrowser || launchHeld(current)) return current
+    c.signal.throwIfAborted()
     return c.ports.launchBrowser(c.signal)
   })
 }

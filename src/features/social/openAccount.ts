@@ -6,6 +6,7 @@ import { z } from 'zod'
 import type { Context } from '../../main/runtime/core/operation'
 import { requireThat } from '../../main/runtime/core/storage'
 import { platforms, workPlatform } from '../../shared/catalog'
+import { launchHeld } from '../../shared/types'
 import type { Link } from './index'
 
 export async function checkWorkAccess(c: Context, l: Link) {
@@ -140,7 +141,12 @@ export async function openAccount(
   report?.({ stage: 'detect' })
   let browser = await c.ports.detect(c.signal)
   requireThat(browser.status !== 'browser-incompatible', 'browser-incompatible')
-  if (!browser.instances.length && browser.installation === 'detected' && c.ports.launchBrowser) {
+  if (
+    !browser.instances.length &&
+    browser.installation === 'detected' &&
+    !launchHeld(browser) &&
+    c.ports.launchBrowser
+  ) {
     recheck()
     report?.({ stage: 'launch' })
     browser = await c.ports.launchBrowser(c.signal)

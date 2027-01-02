@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join, win32 } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { BrowserStatus } from '../../shared/types'
+import { launchHeld, type BrowserStatus } from '../../shared/types'
 
 const exec = promisify(execFile)
 type Installation = NonNullable<BrowserStatus['installation']>
@@ -93,6 +93,9 @@ export async function installedBrowser(signal: AbortSignal): Promise<Installatio
 
 export function browserResult(connection: BrowserStatus, local: Installation): BrowserStatus {
   const online = connection.instances.length > 0
+  // The connector reports these only after finding an installation or a live runtime.
+  if (launchHeld(connection))
+    return { status: connection.status, installation: 'detected', instances: [] }
   const installed = online || local === 'detected' || connection.status === 'browser-not-running'
   const installation = installed
     ? 'detected'

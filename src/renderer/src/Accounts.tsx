@@ -22,7 +22,7 @@ import { channelFor } from '../../shared/channels'
 import { readRoutes } from '../../shared/sources'
 import { AccountName, DS } from './Identity'
 import { InstanceCombobox } from './Combobox'
-import { useBrowserStatus } from './browser'
+import { browserGuidance, useBrowserStatus } from './browser'
 import { state, brand, call, run, t, refresh, notify } from './state'
 
 function capabilitiesFor(a: Account) {
@@ -432,10 +432,11 @@ function BindBrowserDrawer({ account, close }: { account: Account; close: () => 
           />
         ) : (
           <small className="alert">
-            {t(
-              'No online DSphere Browser instance detected. Open DSphere Browser first.',
-              '未检测到在线的 DSphere 浏览器实例，请先启动 DSphere 浏览器。'
-            )}
+            {browserGuidance(browser) ||
+              t(
+                'No online DSphere Browser instance detected. Open DSphere Browser first.',
+                '未检测到在线的 DSphere 浏览器实例，请先启动 DSphere 浏览器。'
+              )}
           </small>
         )}
       </div>

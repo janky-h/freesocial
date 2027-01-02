@@ -307,3 +307,7 @@ Drafting must never open the browser, send a reply, change read status or grant 
 ## Posts 2.3 · reply progress
 
 Post details and Comments Inbox share a right-side progress view for drafting and sending. Show the sender, recipient, chosen engine and current operation. Report actual steps and a live preview of the verified DSphere post tab during delivery. An approved draft returns to the editor. Declining approval preserves the text. Before submission, allow stopping just this request. Keep verified delivery, failed steps and uncertain outcomes visible. Never offer a resend for an uncertain outcome. Keep previews temporary and localize both flows in English and Simplified Chinese.
+
+## Browser compatibility · 1.2
+
+On macOS, find DSphere Browser through the per-user temporary directory that macOS assigns, so the result does not depend on which terminal or tool started FreeSocial. When DSphere reports that the browser is open but not connected, or that its state is unclear, show that state in English and Simplified Chinese with guidance to check DSphere Browser for a device restriction notice. Do not offer or perform a launch in either state, including from the dashboard and when opening an account. Keep checking automatically. A browser reported as closed keeps its launch action.

@@ -218,3 +218,12 @@ Local checks passed `pnpm typecheck`, `pnpm build`, `pnpm lint`, `git diff --che
 Queue post and content chat now create a campaign. Each account version carries its own media, passes media and Brand Playbook checks, and is published exactly as reviewed through `campaign.approve`, which shares validation and dispatch with `delivery.approve`. The campaign records each delivery and links to it in Publish Queue. The desktop UI no longer calls `delivery.approveBatch`. Defects, design and gaps are in [campaign publishing](../FS-002/campaign-publishing.md).
 
 Build `3c94184d0ec6` passed `pnpm build`, `pnpm lint`, `git diff --check`, all 189 tests in `pnpm exec tsx --test --test-concurrency=4 tests/*.test.ts` and `pnpm smoke`. Checks used simulated engine and DSphere responses. Live platform drafts and posts, Windows execution, independent review and release remain pending.
+
+### Browser compatibility 1.2 · discovery and disconnected states
+
+Setup owns this repair. Defects and design are in [FS-001-T09](FS-001-T09.md). On macOS the connector now receives the per-user temp directory from `getconf DARWIN_USER_TEMP_DIR`. `browser-running-disconnected` and `browser-state-unknown` keep their own status, guidance and launch block. `src/main/runtime/core/trace.ts` gained one internal event name, `browser.disconnected`.
+
+- [connector-user-temp](../../tests/connector-user-temp.test.ts), [browser-disconnected](../../tests/browser-disconnected.test.ts) and [browser-disconnected-renderer](../../tests/browser-disconnected-renderer.test.ts) failed before the fix and pass now.
+- Build `11664eb55f2a` passed `pnpm build`, `pnpm lint`, `git diff --check`, all 195 tests in `pnpm exec tsx --test --test-concurrency=4 tests/*.test.ts` and `pnpm smoke`.
+- The same build, started in an isolated Electron profile with a private `TMPDIR`, found one live DSphere instance through the production connector and logged `browser.online`. The disconnected screens were reviewed in that window with a simulated status.
+- Gaps: the fallback 2.1.11 connector does not report these states and keeps the earlier behavior. A browser started with its own custom `TMPDIR` is not found. The older `FREESOCIAL_INTERACTION=1` smoke path already failed with "Missing export" before this change. Windows execution, independent review and release are pending.

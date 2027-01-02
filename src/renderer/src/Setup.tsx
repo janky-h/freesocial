@@ -1,4 +1,4 @@
-import { useBrowserStatus, browserLabel } from './browser'
+import { useBrowserStatus, browserGuidance, browserLabel } from './browser'
 import type { Profile } from '../../shared/types'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
@@ -571,10 +571,15 @@ export function AutomationBindingPanel({ compact = false }: { compact?: boolean 
           />
           {!instances.length && (
             <small className="alert">
-              {t(
-                'No online DSphere Browser instance detected. Open DSphere Browser above to select an instance.',
-                '未检测到在线的 DSphere 浏览器实例，请先在上方启动 DSphere 浏览器。'
-              )}
+              {browserGuidance(browser)
+                ? t(
+                    'You can select an instance once DSphere Browser connects.',
+                    'DSphere 浏览器连接后即可选择实例。'
+                  )
+                : t(
+                    'No online DSphere Browser instance detected. Open DSphere Browser above to select an instance.',
+                    '未检测到在线的 DSphere 浏览器实例，请先在上方启动 DSphere 浏览器。'
+                  )}
             </small>
           )}
         </div>
@@ -1350,6 +1355,7 @@ export function Browser() {
   const win = navigator.platform.startsWith('Win')
   const missing = browser?.installation === 'not-detected' || browser?.status === 'browser-not-installed'
   const online = !!browser?.instances.length
+  const guidance = browserGuidance(browser)
   return (
     <section className="view">
       <div className="viewInner">
@@ -1433,7 +1439,8 @@ export function Browser() {
             </>
           )}
           {browser?.status === 'browser-incompatible' && <p>{errorMessage('browser-incompatible')}</p>}
-          {browser && browser.status !== 'browser-incompatible' && !missing && !online && (
+          {guidance && <p>{guidance}</p>}
+          {browser && browser.status !== 'browser-incompatible' && !guidance && !missing && !online && (
             <>
               <p>
                 {browser.installation === 'detected'
@@ -1457,10 +1464,11 @@ export function Browser() {
                         notify(
                           next.instances.length
                             ? t('DSphere Browser connected', 'DSphere 浏览器已连接')
-                            : t(
-                                'Launch requested · waiting for DSphere Browser',
-                                '已请求启动 · 等待 DSphere 浏览器连接'
-                              )
+                            : browserGuidance(next) ||
+                                t(
+                                  'Launch requested · waiting for DSphere Browser',
+                                  '已请求启动 · 等待 DSphere 浏览器连接'
+                                )
                         )
                       })
                     }
@@ -1515,10 +1523,11 @@ function QuickBindToDSphere({
         />
       ) : (
         <small>
-          {t(
-            'Open DSphere Browser to select an online instance.',
-            '请先打开 DSphere 浏览器以选择在线实例。'
-          )}
+          {browserGuidance(browser) ||
+            t(
+              'Open DSphere Browser to select an online instance.',
+              '请先打开 DSphere 浏览器以选择在线实例。'
+            )}
         </small>
       )}
       <div className="row">

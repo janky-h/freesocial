@@ -54,6 +54,7 @@ type Event =
   | 'dsphere.untrusted'
   | 'browser.online'
   | 'browser.offline'
+  | 'browser.disconnected'
   | 'browser.unavailable'
   | 'browser.not-installed'
 

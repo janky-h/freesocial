@@ -1,4 +1,4 @@
-import { useBrowserStatus, browserLabel } from './browser'
+import { useBrowserStatus, browserGuidance, browserLabel } from './browser'
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowRightLeft, Download, Link2, Search, X } from 'lucide-react'
 import type { Output } from '../../shared/api'
@@ -212,10 +212,11 @@ export function WorkPanel() {
       {browser && !browser.instances.length ? (
         <div className="empty">
           <p>
-            {t(
-              'No connected browser. Open DSphere Browser to read Work Portal accounts.',
-              '没有已连接的浏览器。请先打开 DSphere 浏览器后再读取工作门户账号。'
-            )}
+            {browserGuidance(browser) ||
+              t(
+                'No connected browser. Open DSphere Browser to read Work Portal accounts.',
+                '没有已连接的浏览器。请先打开 DSphere 浏览器后再读取工作门户账号。'
+              )}
           </p>
         </div>
       ) : null}

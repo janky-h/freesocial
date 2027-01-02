@@ -10,6 +10,9 @@ import { pageOpenFailure } from '../social/postOpen'
 import { resolveCommand } from './connectorSelection'
 import type { BrowserStatus } from '../../shared/types'
 import { z } from 'zod'
+import { execFile } from 'node:child_process'
+import { posix } from 'node:path'
+import { promisify } from 'node:util'
 const response = z.object({
   ok: z.boolean(),
   data: z
@@ -106,6 +109,25 @@ export function parseWorkReply(op: Parameters<Ports['work']>[2], raw: unknown) {
 export function discoveryEnvironment(env: NodeJS.ProcessEnv): Record<string, string> {
   return env.TMPDIR ? { TMPDIR: env.TMPDIR } : {}
 }
+async function darwinUserTemp() {
+  const { stdout } = await promisify(execFile)('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], {
+    timeout: 2000,
+    encoding: 'utf8'
+  })
+  return stdout
+}
+// DSphere Browser listens in the per-user directory macOS assigns. A launcher may override TMPDIR.
+export async function connectorEnvironment(
+  env: NodeJS.ProcessEnv = process.env,
+  os: NodeJS.Platform = process.platform,
+  userTemp: () => Promise<string> = darwinUserTemp
+): Promise<Record<string, string>> {
+  if (os === 'darwin') {
+    const dir = (await userTemp().catch(() => '')).trim()
+    if (posix.isAbsolute(dir)) return { TMPDIR: dir }
+  }
+  return discoveryEnvironment(env)
+}
 import { Issue, requireThat } from '../../main/runtime/core/storage'
 
 function waitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -172,7 +194,7 @@ const mcpPool = createClientPool<Client>(async () => {
   const client = new Client({ name: 'freesocial', version: '0.6.0' })
   const transport = new StdioClientTransport({
     command,
-    env: discoveryEnvironment(process.env),
+    env: await connectorEnvironment(),
     args: ['mcp', 'serve', '--stdio'],
     stderr: 'ignore',
     maxBufferSize: 1024 * 1024
@@ -221,6 +243,9 @@ export async function detect(signal: AbortSignal): Promise<BrowserStatus> {
       break
     case 'offline':
       traceEvent('browser.offline')
+      break
+    case 'browser-running-disconnected':
+      traceEvent('browser.disconnected')
       break
     case 'browser-not-installed':
       traceEvent('browser.not-installed')

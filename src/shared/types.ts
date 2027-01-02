@@ -82,6 +82,11 @@ export type BrowserStatus = {
   status: string
   instances: { id: string; name: string }[]
 }
+// DSphere forbids launching while the browser is open without a connection or its state is unclear.
+export const launchHeld = (browser: BrowserStatus | null | undefined) =>
+  !!browser &&
+  !browser.instances.length &&
+  (browser.status === 'browser-running-disconnected' || browser.status === 'browser-state-unknown')
 export type Code =
   | 'invalid'
   | 'stale'

@@ -13,7 +13,8 @@ import { platforms } from '../../shared/catalog'
 import { TREND_INTERVALS, type TrendIntervalMinutes } from '../../shared/trends'
 import type { Output } from '../../shared/api'
 import { DS, Logo } from './Identity'
-import { brand, call, errorText, go, notify, runBackground, state, t } from './state'
+import { browserGuidance, browserLabel } from './browser'
+import { brand, call, errorText, get, go, notify, runBackground, state, t } from './state'
 
 type TrendPlatform = Output<'trends.list'>['platforms'][number]
 
@@ -44,9 +45,12 @@ function trendErrorCopy(code: string, platformName: string) {
         `${platformName} 需要先登录后才能读取热点榜单。请点击“在 DSphere 中打开”完成登录，再点击“立即采集”。`
       )
     case 'connection':
-      return t(
-        'DSphere Browser is offline or unreachable. Launch DSphere Browser and try again.',
-        'DSphere 浏览器未连接或已离线。请启动 DSphere 浏览器后重试。'
+      return (
+        browserGuidance(get().browser) ||
+        t(
+          'DSphere Browser is offline or unreachable. Launch DSphere Browser and try again.',
+          'DSphere 浏览器未连接或已离线。请启动 DSphere 浏览器后重试。'
+        )
       )
     case 'denied':
       return t(
@@ -274,12 +278,17 @@ export function Trends() {
           <div className="trendsBanner warn" role="status">
             <DS />
             <div className="trendsBannerText">
-              <b>{t('DSphere Browser is offline', 'DSphere 浏览器未连接')}</b>
+              <b>
+                {browserGuidance(browser)
+                  ? t('DSphere Browser · ', 'DSphere 浏览器 · ') + browserLabel(browser)
+                  : t('DSphere Browser is offline', 'DSphere 浏览器未连接')}
+              </b>
               <small>
-                {t(
-                  'Start DSphere Browser to scrape live trending topics automatically. Previously saved database snapshots remain viewable below.',
-                  '启动 DSphere 浏览器即可自动采集实时热点。下方仍可查看之前保存的数据库历史快照。'
-                )}
+                {browserGuidance(browser) ||
+                  t(
+                    'Start DSphere Browser to scrape live trending topics automatically. Previously saved database snapshots remain viewable below.',
+                    '启动 DSphere 浏览器即可自动采集实时热点。下方仍可查看之前保存的数据库历史快照。'
+                  )}
               </small>
             </div>
             <button className="sm" onClick={() => go('browser')}>
