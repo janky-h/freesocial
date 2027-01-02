@@ -27,6 +27,60 @@ export function endpoint(raw: string) {
   )
   return u.href.replace(/\/+$/, '')
 }
+async function sendCompletion(
+  c: Context,
+  opts: {
+    base: string
+    protocol: z.output<typeof api>
+    model: string
+    secret: string
+    local: boolean
+    task: 'test' | 'generate' | 'approved-step'
+    prompt: string
+    choices?: string[]
+  }
+) {
+  const { base, protocol, model, secret, local, task, prompt, choices } = opts
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const payload: Record<string, unknown> = { model }
+  let path = '/chat/completions'
+  if (protocol === 'messages') {
+    path = '/messages'
+    headers['x-api-key'] = secret
+    headers['anthropic-version'] = '2023-06-01'
+    payload.max_tokens = task === 'test' ? 32 : 3000
+  } else if (!local) headers.Authorization = 'Bearer ' + secret
+  if (local && choices) {
+    payload.temperature = 0
+    payload.max_tokens = 96
+    payload.response_format = {
+      type: 'json_schema',
+      json_schema: {
+        name: 'decision',
+        strict: true,
+        schema: {
+          type: 'object',
+          properties: { choice: { type: 'string', enum: [...choices, 'stop'] } },
+          required: ['choice'],
+          additionalProperties: false
+        }
+      }
+    }
+  }
+  if (protocol === 'responses') {
+    path = '/responses'
+    payload.input = prompt
+    payload.store = false
+    payload.max_output_tokens = task === 'test' ? 64 : 3000
+  } else {
+    payload.messages = [{ role: 'user', content: prompt }]
+    if (protocol === 'chat-completions' && task === 'test' && payload.max_tokens === undefined) {
+      payload.max_tokens = 32
+    }
+  }
+  return requestText(c, base + path, headers, payload)
+}
+
 export async function complete(
   c: Context,
   brand: string,
@@ -48,39 +102,16 @@ export async function complete(
   ensureCurrent()
   const local = localModel(base)
   const secret = local ? '' : c.ports.readSecret(p.vaultId ?? key)
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  const payload: Record<string, unknown> = { model: p.model }
-  let path = '/chat/completions'
-  if (p.protocol === 'messages') {
-    path = '/messages'
-    headers['x-api-key'] = secret
-    headers['anthropic-version'] = '2023-06-01'
-    payload.max_tokens = task === 'test' ? 24 : 3000
-  } else if (!local) headers.Authorization = 'Bearer ' + secret
-  if (local && choices) {
-    payload.temperature = 0
-    payload.max_tokens = 96
-    payload.response_format = {
-      type: 'json_schema',
-      json_schema: {
-        name: 'decision',
-        strict: true,
-        schema: {
-          type: 'object',
-          properties: { choice: { type: 'string', enum: [...choices, 'stop'] } },
-          required: ['choice'],
-          additionalProperties: false
-        }
-      }
-    }
-  }
-  if (p.protocol === 'responses') {
-    path = '/responses'
-    payload.input = prompt
-    payload.store = false
-    payload.max_output_tokens = task === 'test' ? 64 : 3000
-  } else payload.messages = [{ role: 'user', content: prompt }]
-  const text = await requestText(c, base + path, headers, payload)
+  const text = await sendCompletion(c, {
+    base,
+    protocol: p.protocol as z.output<typeof api>,
+    model: p.model,
+    secret,
+    local,
+    task,
+    prompt,
+    choices
+  })
   requireThat(c.active === brand, 'forbidden')
   ensureCurrent()
   return text
@@ -117,11 +148,27 @@ export async function requestText(
         chunks.push(Buffer.from(value))
       }
       const data = JSON.parse(Buffer.concat(chunks).toString())
-      const text =
-        data.choices?.[0]?.message?.content ??
-        data.content?.[0]?.text ??
+      if (
+        data.base_resp &&
+        typeof data.base_resp.status_code === 'number' &&
+        data.base_resp.status_code !== 0
+      ) {
+        throw new Issue([1004, 2049].includes(data.base_resp.status_code) ? 'denied' : 'connection')
+      }
+      if (data.error) {
+        const msg = String(data.error.message || data.error.code || '')
+        throw new Issue(
+          /auth|key|unauthoriz|forbidden|invalid_api_key/i.test(msg) ? 'denied' : 'connection'
+        )
+      }
+      const text = [
+        data.choices?.[0]?.message?.content,
+        data.choices?.[0]?.message?.reasoning_content,
+        data.content?.find((b: { text?: unknown }) => typeof b?.text === 'string' && b.text.trim())
+          ?.text,
         data.output?.find((v: { type: string }) => v.type === 'message')?.content?.[0]?.text
-      requireThat(typeof text === 'string' && text.trim() && text.length <= 250000, 'connection')
+      ].find((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      requireThat(typeof text === 'string' && text.length <= 250000, 'connection')
       return text
     } catch (err) {
       throw err instanceof Issue ? err : new Issue('connection')
@@ -255,6 +302,40 @@ export const modelOps = {
     await complete(c, a.brand, a.id, 'test', 'Answer with OK.')
     return true
   }),
+  'profile.testDraft': operation(
+    z.strictObject({
+      ...fields,
+      id: id.optional(),
+      revision: z.number().int().positive().optional()
+    }),
+    async (c, a) => {
+      const old = a.id ? stored(c, a.brand, a.id) : undefined
+      if (old) {
+        requireThat(a.revision === undefined || old.revision === a.revision, 'stale')
+        requireThat(old.provider === a.provider, 'invalid')
+      }
+      const base = validateProfile(a, old)
+      const host = new URL(base).host
+      requireThat(await c.ports.confirm('test', host, a.model), 'canceled')
+      requireThat(c.active === a.brand, 'forbidden')
+      c.signal.throwIfAborted()
+      if (old) requireThat(stored(c, a.brand, old.id).revision === old.revision, 'stale')
+      const local = localModel(base)
+      const secret = local ? '' : a.key || c.ports.readSecret(old!.vaultId ?? old!.id)
+      const started = Date.now()
+      await sendCompletion(c, {
+        base,
+        protocol: a.protocol,
+        model: a.model,
+        secret,
+        local,
+        task: 'test',
+        prompt: 'Answer with OK.'
+      })
+      requireThat(c.active === a.brand, 'forbidden')
+      return { ok: true as const, host, model: a.model, latencyMs: Math.max(1, Date.now() - started) }
+    }
+  ),
   'profile.write': operation(
     z.strictObject({ ...scope, id, prompt: z.string().min(1).max(80000) }),
     (c, a) => complete(c, a.brand, a.id, 'generate', a.prompt)

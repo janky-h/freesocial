@@ -357,6 +357,116 @@ export function buildReleaseGroups(
   return built
 }
 
+export type SavedProfileEntry = {
+  accountId: string
+  profile: Output<'account.profileRefresh'>
+}
+
+export function parseDisplayedCount(raw: string | null | undefined): number | null {
+  if (!raw) return null
+  const clean = raw.trim().replace(/,/g, '').replace(/\+$/, '')
+  const m = /^(\d+(?:\.\d+)?)(万|亿|[KMB])?$/i.exec(clean)
+  if (!m) return null
+  const num = Number(m[1])
+  if (!Number.isFinite(num)) return null
+  const unit = m[2]?.toUpperCase()
+  const mult =
+    unit === '万'
+      ? 10_000
+      : unit === '亿'
+        ? 100_000_000
+        : unit === 'K'
+          ? 1_000
+          : unit === 'M'
+            ? 1_000_000
+            : unit === 'B'
+              ? 1_000_000_000
+              : 1
+  return Math.round(num * mult)
+}
+
+export type PlatformSummaryBar = {
+  platform: string
+  color: string
+  followers: number | null
+  likes: number | null
+  posts: number | null
+  accountCount: number
+  syncedCount: number
+}
+
+export type ProfileTotalsSummary = {
+  totalFollowers: number | null
+  totalLikes: number | null
+  totalPosts: number | null
+  syncedAccounts: number
+  bars: PlatformSummaryBar[]
+}
+
+export function buildProfileSummary(
+  accounts: Account[],
+  savedProfiles: SavedProfileEntry[]
+): ProfileTotalsSummary {
+  const profileByAccount = new Map(savedProfiles.map((p) => [p.accountId, p.profile]))
+  const byPlatform = new Map<
+    string,
+    {
+      followers: number | null
+      likes: number | null
+      posts: number | null
+      accountCount: number
+      syncedCount: number
+    }
+  >()
+
+  let totalFollowers: number | null = null
+  let totalLikes: number | null = null
+  let totalPosts: number | null = null
+  let syncedAccounts = 0
+
+  for (const acc of accounts) {
+    const bucket = byPlatform.get(acc.platform) ?? {
+      followers: null,
+      likes: null,
+      posts: null,
+      accountCount: 0,
+      syncedCount: 0
+    }
+    bucket.accountCount += 1
+    const prof = !acc.pending && acc.instance ? profileByAccount.get(acc.id) : undefined
+    if (prof) {
+      syncedAccounts += 1
+      bucket.syncedCount += 1
+      const f = parseDisplayedCount(prof.details.followers)
+      const l = parseDisplayedCount(prof.details.likes)
+      const p = parseDisplayedCount(prof.details.posts)
+      if (f !== null) {
+        bucket.followers = (bucket.followers ?? 0) + f
+        totalFollowers = (totalFollowers ?? 0) + f
+      }
+      if (l !== null) {
+        bucket.likes = (bucket.likes ?? 0) + l
+        totalLikes = (totalLikes ?? 0) + l
+      }
+      if (p !== null) {
+        bucket.posts = (bucket.posts ?? 0) + p
+        totalPosts = (totalPosts ?? 0) + p
+      }
+    }
+    byPlatform.set(acc.platform, bucket)
+  }
+
+  const bars: PlatformSummaryBar[] = Array.from(byPlatform.entries())
+    .map(([platform, b]) => ({
+      platform,
+      color: platformChartColor(platform),
+      ...b
+    }))
+    .sort((a, b) => (b.followers ?? -1) - (a.followers ?? -1) || b.accountCount - a.accountCount)
+
+  return { totalFollowers, totalLikes, totalPosts, syncedAccounts, bars }
+}
+
 export type PlatformDistributionSlice = {
   platform: string
   color: string

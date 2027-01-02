@@ -503,7 +503,17 @@ test('one configuration page keeps both tab selections and edits a model through
   await click('Cancel')
   await click('Edit')
   assert.equal((q('dialog input[name=model]') as HTMLInputElement).value, 'Test One')
+  const originalFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+  globalThis.fetch = (async () =>
+    Response.json({ choices: [{ message: { content: 'OK' } }] })) as typeof fetch
+  f.ports.confirm = async () => true
+  await click('Test connection')
+  assert.match(q('dialog .profileTestStatus').textContent!, /Connection verified · model\.example/)
   await enter('dialog input[name=model]', 'Test Two')
+  assert.equal(doc.querySelector('dialog .profileTestStatus'), null)
   await click('Save changes')
   assert(!doc.querySelector('dialog'))
   const profiles = (await f.call('workspace.list', {})).profiles
@@ -867,17 +877,21 @@ test('Operations Dashboard renders overall account status overview and per-accou
   assert.match(q('.dashTopBar').textContent!, /Operations Dashboard/)
   assert.equal(doc.querySelector('.dashReleaseCard'), null)
   assert.equal(doc.querySelector('.dashInsightsCard'), null)
+  assert.equal(doc.querySelector('.dashSavedProfile'), null)
   assert(doc.querySelector('.dashAudienceCard'))
   assert.match(q('.dashAudienceCard').textContent!, /Platform Reach & Account Overview/)
   const accountCards = doc.querySelectorAll('.dashAccountCard')
   assert.equal(accountCards.length, 2)
   assert.match(doc.querySelector('.dashAccountGrid')!.textContent!, /Studio XHS/)
   assert.match(doc.querySelector('.dashAccountGrid')!.textContent!, /Studio Douyin/)
-  // Unsampled accounts must display '—' rather than invented zeros
-  assert.match(accountCards[0].querySelector('.dashAccountNum')!.textContent!, /^—$/)
+  // Unsampled accounts must display '—' for summary fields rather than invented zeros
+  assert.deepEqual(
+    Array.from(accountCards[0].querySelectorAll('.dashCardMetricCell strong'), (el) => el.textContent),
+    ['—', '—', '—', '—']
+  )
 })
 
-test('Dashboard shows a reviewed profile before the first monitor and links to the correct account', async (t) => {
+test('Dashboard shows reviewed profile metrics inside each account card with a top-level summary chart', async (t) => {
   const { q, doc, ready, click } = await desktop(t, async (f) => {
     const brand = (await f.call('workspace.create', { name: 'Profiles' })).active
     const { id } = await f.call('account.add', { brand, platform: 'douyin', label: 'Harbor' })
@@ -897,21 +911,25 @@ test('Dashboard shows a reviewed profile before the first monitor and links to t
       )
       .run(brand, id, Date.now(), JSON.stringify(details))
   })
-  const row = q('.dashSavedProfile')
-  await t.test('one logo identifies the entire saved profile', () => checkDashboardIdentity(row, 'en'))
+  // No top-level per-account table rows; top card displays the aggregate chart
+  assert.equal(doc.querySelector('.dashSavedProfile'), null)
+  assert.equal(q('.dashHeroStat').textContent, '32,000')
+  assert(doc.querySelector('.dashBreakdownChart'))
+  const card = q('.dashAccountCard')
+  await t.test('one logo identifies the entire saved profile card', () =>
+    checkDashboardIdentity(card, 'en')
+  )
   assert.deepEqual(
-    Array.from(row.querySelectorAll('strong'), (element) => element.textContent),
+    Array.from(card.querySelectorAll('.dashCardMetricCell strong'), (element) => element.textContent),
     ['3.2万', '0', '—', '8']
   )
-  assert(row.querySelector('time'))
-  assert.equal(doc.querySelector('.dashHeroStat'), null)
-  assert.equal(doc.querySelector('.dashAccountCard'), null)
-  row.click()
+  assert(card.querySelector('time'))
+  card.click()
   await ready()
   assert.match(q('.centerPanel').textContent!, /Harbor/)
   assert.match(q('.profileTotals').textContent!, /3.2万/)
   await click('Dashboard')
   await click('简体中文')
-  assert.match(q('.dashSavedProfile').textContent!, /粉丝/)
-  checkDashboardIdentity(q('.dashSavedProfile'), 'zh-CN')
+  assert.match(q('.dashAccountCard').textContent!, /粉丝/)
+  checkDashboardIdentity(q('.dashAccountCard'), 'zh-CN')
 })

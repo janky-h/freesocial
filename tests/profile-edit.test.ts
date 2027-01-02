@@ -92,3 +92,79 @@ test('upgrade preserves the existing vault association and rollback after confli
   assert(![...f.keys.values()].includes('replacement'))
   assert.equal(f.keys.get(id), config.key)
 })
+
+test('profile.testDraft verifies unsaved and edited profiles with confirmation, without leaking secrets to changed destinations', async (t) => {
+  const f = fixture(t)
+  const brand = (await f.call('workspace.create', { name: 'ModelTest' })).active
+  let network = 0
+  let authHeader = ''
+  const originalFetch = globalThis.fetch
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+  globalThis.fetch = (async (_url, init) => {
+    network++
+    const headers = (init?.headers ?? {}) as Record<string, string>
+    authHeader = headers.Authorization || headers['x-api-key'] || ''
+    if (authHeader === 'Bearer bad-minimax') {
+      return Response.json({ base_resp: { status_code: 1004, status_msg: 'login fail' } })
+    }
+    return Response.json({
+      choices: [{ message: { content: '', reasoning_content: 'OK' } }]
+    })
+  }) as typeof fetch
+
+  const draft = {
+    brand,
+    provider: 'minimax',
+    region: 'cn',
+    model: 'MiniMax-M4',
+    baseUrl: 'https://api.minimax.cn/v1',
+    protocol: 'chat-completions' as const,
+    key: 'good-minimax'
+  }
+
+  // 1. Confirmation declined -> zero network requests
+  f.ports.confirm = async () => false
+  await assert.rejects(f.call('profile.testDraft', draft), /canceled/)
+  assert.equal(network, 0)
+
+  // 2. MiniMax HTTP-200 auth error envelope -> denied
+  f.ports.confirm = async () => true
+  await assert.rejects(f.call('profile.testDraft', { ...draft, key: 'bad-minimax' }), /denied/)
+  assert.equal(network, 1)
+
+  // 3. Successful unsaved draft test (also verifies reasoning_content fallback, zero DB/vault writes)
+  const ok = await f.call('profile.testDraft', draft)
+  assert.equal(ok.ok, true)
+  assert.equal(ok.host, 'api.minimax.cn')
+  assert.equal(ok.model, 'MiniMax-M4')
+  assert.equal(typeof ok.latencyMs, 'number')
+  assert.equal(authHeader, 'Bearer good-minimax')
+  assert.equal((await f.call('workspace.list', {})).profiles.length, 0)
+  assert.equal(f.keys.size, 0)
+
+  // 4. Saved profile edit with empty key works for same destination, refuses changed destination
+  const savedId = await f.call('profile.save', draft)
+  const sameDest = await f.call('profile.testDraft', {
+    ...draft,
+    id: savedId,
+    revision: 1,
+    model: 'MiniMax-M2.7',
+    key: ''
+  })
+  assert.equal(sameDest.ok, true)
+  assert.equal(authHeader, 'Bearer good-minimax')
+
+  await assert.rejects(
+    f.call('profile.testDraft', {
+      ...draft,
+      id: savedId,
+      revision: 1,
+      region: 'global',
+      baseUrl: 'https://api.minimax.io/v1',
+      key: ''
+    }),
+    /invalid/
+  )
+})

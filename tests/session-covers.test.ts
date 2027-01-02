@@ -245,7 +245,14 @@ test('content session supports per-resolution covers, promotion, generation, and
   })
   assert.deepEqual(forged, { ok: false, error: 'forbidden' })
 
-  // 5. Remove cover cleans up disk and SQLite
+  // 5. content.chatList surfaces the latest designed cover thumbnail (and updates when removed)
+  const listedBeforeRemove = await f.call('content.chatList', { brand })
+  const summaryBefore = listedBeforeRemove.find((s) => s.id === created.session.id)!
+  assert.equal(summaryBefore.coverCount, 2)
+  assert.equal(summaryBefore.coverName, wxCover.name)
+  assert.match(summaryBefore.coverPreviewUrl || '', /^data:image\/png;base64,/)
+
+  // 6. Remove cover cleans up disk and SQLite, and chatList falls back to the remaining cover
   const afterRemove = await f.call('content.chatRemoveCover', {
     brand,
     sessionId: created.session.id,
@@ -253,4 +260,8 @@ test('content session supports per-resolution covers, promotion, generation, and
   })
   assert.equal(afterRemove.covers.length, 1)
   assert(!existsSync(wxCover.path))
+  const listedAfterRemove = await f.call('content.chatList', { brand })
+  const summaryAfter = listedAfterRemove.find((s) => s.id === created.session.id)!
+  assert.equal(summaryAfter.coverName, xhsCover.name)
+  assert.match(summaryAfter.coverPreviewUrl || '', /^data:image\/png;base64,/)
 })

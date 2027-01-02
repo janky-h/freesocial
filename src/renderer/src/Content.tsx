@@ -173,31 +173,45 @@ export function ContentLibrary() {
                     }}
                   >
                     <td>
-                      <div className="contentDocCell">
-                        <div className="row" style={{ gap: 6 }}>
-                          <MessageSquare className="contentDocIcon" aria-hidden />
+                      <div className="contentCardLead">
+                        {c.coverPreviewUrl ? (
+                          <img
+                            className="contentCardCover"
+                            src={c.coverPreviewUrl}
+                            alt={c.coverName || c.title}
+                          />
+                        ) : (
+                          <span className="contentCardCoverPlaceholder" aria-hidden>
+                            <MessageSquare className="contentDocIcon" />
+                          </span>
+                        )}
+                        <div className="contentDocCell">
                           <strong className="contentRowTitle">{c.title}</strong>
-                        </div>
-                        <div className="contentDocSubRow">
-                          {c.engine && <Identity id={c.engine} />}
-                          {c.model && (
-                            <span className="pill muted">
-                              <LocalModel id={c.model} />
-                            </span>
-                          )}
-                          {c.excerpt && <small className="contentExcerptInline">· {c.excerpt}</small>}
+                          <div className="contentDocSubRow">
+                            {c.engine && <Identity id={c.engine} />}
+                            {c.model && (
+                              <span className="pill muted">
+                                <LocalModel id={c.model} />
+                              </span>
+                            )}
+                            {c.excerpt && <small className="contentExcerptInline">· {c.excerpt}</small>}
+                          </div>
                         </div>
                       </div>
                     </td>
                     <td className="nowrapCell">
-                      <small>
-                        {c.fileCount > 0 ? (
-                          <span className="pill muted">
+                      <small className="contentCountBadges">
+                        {c.coverCount > 0 && (
+                          <span className="pill muted" title={t('Covers', '封面')}>
+                            <ImageIcon style={{ width: 11, height: 11 }} /> {c.coverCount}
+                          </span>
+                        )}
+                        {c.fileCount > 0 && (
+                          <span className="pill muted" title={t('Files', '文件')}>
                             <Paperclip style={{ width: 11, height: 11 }} /> {c.fileCount}
                           </span>
-                        ) : (
-                          '—'
                         )}
+                        {c.coverCount === 0 && c.fileCount === 0 && '—'}
                       </small>
                     </td>
                     <td className="nowrapCell">

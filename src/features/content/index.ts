@@ -135,6 +135,8 @@ export type ContentSessionSummary = {
   coverCount: number
   wordCount: number
   excerpt: string
+  coverPreviewUrl?: string
+  coverName?: string
   folderPath: string
   createdAt: number
   updatedAt: number
@@ -308,6 +310,61 @@ function listSessionCoverRows(
   }))
 }
 
+async function readLatestCoverPreview(
+  db: DatabaseSync,
+  sessionsDir: string,
+  brand: string,
+  sessionId: string
+): Promise<{ previewUrl?: string; name?: string }> {
+  const cover = db
+    .prepare(
+      `SELECT name,stored_name AS storedName,mime,size
+       FROM content_session_covers
+       WHERE brand=? AND session_id=?
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`
+    )
+    .get(brand, sessionId) as
+    { name: string; storedName: string; mime: string; size: number } | undefined
+  if (cover && cover.mime.startsWith('image/') && cover.size <= MAX_IMAGE_PREVIEW_BYTES) {
+    try {
+      const fullPath = join(sessionFolder(sessionsDir, brand, sessionId), 'covers', cover.storedName)
+      const buf = await readFile(fullPath)
+      if (buf.length <= MAX_IMAGE_PREVIEW_BYTES) {
+        return {
+          previewUrl: `data:${cover.mime};base64,${buf.toString('base64')}`,
+          name: cover.name
+        }
+      }
+    } catch {
+      /* fall through to generated image artifact */
+    }
+  }
+  const generated = db
+    .prepare(
+      `SELECT name,stored_name AS storedName,mime,size
+       FROM content_session_files
+       WHERE brand=? AND session_id=? AND source='generated' AND mime LIKE 'image/%'
+       ORDER BY created_at DESC, rowid DESC LIMIT 1`
+    )
+    .get(brand, sessionId) as
+    { name: string; storedName: string; mime: string; size: number } | undefined
+  if (generated && generated.size <= MAX_IMAGE_PREVIEW_BYTES) {
+    try {
+      const fullPath = join(sessionFolder(sessionsDir, brand, sessionId), 'files', generated.storedName)
+      const buf = await readFile(fullPath)
+      if (buf.length <= MAX_IMAGE_PREVIEW_BYTES) {
+        return {
+          previewUrl: `data:${generated.mime};base64,${buf.toString('base64')}`,
+          name: generated.name
+        }
+      }
+    } catch {
+      /* ignore unreadable file */
+    }
+  }
+  return {}
+}
+
 function summarizeSessionRow(
   sessionsDir: string,
   brand: string,
@@ -322,7 +379,8 @@ function summarizeSessionRow(
   },
   messages: ContentMessage[],
   fileCount: number,
-  coverCount = 0
+  coverCount = 0,
+  coverPreview?: { previewUrl?: string; name?: string }
 ): ContentSessionSummary {
   const latestAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const latestAny = messages[messages.length - 1]
@@ -339,6 +397,8 @@ function summarizeSessionRow(
     coverCount,
     wordCount: count,
     excerpt,
+    ...(coverPreview?.previewUrl ? { coverPreviewUrl: coverPreview.previewUrl } : {}),
+    ...(coverPreview?.name ? { coverName: coverPreview.name } : {}),
     folderPath: sessionFolder(sessionsDir, brand, row.id),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
@@ -756,7 +816,7 @@ async function ensureSessionRow(
 }
 
 export const content = {
-  'content.chatList': operation(z.strictObject(scope), (c, a) => {
+  'content.chatList': operation(z.strictObject(scope), async (c, a) => {
     const rows = c.db
       .prepare(
         `SELECT id,title,engine,model,effort,created_at AS createdAt,updated_at AS updatedAt
@@ -771,24 +831,35 @@ export const content = {
       createdAt: number
       updatedAt: number
     }>
-    return rows.map((row) => {
-      const messages = listSessionMessages(c.db, a.brand, row.id)
-      const fileCount = Number(
-        (
-          c.db
-            .prepare('SELECT COUNT(*) AS n FROM content_session_files WHERE brand=? AND session_id=?')
-            .get(a.brand, row.id) as { n: number }
-        ).n
-      )
-      const coverCount = Number(
-        (
-          c.db
-            .prepare('SELECT COUNT(*) AS n FROM content_session_covers WHERE brand=? AND session_id=?')
-            .get(a.brand, row.id) as { n: number }
-        ).n
-      )
-      return summarizeSessionRow(c.ports.sessionsDir, a.brand, row, messages, fileCount, coverCount)
-    })
+    return Promise.all(
+      rows.map(async (row) => {
+        const messages = listSessionMessages(c.db, a.brand, row.id)
+        const fileCount = Number(
+          (
+            c.db
+              .prepare('SELECT COUNT(*) AS n FROM content_session_files WHERE brand=? AND session_id=?')
+              .get(a.brand, row.id) as { n: number }
+          ).n
+        )
+        const coverCount = Number(
+          (
+            c.db
+              .prepare('SELECT COUNT(*) AS n FROM content_session_covers WHERE brand=? AND session_id=?')
+              .get(a.brand, row.id) as { n: number }
+          ).n
+        )
+        const coverPreview = await readLatestCoverPreview(c.db, c.ports.sessionsDir, a.brand, row.id)
+        return summarizeSessionRow(
+          c.ports.sessionsDir,
+          a.brand,
+          row,
+          messages,
+          fileCount,
+          coverCount,
+          coverPreview
+        )
+      })
+    )
   }),
 
   'content.chatCreate': operation(

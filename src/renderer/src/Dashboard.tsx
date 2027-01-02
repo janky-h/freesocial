@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useState } from 'react'
-import { ChevronRight, Play, Plus, Radar, RefreshCw, Users } from 'lucide-react'
+import { Play, Plus, Radar, RefreshCw, Users } from 'lucide-react'
 import { useBrowserStatus, browserLabel } from './browser'
-import { AccountName, DS } from './Identity'
+import { AccountName, DS, Logo } from './Identity'
+import { platforms } from '../../shared/catalog'
 import { Identity } from './Social'
 import type { Output } from '../../shared/api'
 import { profileMetrics } from './AccountCenter'
@@ -11,10 +12,11 @@ import { brand, call, go, notify, openAccountCenter, openQueueComposer, run, sta
 import {
   buildAccountCards,
   buildAudienceSeries,
-  metricUnitLabel,
+  buildProfileSummary,
   platformDisplayName,
   type AccountCardData,
-  type AudienceSeries
+  type AudienceSeries,
+  type ProfileTotalsSummary
 } from './dashboardMetrics'
 
 function formatClock(now: Date, locale: Locale) {
@@ -37,6 +39,68 @@ function formatAxisNum(n: number) {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 10_000) return `${Math.round(n / 1000)}k`
   return n.toLocaleString()
+}
+
+function PlatformMark({ platform, color }: { platform: string; color: string }) {
+  const entry = platforms.find((p) => p.id === platform)
+  if (!entry) return <i style={{ background: color }} />
+  return <Logo mark={{ color: entry.logo.color, paths: [entry.logo.path] }} />
+}
+
+function PlatformBreakdownChart({ summary, locale }: { summary: ProfileTotalsSummary; locale: Locale }) {
+  const bars = summary.bars
+  const maxVal = Math.max(...bars.map((b) => b.followers ?? 0), 1)
+  return (
+    <div className="dashStackedWrap">
+      <div className="dashStackedHead">
+        <span className="dashSubTitle">
+          {t('Followers by platform (Account Center sync)', '各平台粉丝分布（账号中心实采）')}
+        </span>
+        <small className="dashChartHint">
+          {t(
+            'Daily stacked curve plots automatically once 2+ days of monitor history are collected.',
+            '采集满 2 天监测历史后将自动切换为 30 天堆叠走势图。'
+          )}
+        </small>
+      </div>
+      <div
+        className="dashBreakdownChart"
+        role="img"
+        aria-label={t('Platform followers summary chart', '各平台粉丝汇总图表')}
+      >
+        {bars.map((b) => {
+          const val = b.followers
+          const pct = val !== null && val > 0 ? Math.max(4, Math.round((val / maxVal) * 100)) : 0
+          const share =
+            val !== null && summary.totalFollowers && summary.totalFollowers > 0
+              ? Number(((val / summary.totalFollowers) * 100).toFixed(1))
+              : null
+          return (
+            <div key={b.platform} className="dashBreakdownRow">
+              <span className="dashBreakdownLabel">
+                <PlatformMark platform={b.platform} color={b.color} />
+                <span>{platformDisplayName(b.platform, locale)}</span>
+              </span>
+              <div className="dashBreakdownTrack">
+                {val !== null ? (
+                  <span
+                    className="dashBreakdownFill"
+                    style={{ width: `${pct}%`, background: b.color }}
+                  />
+                ) : (
+                  <span className="dashBreakdownEmpty" />
+                )}
+              </div>
+              <span className="dashBreakdownVal">
+                <b>{val !== null ? val.toLocaleString() : '—'}</b>
+                {share !== null && <small>{share}%</small>}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
 }
 
 function StackedAreaChart({ audience, locale }: { audience: AudienceSeries; locale: Locale }) {
@@ -116,7 +180,7 @@ function StackedAreaChart({ audience, locale }: { audience: AudienceSeries; loca
           <div className="dashMiniLegend">
             {layers.slice(0, 8).map((l) => (
               <span key={l.platform} className="dashLegendDot">
-                <i style={{ background: l.color }} />
+                <PlatformMark platform={l.platform} color={l.color} />
                 {platformDisplayName(l.platform, locale)}
               </span>
             ))}
@@ -232,8 +296,8 @@ function StackedAreaChart({ audience, locale }: { audience: AudienceSeries; loca
           <div className="dashStackedEmptyOverlay">
             <small>
               {t(
-                'Run DSphere monitors across 2+ days to plot the stacked platform trend.',
-                '通过 DSphere 浏览器监测满 2 天后自动绘制各平台堆叠走势。'
+                'Sync accounts or run DSphere monitors across 2+ days to plot the stacked platform trend.',
+                '同步账号资料或通过 DSphere 浏览器监测满 2 天后自动绘制平台汇总图表。'
               )}
             </small>
             <button type="button" className="sm" onClick={() => go('monitors')}>
@@ -250,29 +314,14 @@ function StackedAreaChart({ audience, locale }: { audience: AudienceSeries; loca
 function AccountSparkline({ values, color }: { values: number[]; color: string }) {
   const gradId = useId().replace(/:/g, '')
   const w = 160
-  const h = 76
-  if (values.length < 2) {
-    return (
-      <div className="dashSparkEmpty">
-        <svg viewBox={`0 0 ${w} ${h}`} aria-hidden>
-          <line
-            x1="4"
-            y1={h - 14}
-            x2={w - 4}
-            y2={h - 14}
-            stroke="var(--dsw-alias-border-l2)"
-            strokeDasharray="3 3"
-          />
-        </svg>
-      </div>
-    )
-  }
+  const h = 48
+  if (values.length < 2) return null
   const min = Math.min(...values)
   const max = Math.max(...values)
   const span = max - min || 1
   const padX = 2
-  const padTop = 8
-  const padBot = 6
+  const padTop = 6
+  const padBot = 4
   const coords = values.map((v, i) => {
     const x = padX + (i / (values.length - 1)) * (w - padX * 2)
     const y = h - padBot - ((v - min) / span) * (h - padTop - padBot)
@@ -282,7 +331,7 @@ function AccountSparkline({ values, color }: { values: number[]; color: string }
   const area = `${padX},${h} ${line} ${(w - padX).toFixed(1)},${h}`
   return (
     <svg
-      className="dashSparkSvg"
+      className="dashSparkSvg dashSparkCompact"
       viewBox={`0 0 ${w} ${h}`}
       preserveAspectRatio="none"
       aria-label={t('Account metric trend', '账号指标走势')}
@@ -306,10 +355,28 @@ function AccountSparkline({ values, color }: { values: number[]; color: string }
   )
 }
 
-function PlatformAccountCard({ card, locale }: { card: AccountCardData; locale: Locale }) {
+function publicIdLabel(platform: string) {
+  if (platform === 'douyin') return t('Douyin ID', '抖音号')
+  if (platform === 'weixin-official') return t('Weixin ID', '公众号 ID')
+  if (platform === 'xiaohongshu') return t('RedNote ID', '小红书号')
+  return t('Public ID', '公开 ID')
+}
+
+function PlatformAccountCard({
+  card,
+  profile,
+  locale
+}: {
+  card: AccountCardData
+  profile?: Output<'account.profileRefresh'>
+  locale: Locale
+}) {
   const { account } = card
-  const unitLabel = metricUnitLabel(card.metricKey, locale)
-  const isSignedIn = account.sessionStatus === 'signed-in'
+  const details = profile?.details
+  const name = details?.name
+  const publicId = details?.publicId
+  const showId = !!publicId && publicId !== account.label && publicId !== name
+  const readAt = profile ? new Date(profile.observedAt) : null
   const sessionWarn =
     account.sessionStatus === 'signed-out' ||
     account.sessionStatus === 'mismatch' ||
@@ -319,38 +386,52 @@ function PlatformAccountCard({ card, locale }: { card: AccountCardData; locale: 
     <button
       type="button"
       className="dashAccountCard"
-      onClick={() => go(card.watchCount > 0 ? 'monitors' : 'accounts')}
+      title={t('Open Account Center', '打开账号中心')}
+      onClick={() => openAccountCenter(account.id)}
     >
       <div className="dashAccountHead">
-        <AccountName account={account} />
-        <span
-          className={'dashAccountState ' + (isSignedIn ? 'ok' : sessionWarn ? 'warn' : 'muted')}
-          title={unitLabel}
-        >
-          <span className={'dot ' + (isSignedIn ? 'online' : sessionWarn ? 'warn' : '')} />
-          {card.primaryValue !== null
-            ? unitLabel
-            : isSignedIn
-              ? t('Ready', '已登录')
-              : account.sessionStatus === 'browser-signed-in'
-                ? t('Browser signed in', '浏览器已登录')
-                : account.sessionStatus === 'mismatch'
-                  ? t('Different account', '其他账号已登录')
-                  : account.sessionStatus === 'offline'
-                    ? t('Offline', '离线')
-                    : sessionWarn
-                      ? t('Sign-in', '需登录')
-                      : t('Unchecked', '未检测')}
+        <span className="dashProfileIdentity">
+          <AccountName account={account} />
+          {name && name !== account.label && (
+            <small title={name}>
+              {t('Nickname', '昵称')} · <bdi>{name}</bdi>
+            </small>
+          )}
+          {showId && (
+            <small title={publicId}>
+              {publicIdLabel(account.platform)} · <bdi>{publicId}</bdi>
+            </small>
+          )}
         </span>
+        <SessionBadge status={account.sessionStatus} />
       </div>
 
-      <div className="dashAccountNum">
-        {card.primaryValue !== null ? card.primaryValue.toLocaleString() : '—'}
+      {/* 2x2 Account Summary Fields: Followers, Following, Likes received, Posts */}
+      <div className="dashCardMetrics">
+        {profileMetrics(details).map(([label, value]) => (
+          <div key={label} className="dashCardMetricCell">
+            <small>{label}</small>
+            <strong>{value ?? '—'}</strong>
+          </div>
+        ))}
       </div>
 
-      <div className="dashAccountDeltas">
-        {card.deltaToday !== null || card.delta7d !== null ? (
-          <>
+      {card.sparkline.length >= 2 && (
+        <div className="dashAccountSparkWrap compact">
+          <AccountSparkline values={card.sparkline} color={card.color} />
+        </div>
+      )}
+
+      <div className="dashAccountCardFoot">
+        {readAt ? (
+          <span className="dashCardMeta">
+            <small>{t('Last read', '读取时间')}</small>
+            <time dateTime={readAt.toISOString()} title={readAt.toLocaleString(locale)}>
+              {readAt.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
+            </time>
+          </span>
+        ) : card.deltaToday !== null || card.delta7d !== null ? (
+          <div className="dashAccountDeltas">
             {card.deltaToday !== null && (
               <span className={'dashDeltaPill ' + (card.deltaToday >= 0 ? 'up' : 'down')}>
                 {t('Today', '今日')} {formatDelta(card.deltaToday)}
@@ -361,112 +442,24 @@ function PlatformAccountCard({ card, locale }: { card: AccountCardData; locale: 
                 {t('7d', '7天')} {formatDelta(card.delta7d)}
               </span>
             )}
-          </>
+          </div>
         ) : card.hasError ? (
           <span className="dashDeltaPill warn">{t('Refresh paused', '采集受阻')}</span>
         ) : sessionWarn ? (
           <span className="dashDeltaPill warn">{t('Sign-in needed', '需登录验证')}</span>
         ) : (
           <span className="dashDeltaPill muted">
-            {card.watchCount > 0
-              ? t('Recording started', '等待首次采样')
-              : account.instance
-                ? t('Bound · no monitor', '已绑定 · 未监测')
-                : t('Local · unbound', '本地账号 · 未绑定')}
+            {account.instance
+              ? t('Not synced yet', '未同步资料')
+              : t('Local · unbound', '本地账号 · 未绑定')}
+          </span>
+        )}
+        {card.unreadComments > 0 && (
+          <span className="dashDeltaPill warn">
+            {card.unreadComments} {t('unread', '未读')}
           </span>
         )}
       </div>
-
-      <div className="dashAccountSparkWrap">
-        <AccountSparkline values={card.sparkline} color={card.color} />
-      </div>
-
-      <div className="dashAccountFoot">
-        <div className="dashAccountFootCol">
-          <span className="dashAccountFootLabel">
-            {card.latestTitle ? card.latestTitle.slice(0, 14) : t('Latest post', '最新内容')}
-          </span>
-          <strong>{card.latestValue !== null ? card.latestValue.toLocaleString() : '—'}</strong>
-        </div>
-        <div className="dashAccountFootCol">
-          <span className="dashAccountFootLabel">
-            {card.prevTitle
-              ? card.prevTitle.slice(0, 14)
-              : card.unreadComments > 0
-                ? t('Unread', '未读评论')
-                : t('Engage rate', '互动率')}
-          </span>
-          <strong>
-            {card.prevValue !== null
-              ? card.prevValue.toLocaleString()
-              : card.unreadComments > 0
-                ? card.unreadComments.toLocaleString()
-                : card.engagementRate !== null
-                  ? `${card.engagementRate}%`
-                  : '—'}
-          </strong>
-          {card.prevValue !== null && card.engagementRate !== null && (
-            <small className="dashAccountEngSub">
-              {t('Rate', '互动率')} {card.engagementRate}%
-            </small>
-          )}
-        </div>
-      </div>
-    </button>
-  )
-}
-
-function SavedProfileRow({
-  account,
-  profile,
-  locale
-}: {
-  account: Account
-  profile: Output<'account.profileRefresh'>
-  locale: Locale
-}) {
-  const { details, observedAt } = profile
-  const name = details.name
-  const publicId = details.publicId
-  const showId = publicId !== account.label && publicId !== name
-  const readAt = new Date(observedAt)
-  return (
-    <button
-      type="button"
-      className="dashSavedProfile"
-      title={t('Open Account Center', '打开账号中心')}
-      onClick={() => openAccountCenter(account.id)}
-    >
-      <span className="dashProfileIdentity">
-        <AccountName account={account} />
-        {name && name !== account.label && (
-          <small title={name}>
-            {t('Nickname', '昵称')} · <bdi>{name}</bdi>
-          </small>
-        )}
-        {showId && (
-          <small title={publicId}>
-            {account.platform === 'douyin' ? t('Douyin ID', '抖音号') : t('Public ID', '公开 ID')} ·{' '}
-            <bdi>{publicId}</bdi>
-          </small>
-        )}
-      </span>
-      <span className="dashProfileMetrics">
-        {profileMetrics(details).map(([label, value]) => (
-          <span key={label}>
-            <small>{label}</small>
-            <strong>{value ?? '—'}</strong>
-          </span>
-        ))}
-      </span>
-      <span className="dashProfileTime">
-        <SessionBadge status={account.sessionStatus} />
-        <small>{t('Last read', '读取时间')}</small>
-        <time dateTime={readAt.toISOString()} title={readAt.toLocaleString(locale)}>
-          {readAt.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
-        </time>
-      </span>
-      <ChevronRight aria-hidden />
     </button>
   )
 }
@@ -520,16 +513,48 @@ export function Dashboard() {
     [accounts, summary.watches, summary.jobs, nowMs]
   )
 
-  const byId = new Map(accounts.map((a) => [a.id, a]))
-  const savedProfiles = summary.profiles.flatMap(({ accountId, profile }) => {
-    const account = byId.get(accountId)
-    return account && !account.pending && account.instance ? [{ account, profile }] : []
-  })
-  const savedIds = new Set(savedProfiles.map((row) => row.account.id))
-  const statusCards = accountCards.filter(
-    (card) => card.watchCount > 0 || !savedIds.has(card.account.id)
+  const profileSummary = useMemo(
+    () => buildProfileSummary(accounts, summary.profiles),
+    [accounts, summary.profiles]
   )
-  const showReach = audience.total !== null || !savedProfiles.length
+
+  const profileByAccount = useMemo(() => {
+    const map = new Map<string, Output<'account.profileRefresh'>>()
+    for (const entry of summary.profiles) {
+      const acc = accounts.find((a) => a.id === entry.accountId)
+      if (acc && !acc.pending && acc.instance) map.set(entry.accountId, entry.profile)
+    }
+    return map
+  }, [accounts, summary.profiles])
+
+  const useWatchHero = audience.total !== null
+  const heroTotal = useWatchHero ? audience.total : profileSummary.totalFollowers
+  const showBreakdownChart =
+    audience.stackedDays.length < 2 &&
+    profileSummary.bars.some((b) => b.followers !== null && b.followers > 0)
+
+  const distributionSlices = useMemo(() => {
+    if (useWatchHero) {
+      return audience.slices.map((s) => ({
+        platform: s.platform,
+        color: s.color,
+        value: s.value,
+        sharePct: s.sharePct
+      }))
+    }
+    return profileSummary.bars.map((b) => ({
+      platform: b.platform,
+      color: b.color,
+      value: b.followers,
+      sharePct:
+        b.followers !== null && profileSummary.totalFollowers && profileSummary.totalFollowers > 0
+          ? Number(((b.followers / profileSummary.totalFollowers) * 100).toFixed(1))
+          : null
+    }))
+  }, [useWatchHero, audience.slices, profileSummary])
+
+  const distributionTotal = useWatchHero ? audience.total : profileSummary.totalFollowers
+
   const browserOnline = !!browser?.instances.length
   const installedOffline = !browserOnline && browser?.installation === 'detected'
   const binding = data?.automationBinding ?? null
@@ -655,19 +680,15 @@ export function Dashboard() {
           </div>
         </div>
 
-        {/* Tier 1: Full-width Overall Platform Reach & Account Health Card */}
+        {/* Tier 1: Full-width Top-Level Summary Chart Card */}
         <article className="dashCard dashAudienceCard">
           <div className="dashCardHead">
             <div className="dashAudienceHeadLeft">
-              <h2>
-                {savedProfiles.length
-                  ? t('Account overview', '账号总览')
-                  : t('Platform Reach & Account Overview', '全平台声量与账号总览')}
-              </h2>
+              <h2>{t('Platform Reach & Account Overview', '全平台声量与账号总览')}</h2>
               <small>
                 {t(
-                  `${accounts.length} accounts across ${audience.platformCount} platforms · SQLite`,
-                  `${audience.platformCount} 个平台 · ${accounts.length} 个账号合计 · SQLite`
+                  `${accounts.length} accounts across ${audience.platformCount} platforms · ${profileSummary.syncedAccounts} synced · SQLite`,
+                  `${audience.platformCount} 个平台 · ${accounts.length} 个账号 · 已同步 ${profileSummary.syncedAccounts} 个 · SQLite`
                 )}
               </small>
             </div>
@@ -689,21 +710,13 @@ export function Dashboard() {
             </div>
           </div>
 
-          {savedProfiles.length > 0 && (
-            <div className="dashSavedProfiles">
-              {savedProfiles.map(({ account, profile }) => (
-                <SavedProfileRow key={account.id} account={account} profile={profile} locale={locale} />
-              ))}
-            </div>
-          )}
-          {showReach && (
-            <>
-              {savedProfiles.length > 0 && <h3>{t('Monitored reach', '监测内容触达量')}</h3>}
-              <div className="dashHeroStatRow">
-                <strong className="dashHeroStat">
-                  {audience.total !== null ? audience.total.toLocaleString() : '—'}
-                </strong>
-                <div className="dashHeroDeltas">
+          <div className="dashHeroStatRow">
+            <strong className="dashHeroStat">
+              {heroTotal !== null ? heroTotal.toLocaleString() : '—'}
+            </strong>
+            <div className="dashHeroDeltas">
+              {useWatchHero ? (
+                <>
                   {audience.deltaToday !== null && (
                     <span className={'dashDeltaPill ' + (audience.deltaToday >= 0 ? 'up' : 'down')}>
                       {t('Today', '今日')} {formatDelta(audience.deltaToday)}
@@ -723,52 +736,72 @@ export function Dashboard() {
                     audience.delta7d === null &&
                     audience.delta30d === null && (
                       <span className="dashDeltaPill muted">
-                        {audience.total !== null
-                          ? t('Baseline building', '等待次日对比基线')
-                          : t('Awaiting first sample', '等待首次监测采集')}
+                        {t('Baseline building', '等待次日对比基线')}
                       </span>
                     )}
-                </div>
+                </>
+              ) : profileSummary.syncedAccounts > 0 ? (
+                <>
+                  <span className="dashDeltaPill up">{t('Total followers', '全平台粉丝')}</span>
+                  {profileSummary.totalLikes !== null && (
+                    <span className="dashDeltaPill muted">
+                      {t('Likes received', '获赞')} {profileSummary.totalLikes.toLocaleString()}
+                    </span>
+                  )}
+                  {profileSummary.totalPosts !== null && (
+                    <span className="dashDeltaPill muted">
+                      {t('Posts', '作品')} {profileSummary.totalPosts.toLocaleString()}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="dashDeltaPill muted">
+                  {t('Awaiting first sample', '等待首次同步或监测采集')}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Horizontal Multi-Platform Share Bar */}
+          {distributionSlices.length > 0 && (
+            <>
+              <div className="dashDistBar" aria-hidden>
+                {distributionSlices.map((s) => {
+                  const pct =
+                    distributionTotal && distributionTotal > 0 && s.value !== null
+                      ? Math.max(3, (s.value / distributionTotal) * 100)
+                      : 100 / distributionSlices.length
+                  return (
+                    <span
+                      key={s.platform}
+                      style={{
+                        width: `${pct}%`,
+                        background: s.value !== null ? s.color : 'var(--dsw-alias-border-l2)'
+                      }}
+                      title={`${platformDisplayName(s.platform, locale)}: ${s.value !== null ? s.value.toLocaleString() : '—'}`}
+                    />
+                  )
+                })}
               </div>
 
-              {/* Horizontal Multi-Platform Share Bar */}
-              {audience.slices.length > 0 && (
-                <>
-                  <div className="dashDistBar" aria-hidden>
-                    {audience.slices.map((s) => {
-                      const pct =
-                        audience.total && audience.total > 0 && s.value !== null
-                          ? Math.max(3, (s.value / audience.total) * 100)
-                          : 100 / audience.slices.length
-                      return (
-                        <span
-                          key={s.platform}
-                          style={{
-                            width: `${pct}%`,
-                            background: s.value !== null ? s.color : 'var(--dsw-alias-border-l2)'
-                          }}
-                          title={`${platformDisplayName(s.platform, locale)}: ${s.value !== null ? s.value.toLocaleString() : '—'}`}
-                        />
-                      )
-                    })}
-                  </div>
-
-                  <div className="dashDistLegend">
-                    {audience.slices.slice(0, 10).map((s) => (
-                      <span key={s.platform} className="dashDistItem">
-                        <i style={{ background: s.color }} />
-                        <span className="dashDistName">{platformDisplayName(s.platform, locale)}</span>
-                        <b>{s.value !== null ? s.value.toLocaleString() : '—'}</b>
-                        {s.sharePct !== null && <small>{s.sharePct}%</small>}
-                      </span>
-                    ))}
-                  </div>
-                </>
-              )}
-
-              {/* 30-day Stacked Area Chart */}
-              <StackedAreaChart audience={audience} locale={locale} />
+              <div className="dashDistLegend">
+                {distributionSlices.slice(0, 10).map((s) => (
+                  <span key={s.platform} className="dashDistItem">
+                    <PlatformMark platform={s.platform} color={s.color} />
+                    <span className="dashDistName">{platformDisplayName(s.platform, locale)}</span>
+                    <b>{s.value !== null ? s.value.toLocaleString() : '—'}</b>
+                    {s.sharePct !== null && <small>{s.sharePct}%</small>}
+                  </span>
+                ))}
+              </div>
             </>
+          )}
+
+          {/* Top-level summary chart: 30-day stacked area OR platform breakdown bar chart */}
+          {showBreakdownChart ? (
+            <PlatformBreakdownChart summary={profileSummary} locale={locale} />
+          ) : (
+            <StackedAreaChart audience={audience} locale={locale} />
           )}
 
           <small className="dashCardFootNote">
@@ -779,12 +812,17 @@ export function Dashboard() {
           </small>
         </article>
 
-        {/* Tier 2: Per-Account Status & Trend Cards */}
+        {/* Tier 2: Per-Account Cards with Followers / Following / Likes received / Posts */}
         <div className="dashAccountSection">
           {accounts.length > 0 ? (
             <div className="dashAccountGrid">
-              {statusCards.map((card) => (
-                <PlatformAccountCard key={card.account.id} card={card} locale={locale} />
+              {accountCards.map((card) => (
+                <PlatformAccountCard
+                  key={card.account.id}
+                  card={card}
+                  profile={profileByAccount.get(card.account.id)}
+                  locale={locale}
+                />
               ))}
             </div>
           ) : (
@@ -795,7 +833,7 @@ export function Dashboard() {
                 <small>
                   {t(
                     'Add accounts manually or sync from DSphere Work Portal to track each account in its own card here.',
-                    '手动添加或从 DSphere 工作门户同步账号后，这里将为每个社交账号展示独立的状态与趋势卡片。'
+                    '手动添加或从 DSphere 工作门户同步账号后，这里将为每个社交账号展示独立的状态与数据卡片。'
                   )}
                 </small>
               </div>

@@ -842,7 +842,11 @@ function Providers() {
     [model, type] = useState(''),
     [key, password] = useState(''),
     [workspace, change] = useState(''),
-    [protocol, api] = useState<'messages' | 'responses' | 'chat-completions'>('chat-completions')
+    [protocol, api] = useState<'messages' | 'responses' | 'chat-completions'>('chat-completions'),
+    [testing, setTesting] = useState(false),
+    [testResult, setTestResult] = useState<
+      { ok: true; host: string; latencyMs: number } | { ok: false; message: string } | null
+    >(null)
   const p = providers.find((x) => x.id === id),
     r = p?.profiles[area]
   const baseUrl = r ? r.baseUrl.replace('{WorkspaceId}', workspace || '{WorkspaceId}') : customUrl
@@ -856,6 +860,14 @@ function Providers() {
       editing.protocol !== selectedProtocol)
   const keepKey = !!editing && !destinationChanged && !local
   const changed = !editing || destinationChanged || model.trim() !== editing.model || !!key.trim()
+  const canTest =
+    !testing &&
+    !!model.trim() &&
+    !baseUrl.includes('{WorkspaceId}') &&
+    (local || keepKey || !!key.trim())
+  useEffect(() => {
+    setTestResult(null)
+  }, [open, id, area, workspace, customUrl, protocol, model, key])
   const entries = providers.filter((a) =>
     [
       a.id,
@@ -874,6 +886,59 @@ function Providers() {
     change('')
     type('')
     endpoint('')
+  }
+  const testDraft = () => {
+    if (!canTest) return
+    setTesting(true)
+    setTestResult(null)
+    void (async () => {
+      try {
+        const res = await call('profile.testDraft', {
+          brand: brand(),
+          provider: id,
+          region: selectedRegion,
+          model: model.trim(),
+          baseUrl,
+          protocol: selectedProtocol,
+          key,
+          ...(editing ? { id: editing.id, revision: editing.revision } : {})
+        })
+        setTestResult({ ok: true, host: res.host, latencyMs: res.latencyMs })
+        notify(
+          t(
+            `Connection verified · ${res.host} (${res.latencyMs}ms)`,
+            `连接测试通过 · ${res.host}（${res.latencyMs}ms）`
+          )
+        )
+      } catch (e) {
+        const code = e instanceof Error ? e.message : 'unexpected'
+        const message =
+          code === 'canceled'
+            ? t('Test request canceled.', '已取消测试请求。')
+            : code === 'denied'
+              ? t(
+                  'API key was rejected (401/403). Check your key, region, and model access.',
+                  'API 密钥无效或无权限（401/403），请检查密钥、服务区域和模型权限。'
+                )
+              : code === 'invalid'
+                ? t(
+                    'Check the base URL, model ID, and API key format.',
+                    '请检查基础地址、模型标识和 API 密钥格式。'
+                  )
+                : code === 'stale'
+                  ? t(
+                      'The saved profile changed. Close and reopen this drawer before testing.',
+                      '已保存的配置发生变更，请关闭并重新打开抽屉后再测试。'
+                    )
+                  : t(
+                      'Connection failed or unexpected model response. Check endpoint, region, and model ID.',
+                      '无法连接到端点或模型返回异常，请检查基础地址、服务区域和模型标识。'
+                    )
+        setTestResult({ ok: false, message })
+      } finally {
+        setTesting(false)
+      }
+    })()
   }
   const saveProfile = () =>
     run(async () => {
@@ -1013,15 +1078,21 @@ function Providers() {
             close={close}
             focus={editing ? 'input[name=model]' : 'select'}
             actions={
-              <button
-                className="primary"
-                type="submit"
-                form="modelForm"
-                disabled={!changed || !model.trim() || (!local && !keepKey && !key.trim())}
-              >
-                <Check />
-                {editing ? t('Save changes', '保存更改') : t('Save profile', '保存配置')}
-              </button>
+              <>
+                <button type="button" disabled={!canTest} onClick={testDraft}>
+                  <ShieldCheck />
+                  {testing ? t('Testing…', '测试中…') : t('Test connection', '测试连接')}
+                </button>
+                <button
+                  className="primary"
+                  type="submit"
+                  form="modelForm"
+                  disabled={!changed || !model.trim() || (!local && !keepKey && !key.trim())}
+                >
+                  <Check />
+                  {editing ? t('Save changes', '保存更改') : t('Save profile', '保存配置')}
+                </button>
+              </>
             }
           >
             <form
@@ -1174,6 +1245,19 @@ function Providers() {
                     )}
                   </small>
                 </>
+              )}
+              {testResult && (
+                <div role="status" className={'profileTestStatus ' + (testResult.ok ? 'ok' : 'warn')}>
+                  <span className={'dot ' + (testResult.ok ? 'online' : 'warn')} />
+                  <span>
+                    {testResult.ok
+                      ? t(
+                          `Connection verified · ${testResult.host} · ${testResult.latencyMs}ms`,
+                          `连接测试通过 · ${testResult.host} · ${testResult.latencyMs}ms`
+                        )
+                      : testResult.message}
+                  </span>
+                </div>
               )}
             </form>
           </Drawer>

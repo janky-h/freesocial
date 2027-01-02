@@ -983,6 +983,38 @@ html[data-platform='darwin'] .narrow header {
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
+.contentCardLead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.contentCardCover,
+.contentCardCoverPlaceholder {
+  width: 64px;
+  height: 48px;
+  border-radius: 10px;
+  flex: none;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+.contentCardCover {
+  object-fit: cover;
+  display: block;
+  background: var(--dsw-alias-bg-module-platform);
+  box-shadow: var(--dsw-shadow-lv1);
+}
+.contentCardCoverPlaceholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-tertiary);
+}
+.contentCountBadges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .contentDocCell {
   display: flex;
   flex-direction: column;
@@ -2770,6 +2802,26 @@ html[data-platform='darwin'] .narrow header {
   gap: 8px;
   padding-top: 4px;
 }
+.profileTestStatus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 12.5px;
+  line-height: 18px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+.profileTestStatus.ok {
+  background: var(--dsw-alias-state-success-tertiary);
+  color: var(--dsw-alias-state-success-label);
+  border-color: rgba(34, 197, 94, 0.25);
+}
+.profileTestStatus.warn {
+  background: var(--dsw-alias-state-warn-tertiary);
+  color: var(--dsw-alias-state-warn-label);
+  border-color: rgba(245, 158, 11, 0.3);
+}
 
 /* Forms & Rows (ework ConfigField rhythm) */
 .form,
@@ -3941,6 +3993,12 @@ body[data-ds-dark-theme] .dashCoverFrame {
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
+.dashDistItem .mark,
+.dashLegendDot .mark {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
 .dashDistItem i,
 .dashLegendDot i {
   width: 7px;
@@ -4106,10 +4164,91 @@ body[data-ds-dark-theme] .dashCoverFrame {
   font-weight: 600;
 }
 
+/* Top-level Platform Breakdown Chart */
+.dashChartHint {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dashBreakdownChart {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+.dashBreakdownRow {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) minmax(0, 1fr) minmax(88px, auto);
+  align-items: center;
+  gap: 12px;
+}
+.dashBreakdownLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  min-width: 0;
+}
+.dashBreakdownLabel .mark {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.dashBreakdownLabel i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+.dashBreakdownLabel span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dashBreakdownTrack {
+  height: 10px;
+  border-radius: 999px;
+  background: var(--dsw-alias-border-l1);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+.dashBreakdownFill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 220ms var(--ds-ease-in-out);
+}
+.dashBreakdownEmpty {
+  width: 100%;
+  height: 1px;
+  border-top: 1px dashed var(--dsw-alias-border-l3);
+}
+.dashBreakdownVal {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.dashBreakdownVal b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.dashBreakdownVal small {
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 /* Tier 2: Bottom Per-Platform Account Cards */
 .dashAccountGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(244px, 1fr));
   gap: 12px;
 }
 .dashAccountCard {
@@ -4117,14 +4256,15 @@ body[data-ds-dark-theme] .dashCoverFrame {
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-radius-xl);
   box-shadow: var(--dsw-shadow-lv1);
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 12px;
   text-align: left;
   white-space: normal;
-  min-height: 224px;
+  min-height: 204px;
   transition:
     transform 150ms var(--ds-ease-in-out),
     border-color 150ms var(--ds-ease-in-out),
@@ -4140,13 +4280,21 @@ body[data-ds-dark-theme] .dashCoverFrame {
 }
 .dashAccountHead {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
 }
+.dashAccountHead .dashProfileIdentity {
+  flex: 1;
+  min-width: 0;
+}
+.dashAccountHead .dashProfileIdentity small {
+  font-size: 11.5px;
+  line-height: 16px;
+}
 .dashAccountHead .identity {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   min-width: 0;
   overflow: hidden;
@@ -4155,6 +4303,68 @@ body[data-ds-dark-theme] .dashCoverFrame {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.dashAccountHead .accountStatus {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 7px;
+}
+.dashCardMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  padding: 10px 12px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  width: 100%;
+}
+.dashCardMetricCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.dashCardMetricCell small {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dashCardMetricCell strong {
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--dsw-alias-label-primary);
+  font-variant-numeric: tabular-nums;
+}
+.dashAccountSparkWrap.compact {
+  min-height: 44px;
+  flex: none;
+  padding: 0;
+}
+.dashSparkSvg.dashSparkCompact {
+  height: 44px;
+}
+.dashAccountCardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  width: 100%;
+}
+.dashCardMeta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.dashCardMeta time {
+  color: var(--dsw-alias-label-secondary);
 }
 .dashAccountUnit {
   flex: none;
