@@ -5,7 +5,8 @@ import {
   applyUpgradeV5,
   ensureDeliveryProgress,
   ensureDailyHistory,
-  accountSessionSchema
+  accountSessionSchema,
+  platformTrendSchema
 } from '../../../features/social/schema'
 import { contentSchema, ensureContentSessionModel } from '../../../features/content/schema'
 import { DatabaseSync } from 'node:sqlite'
@@ -61,6 +62,7 @@ export function openDb(file: string) {
   if (v !== 5) transaction(db, () => applyUpgradeV5(db))
   ensureDeliveryProgress(db)
   db.exec(accountSessionSchema)
+  db.exec(platformTrendSchema)
   transaction(db, () => ensureDailyHistory(db))
   db.exec(agentInventorySchema)
   db.exec(contentSchema)

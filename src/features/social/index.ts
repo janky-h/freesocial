@@ -43,6 +43,7 @@ import {
 } from './accountSchedule'
 import { dayRange, profileDays, watchDays } from './dailyHistory'
 import { refreshSessions } from './accountSession'
+import { runDuePlatformTrend, trendOps } from './platformTrends'
 import type { AutomationBinding, JobStep, SessionStatus } from '../../shared/types'
 export type Link = {
   platform: string
@@ -1575,7 +1576,7 @@ export const social = {
         return result.session
       })
     }
-    if (!w) return false
+    if (!w) return runDuePlatformTrend(c, a.brand)
     const l = link(c, a.brand, w.account)
     await enqueue(
       c,
@@ -1686,5 +1687,6 @@ export const social = {
     }
     c.changed()
     return { verifiedAccounts, refreshedWatches, failedWatches }
-  })
+  }),
+  ...trendOps
 }

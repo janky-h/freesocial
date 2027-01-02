@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useState } from 'react'
-import { Play, Plus, Radar, RefreshCw, Users } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { Plus, RefreshCw, Users } from 'lucide-react'
 import { useBrowserStatus, browserLabel } from './browser'
 import { AccountName, DS, Logo } from './Identity'
 import { platforms } from '../../shared/catalog'
@@ -10,15 +10,7 @@ import { profileMetrics } from './AccountCenter'
 import { SessionBadge } from './Accounts'
 import type { Account, Locale } from '../../shared/types'
 import { brand, call, go, notify, openAccountCenter, openQueueComposer, run, state, t } from './state'
-import {
-  buildAccountCards,
-  buildAudienceSeries,
-  buildProfileSummary,
-  platformDisplayName,
-  type AccountCardData,
-  type AudienceSeries,
-  type ProfileTotalsSummary
-} from './dashboardMetrics'
+import { buildProfileSummary, platformDisplayName, type ProfileTotalsSummary } from './dashboardMetrics'
 
 function formatClock(now: Date, locale: Locale) {
   const month = now.getMonth() + 1
@@ -30,16 +22,6 @@ function formatClock(now: Date, locale: Locale) {
   const hh = String(now.getHours()).padStart(2, '0')
   const mm = String(now.getMinutes()).padStart(2, '0')
   return { date: `${month}/${day} ${weekday}`, time: `${hh}:${mm}` }
-}
-
-function formatDelta(val: number) {
-  return val >= 0 ? `+${val.toLocaleString()}` : val.toLocaleString()
-}
-
-function formatAxisNum(n: number) {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 10_000) return `${Math.round(n / 1000)}k`
-  return n.toLocaleString()
 }
 
 function PlatformMark({ platform, color }: { platform: string; color: string }) {
@@ -57,12 +39,6 @@ function PlatformBreakdownChart({ summary, locale }: { summary: ProfileTotalsSum
         <span className="dashSubTitle">
           {t('Followers by platform (Account Center sync)', '各平台粉丝分布（账号中心实采）')}
         </span>
-        <small className="dashChartHint">
-          {t(
-            'Daily stacked curve plots automatically once 2+ days of monitor history are collected.',
-            '采集满 2 天监测历史后将自动切换为 30 天堆叠走势图。'
-          )}
-        </small>
       </div>
       <div
         className="dashBreakdownChart"
@@ -104,258 +80,6 @@ function PlatformBreakdownChart({ summary, locale }: { summary: ProfileTotalsSum
   )
 }
 
-function StackedAreaChart({ audience, locale }: { audience: AudienceSeries; locale: Locale }) {
-  const uid = useId().replace(/:/g, '')
-  const days = audience.stackedDays
-  const layers = audience.stackedPlatforms
-  const hasChart = days.length >= 2 && layers.length >= 1
-
-  const w = 840
-  const h = 192
-  const padLeft = 44
-  const padRight = 54
-  const padTop = 24
-  const padBottom = 24
-  const innerW = w - padLeft - padRight
-  const innerH = h - padTop - padBottom
-
-  const maxTotal = hasChart ? Math.max(...days.map((d) => d.total), 1) : 100
-  const niceMax = Math.ceil((maxTotal * 1.15) / 10) * 10 || 100
-  const midVal = Math.round(niceMax / 2)
-
-  const xAt = (idx: number) =>
-    days.length <= 1 ? padLeft : padLeft + (idx / (days.length - 1)) * innerW
-  const yAt = (val: number) => padTop + innerH - (val / niceMax) * innerH
-
-  const polygons = useMemo(() => {
-    if (!hasChart) return []
-    const prevTop = new Array<number>(days.length).fill(0)
-    return layers.map((layer) => {
-      const nextTop = days.map((d, i) => prevTop[i] + (d.byPlatform[layer.platform] ?? 0))
-      const topCoords = nextTop.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`)
-      const bottomCoords = prevTop.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).reverse()
-      for (let i = 0; i < days.length; i++) prevTop[i] = nextTop[i]
-      return {
-        platform: layer.platform,
-        color: layer.color,
-        points: [...topCoords, ...bottomCoords].join(' ')
-      }
-    })
-  }, [hasChart, days, layers, niceMax])
-
-  const totalLineCoords = hasChart
-    ? days.map((d, i) => ({ x: xAt(i), y: yAt(d.total), total: d.total }))
-    : []
-  const totalPolyline = totalLineCoords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ')
-
-  const xTicks = useMemo(() => {
-    if (!hasChart) return []
-    const count = Math.min(7, days.length)
-    const out: Array<{ idx: number; label: string }> = []
-    for (let i = 0; i < count; i++) {
-      const idx = Math.round((i / Math.max(1, count - 1)) * (days.length - 1))
-      if (!out.some((x) => x.idx === idx)) out.push({ idx, label: days[idx].label })
-    }
-    return out
-  }, [hasChart, days])
-
-  const markers = useMemo(() => {
-    if (!hasChart) return []
-    const indexByDay = new Map(days.map((d, i) => [d.dayKey, i]))
-    return audience.releaseMarkers
-      .map((m) => {
-        const idx = indexByDay.get(m.dayKey)
-        if (idx === undefined) return null
-        return { x: xAt(idx), title: m.title }
-      })
-      .filter((x): x is { x: number; title: string } => x !== null)
-  }, [hasChart, days, audience.releaseMarkers])
-
-  return (
-    <div className="dashStackedWrap">
-      <div className="dashStackedHead">
-        <span className="dashSubTitle">
-          {t('30-day trend (stacked by platform)', '数据走势 · 近 30 天（各平台堆叠）')}
-        </span>
-        {layers.length > 0 && (
-          <div className="dashMiniLegend">
-            {layers.slice(0, 8).map((l) => (
-              <span key={l.platform} className="dashLegendDot">
-                <PlatformMark platform={l.platform} color={l.color} />
-                {platformDisplayName(l.platform, locale)}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="dashStackedChartBox">
-        <svg
-          className="dashStackedSvg"
-          viewBox={`0 0 ${w} ${h}`}
-          aria-label={t('30-day stacked platform trend', '近 30 天各平台堆叠走势')}
-        >
-          <defs>
-            {layers.map((l) => (
-              <linearGradient
-                key={l.platform}
-                id={`stack-${uid}-${l.platform}`}
-                x1="0"
-                y1="0"
-                x2="0"
-                y2="1"
-              >
-                <stop offset="0%" stopColor={l.color} stopOpacity="0.56" />
-                <stop offset="100%" stopColor={l.color} stopOpacity="0.18" />
-              </linearGradient>
-            ))}
-          </defs>
-
-          {[0, midVal, niceMax].map((tick) => {
-            const y = yAt(tick)
-            return (
-              <g key={tick}>
-                <line
-                  x1={padLeft}
-                  y1={y}
-                  x2={w - padRight}
-                  y2={y}
-                  stroke="var(--dsw-alias-border-l2)"
-                  strokeDasharray={tick === 0 ? undefined : '3 3'}
-                />
-                {hasChart && (
-                  <text x={padLeft - 8} y={y + 3} textAnchor="end" className="dashAxisLabel">
-                    {formatAxisNum(tick)}
-                  </text>
-                )}
-              </g>
-            )
-          })}
-
-          {markers.map((m, idx) => (
-            <g key={idx}>
-              <line
-                x1={m.x}
-                y1={padTop - 4}
-                x2={m.x}
-                y2={h - padBottom}
-                stroke="var(--dsw-alias-border-l3)"
-                strokeDasharray="2 3"
-              />
-              <text x={m.x} y={13} textAnchor="middle" className="dashMarkerLabel">
-                {m.title}
-              </text>
-            </g>
-          ))}
-
-          {polygons.map((poly) => (
-            <polygon
-              key={poly.platform}
-              points={poly.points}
-              fill={`url(#stack-${uid}-${poly.platform})`}
-            />
-          ))}
-
-          {hasChart && totalLineCoords.length >= 2 && (
-            <>
-              <polyline
-                fill="none"
-                stroke="var(--dsw-alias-state-success-label)"
-                strokeWidth="1.5"
-                strokeDasharray="2 2"
-                points={totalPolyline}
-              />
-              {totalLineCoords.map((pt, i) => (
-                <circle
-                  key={i}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r="2.4"
-                  fill="var(--dsw-alias-bg-layer-1)"
-                  stroke="var(--dsw-alias-state-success-label)"
-                  strokeWidth="1.4"
-                />
-              ))}
-              <text
-                x={w - padRight + 8}
-                y={totalLineCoords[totalLineCoords.length - 1].y + 4}
-                className="dashTotalCallout"
-              >
-                {totalLineCoords[totalLineCoords.length - 1].total.toLocaleString()}
-              </text>
-            </>
-          )}
-
-          {xTicks.map((tk) => (
-            <text key={tk.idx} x={xAt(tk.idx)} y={h - 6} textAnchor="middle" className="dashAxisLabel">
-              {tk.label}
-            </text>
-          ))}
-        </svg>
-
-        {!hasChart && (
-          <div className="dashStackedEmptyOverlay">
-            <small>
-              {t(
-                'Sync accounts or run DSphere monitors across 2+ days to plot the stacked platform trend.',
-                '同步账号资料或通过 DSphere 浏览器监测满 2 天后自动绘制平台汇总图表。'
-              )}
-            </small>
-            <button type="button" className="sm" onClick={() => go('monitors')}>
-              <Radar />
-              {t('Open monitors', '前往内容监测')}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function AccountSparkline({ values, color }: { values: number[]; color: string }) {
-  const gradId = useId().replace(/:/g, '')
-  const w = 160
-  const h = 48
-  if (values.length < 2) return null
-  const min = Math.min(...values)
-  const max = Math.max(...values)
-  const span = max - min || 1
-  const padX = 2
-  const padTop = 6
-  const padBot = 4
-  const coords = values.map((v, i) => {
-    const x = padX + (i / (values.length - 1)) * (w - padX * 2)
-    const y = h - padBot - ((v - min) / span) * (h - padTop - padBot)
-    return { x, y }
-  })
-  const line = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ')
-  const area = `${padX},${h} ${line} ${(w - padX).toFixed(1)},${h}`
-  return (
-    <svg
-      className="dashSparkSvg dashSparkCompact"
-      viewBox={`0 0 ${w} ${h}`}
-      preserveAspectRatio="none"
-      aria-label={t('Account metric trend', '账号指标走势')}
-    >
-      <defs>
-        <linearGradient id={`spark-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.22" />
-          <stop offset="100%" stopColor={color} stopOpacity="0.01" />
-        </linearGradient>
-      </defs>
-      <polygon points={area} fill={`url(#spark-${gradId})`} />
-      <polyline
-        fill="none"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        points={line}
-      />
-    </svg>
-  )
-}
-
 function publicIdLabel(platform: string) {
   if (platform === 'douyin') return t('Douyin ID', '抖音号')
   if (platform === 'weixin-official') return t('Weixin ID', '公众号 ID')
@@ -364,15 +88,16 @@ function publicIdLabel(platform: string) {
 }
 
 function PlatformAccountCard({
-  card,
+  account,
+  unreadComments,
   profile,
   locale
 }: {
-  card: AccountCardData
+  account: Account
+  unreadComments: number
   profile?: Output<'account.profileRefresh'>
   locale: Locale
 }) {
-  const { account } = card
   const details = profile?.details
   const name = details?.name
   const publicId = details?.publicId
@@ -417,12 +142,6 @@ function PlatformAccountCard({
         ))}
       </div>
 
-      {card.sparkline.length >= 2 && (
-        <div className="dashAccountSparkWrap compact">
-          <AccountSparkline values={card.sparkline} color={card.color} />
-        </div>
-      )}
-
       <div className="dashAccountCardFoot">
         {readAt ? (
           <span className="dashCardMeta">
@@ -431,21 +150,6 @@ function PlatformAccountCard({
               {readAt.toLocaleString(locale, { dateStyle: 'short', timeStyle: 'short' })}
             </time>
           </span>
-        ) : card.deltaToday !== null || card.delta7d !== null ? (
-          <div className="dashAccountDeltas">
-            {card.deltaToday !== null && (
-              <span className={'dashDeltaPill ' + (card.deltaToday >= 0 ? 'up' : 'down')}>
-                {t('Today', '今日')} {formatDelta(card.deltaToday)}
-              </span>
-            )}
-            {card.delta7d !== null && (
-              <span className={'dashDeltaPill ' + (card.delta7d >= 0 ? 'up' : 'down')}>
-                {t('7d', '7天')} {formatDelta(card.delta7d)}
-              </span>
-            )}
-          </div>
-        ) : card.hasError ? (
-          <span className="dashDeltaPill warn">{t('Refresh paused', '采集受阻')}</span>
         ) : sessionWarn ? (
           <span className="dashDeltaPill warn">{t('Sign-in needed', '需登录验证')}</span>
         ) : (
@@ -455,9 +159,9 @@ function PlatformAccountCard({
               : t('Local · unbound', '本地账号 · 未绑定')}
           </span>
         )}
-        {card.unreadComments > 0 && (
+        {unreadComments > 0 && (
           <span className="dashDeltaPill warn">
-            {card.unreadComments} {t('unread', '未读')}
+            {unreadComments} {t('unread', '未读')}
           </span>
         )}
       </div>
@@ -501,18 +205,7 @@ export function Dashboard() {
     return () => window.clearInterval(timer)
   }, [])
 
-  const nowMs = nowDate.getTime()
   const accounts = data?.accounts ?? []
-
-  const audience = useMemo(
-    () => buildAudienceSeries(accounts, summary.watches, summary.jobs, nowMs),
-    [accounts, summary.watches, summary.jobs, nowMs]
-  )
-
-  const accountCards = useMemo(
-    () => buildAccountCards(accounts, summary.watches, summary.jobs, nowMs),
-    [accounts, summary.watches, summary.jobs, nowMs]
-  )
 
   const profileSummary = useMemo(
     () => buildProfileSummary(accounts, summary.profiles),
@@ -528,43 +221,32 @@ export function Dashboard() {
     return map
   }, [accounts, summary.profiles])
 
-  const useWatchHero = audience.total !== null
-  const heroTotal = useWatchHero ? audience.total : profileSummary.totalFollowers
-  const showBreakdownChart =
-    audience.stackedDays.length < 2 &&
-    profileSummary.bars.some((b) => b.followers !== null && b.followers > 0)
-
-  const distributionSlices = useMemo(() => {
-    if (useWatchHero) {
-      return audience.slices.map((s) => ({
-        platform: s.platform,
-        color: s.color,
-        value: s.value,
-        sharePct: s.sharePct
-      }))
+  const heroTotal = profileSummary.totalFollowers
+  const distributionSlices = profileSummary.bars.map(({ platform, color, followers }) => ({
+    platform,
+    color,
+    value: followers,
+    sharePct:
+      followers !== null && heroTotal !== null && heroTotal > 0
+        ? Number(((followers / heroTotal) * 100).toFixed(1))
+        : null
+  }))
+  const unreadByAccount = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const { kind, account, comments } of summary.watches) {
+      if (kind !== 'post') continue
+      const unread = comments.filter((comment) => !comment.seen).length
+      counts.set(account, (counts.get(account) ?? 0) + unread)
     }
-    return profileSummary.bars.map((b) => ({
-      platform: b.platform,
-      color: b.color,
-      value: b.followers,
-      sharePct:
-        b.followers !== null && profileSummary.totalFollowers && profileSummary.totalFollowers > 0
-          ? Number(((b.followers / profileSummary.totalFollowers) * 100).toFixed(1))
-          : null
-    }))
-  }, [useWatchHero, audience.slices, profileSummary])
-
-  const distributionTotal = useWatchHero ? audience.total : profileSummary.totalFollowers
+    return counts
+  }, [summary.watches])
 
   const browserOnline = !!browser?.instances.length
   const installedOffline = !browserOnline && browser?.installation === 'detected'
   const binding = data?.automationBinding ?? null
   const signedInCount = accounts.filter((a) => a.sessionStatus === 'signed-in').length
   const verifiedAny = accounts.some((a) => a.sessionStatus && a.sessionStatus !== 'unchecked')
-  const unreadTotal = summary.watches.reduce(
-    (sum, w) => sum + w.comments.filter((c) => !c.seen).length,
-    0
-  )
+  const unreadTotal = accounts.reduce((sum, account) => sum + (unreadByAccount.get(account.id) ?? 0), 0)
   const attentionJobCount = summary.jobs.filter((j) =>
     ['needs_user', 'uncertain', 'blocked'].includes(j.state)
   ).length
@@ -579,10 +261,7 @@ export function Dashboard() {
           <div className="dashTitleBlock">
             <h1>{t('Operations Dashboard', '社交账号总览')}</h1>
             <small className="dashSubtitle">
-              {t(
-                'Overall social account status & SQLite monitoring',
-                '全平台社交账号状态与实采数据监控'
-              )}
+              {t('Account status and growth', '各平台账号状态与增长趋势')}
             </small>
           </div>
 
@@ -684,19 +363,15 @@ export function Dashboard() {
         <article className="dashCard dashAudienceCard">
           <div className="dashCardHead">
             <div className="dashAudienceHeadLeft">
-              <h2>{t('Platform Reach & Account Overview', '全平台声量与账号总览')}</h2>
+              <h2>{t('Account overview', '账号概览')}</h2>
               <small>
                 {t(
-                  `${accounts.length} accounts across ${audience.platformCount} platforms · ${profileSummary.syncedAccounts} synced · SQLite`,
-                  `${audience.platformCount} 个平台 · ${accounts.length} 个账号 · 已同步 ${profileSummary.syncedAccounts} 个 · SQLite`
+                  `${accounts.length} accounts across ${profileSummary.bars.length} platforms · ${profileSummary.syncedAccounts} synced · SQLite`,
+                  `${profileSummary.bars.length} 个平台 · ${accounts.length} 个账号 · 已同步 ${profileSummary.syncedAccounts} 个 · SQLite`
                 )}
               </small>
             </div>
             <div className="dashQuickMetrics">
-              <button type="button" className="dashMiniStat" onClick={() => go('monitors')}>
-                <small>{t('Monitors', '监测项')}</small>
-                <b>{summary.watches.length}</b>
-              </button>
               <button type="button" className="dashMiniStat" onClick={() => go('inbox')}>
                 <small>{t('Unread', '未读评论')}</small>
                 <b>{unreadTotal}</b>
@@ -715,32 +390,7 @@ export function Dashboard() {
               {heroTotal !== null ? heroTotal.toLocaleString() : '—'}
             </strong>
             <div className="dashHeroDeltas">
-              {useWatchHero ? (
-                <>
-                  {audience.deltaToday !== null && (
-                    <span className={'dashDeltaPill ' + (audience.deltaToday >= 0 ? 'up' : 'down')}>
-                      {t('Today', '今日')} {formatDelta(audience.deltaToday)}
-                    </span>
-                  )}
-                  {audience.delta7d !== null && (
-                    <span className={'dashDeltaPill ' + (audience.delta7d >= 0 ? 'up' : 'down')}>
-                      {t('7d', '近 7 天')} {formatDelta(audience.delta7d)}
-                    </span>
-                  )}
-                  {audience.delta30d !== null && (
-                    <span className={'dashDeltaPill ' + (audience.delta30d >= 0 ? 'up' : 'down')}>
-                      {t('30d', '近 30 天')} {formatDelta(audience.delta30d)}
-                    </span>
-                  )}
-                  {audience.deltaToday === null &&
-                    audience.delta7d === null &&
-                    audience.delta30d === null && (
-                      <span className="dashDeltaPill muted">
-                        {t('Baseline building', '等待次日对比基线')}
-                      </span>
-                    )}
-                </>
-              ) : profileSummary.syncedAccounts > 0 ? (
+              {profileSummary.syncedAccounts > 0 ? (
                 <>
                   <span className="dashDeltaPill up">{t('Total followers', '全平台粉丝')}</span>
                   {profileSummary.totalLikes !== null && (
@@ -756,32 +406,23 @@ export function Dashboard() {
                 </>
               ) : (
                 <span className="dashDeltaPill muted">
-                  {t('Awaiting first sample', '等待首次同步或监测采集')}
+                  {t('Awaiting first profile sync', '等待首次同步账号资料')}
                 </span>
               )}
             </div>
           </div>
 
           {/* Horizontal Multi-Platform Share Bar */}
-          {distributionSlices.length > 0 && (
+          {heroTotal !== null && heroTotal > 0 && (
             <>
               <div className="dashDistBar" aria-hidden>
-                {distributionSlices.map((s) => {
-                  const pct =
-                    distributionTotal && distributionTotal > 0 && s.value !== null
-                      ? Math.max(3, (s.value / distributionTotal) * 100)
-                      : 100 / distributionSlices.length
-                  return (
-                    <span
-                      key={s.platform}
-                      style={{
-                        width: `${pct}%`,
-                        background: s.value !== null ? s.color : 'var(--dsw-alias-border-l2)'
-                      }}
-                      title={`${platformDisplayName(s.platform, locale)}: ${s.value !== null ? s.value.toLocaleString() : '—'}`}
-                    />
-                  )
-                })}
+                {distributionSlices.map(
+                  (s) =>
+                    s.value !== null &&
+                    s.value > 0 && (
+                      <span key={s.platform} style={{ flex: s.value, background: s.color }} />
+                    )
+                )}
               </div>
 
               <div className="dashDistLegend">
@@ -797,17 +438,12 @@ export function Dashboard() {
             </>
           )}
 
-          {/* Top-level summary chart: 30-day stacked area OR platform breakdown bar chart */}
-          {showBreakdownChart ? (
-            <PlatformBreakdownChart summary={profileSummary} locale={locale} />
-          ) : (
-            <StackedAreaChart audience={audience} locale={locale} />
-          )}
+          {heroTotal !== null && <PlatformBreakdownChart summary={profileSummary} locale={locale} />}
 
           <small className="dashCardFootNote">
             {t(
-              'All numbers are read directly from SQLite samples captured via DSphere Browser. Missing observations show —.',
-              '数据全部读取自 DSphere 浏览器采集并落盘 SQLite 的实测样本；未采集项显示 —。'
+              'Account totals use the latest confirmed profile for each account. Missing values appear as —.',
+              '账号汇总采用各账号最近一次已确认的同步资料。缺失值显示为 —。'
             )}
           </small>
         </article>
@@ -825,11 +461,12 @@ export function Dashboard() {
         <div className="dashAccountSection">
           {accounts.length > 0 ? (
             <div className="dashAccountGrid">
-              {accountCards.map((card) => (
+              {accounts.map((account) => (
                 <PlatformAccountCard
-                  key={card.account.id}
-                  card={card}
-                  profile={profileByAccount.get(card.account.id)}
+                  key={account.id}
+                  account={account}
+                  unreadComments={unreadByAccount.get(account.id) ?? 0}
+                  profile={profileByAccount.get(account.id)}
                   locale={locale}
                 />
               ))}

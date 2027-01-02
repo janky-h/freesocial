@@ -778,7 +778,7 @@ export function buildAccountCards(
 }
 
 export type InsightTone = 'warn' | 'reach' | 'publish' | 'engage' | 'inbox' | 'info'
-export type InsightTarget = 'queue' | 'monitors' | 'inbox' | 'accounts' | 'content' | 'browser'
+export type InsightTarget = 'queue' | 'schedule' | 'inbox' | 'accounts' | 'content' | 'browser'
 
 export type InsightItem = {
   id: string
@@ -860,7 +860,7 @@ export function buildInsights(params: {
       text: zh
         ? `最近一次采集受阻，当前展示 SQLite 中上次保存的样本。`
         : `hit a scraping issue; showing last saved SQLite samples.`,
-      target: 'monitors'
+      target: 'schedule'
     })
   }
 
@@ -880,7 +880,7 @@ export function buildInsights(params: {
         : topSlice.sharePct !== null
           ? `accounts for ${topSlice.sharePct}% of total observed reach (${audience.total?.toLocaleString()}).`
           : `leads observed reach across monitored accounts.`,
-      target: 'monitors'
+      target: 'accounts'
     })
   }
 
@@ -910,8 +910,8 @@ export function buildInsights(params: {
           ? `${latestRelease.publishedCount}/${latestRelease.totalTargets} 平台已发布`
           : `${latestRelease.publishedCount}/${latestRelease.totalTargets} published`,
         text: zh
-          ? `最近一期「${latestRelease.title.slice(0, 16)}」，${activeJobs.length > 0 ? `当前有 ${activeJobs.length} 条任务执行中。` : '可在内容监测中跟踪后续数据。'}`
-          : `for "${latestRelease.title.slice(0, 22)}". ${activeJobs.length > 0 ? `${activeJobs.length} live right now.` : 'Add a monitor to track metrics.'}`,
+          ? `最近一期「${latestRelease.title.slice(0, 16)}」，${activeJobs.length > 0 ? `当前有 ${activeJobs.length} 条任务执行中。` : '可在发布队列中查看发布详情。'}`
+          : `for "${latestRelease.title.slice(0, 22)}". ${activeJobs.length > 0 ? `${activeJobs.length} live right now.` : 'View delivery details in Publish Queue.'}`,
         target: 'queue'
       })
     }
@@ -937,7 +937,7 @@ export function buildInsights(params: {
         : worst && worst.account.id !== best.account.id
           ? `leads engagement rate; lowest is ${platformDisplayName(worst.account.platform, locale)} at ${worst.engagementRate}%.`
           : `leads observed engagement rate.`,
-      target: 'monitors'
+      target: 'accounts'
     })
   }
 
@@ -982,11 +982,11 @@ export function buildInsights(params: {
       text: zh
         ? watches.length > 0
           ? `已配置 ${watches.length} 个监测项，数据均通过 DSphere 浏览器实采并落盘 SQLite。`
-          : '尚未添加监测项，前往内容监测可开始自动记录各平台播放、点赞与评论走势。'
+          : '在账号中心同步资料即可查看账号增长趋势。'
         : watches.length > 0
           ? `${watches.length} active monitors persisting real DSphere observations to SQLite.`
-          : 'Add a monitor to start recording platform views, likes, and comments in SQLite.',
-      target: watches.length > 0 ? 'accounts' : 'monitors'
+          : 'Sync a profile in Account Center to track account growth.',
+      target: 'accounts'
     })
   }
 

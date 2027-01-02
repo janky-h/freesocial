@@ -4,6 +4,10 @@
 
 [Development diagnostics](development-tracing.md) cover startup, dispatch, queue waits, publication steps, DSphere calls and model requests in unpackaged builds. Trace files stay in the local application profile.
 
+**Desktop · [Monitoring navigation](product.md#desktop-navigation--11).** The standalone Monitors route and its shortcuts are hidden. The [dashboard](product.md#desktop-dashboard--12) omits monitor counters, activity charts and prompts. Confirmed profiles supply the platform totals and account growth. Saved post comments still contribute to the inbox count. Comments Inbox and both READMEs no longer direct users to the hidden screen. This UI change leaves existing schedules, stored history and collection behavior untouched.
+
+`pnpm build`, `pnpm lint` and `git diff --check` passed. The updated renderer fixture compiled. Automated execution remains paused and the running app has not been restarted.
+
 **Dashboard · [Account growth](data.md#dashboard-account-growth--10).** Four linked profile charts use the existing SQLite daily history query for the selected account. The default is 30 local days with 7 and 90 day options. Hover or use the arrow keys to compare dates. Counts preserve source units, missing observations leave gaps and the delta compares the inspected reading with the first available reading for that metric in range. No schema or collection changes.
 
 `pnpm build`, `pnpm lint` and `git diff --check` passed. New calculation and renderer fixtures compiled. Automated test execution remains paused at the owner's request. The desktop view has not been visually verified.

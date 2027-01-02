@@ -4069,14 +4069,12 @@ body[data-ds-dark-theme] .dashCoverFrame {
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }
-.dashDistItem .mark,
-.dashLegendDot .mark {
+.dashDistItem .mark {
   width: 13px;
   height: 13px;
   flex: none;
 }
-.dashDistItem i,
-.dashLegendDot i {
+.dashDistItem i {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -4108,57 +4106,6 @@ body[data-ds-dark-theme] .dashCoverFrame {
   font-size: 12px;
   font-weight: 550;
   color: var(--dsw-alias-label-secondary);
-}
-.dashMiniLegend {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.dashLegendDot {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  color: var(--dsw-alias-label-tertiary);
-}
-.dashStackedChartBox {
-  position: relative;
-  flex: 1;
-  min-height: 168px;
-  display: flex;
-  align-items: center;
-}
-.dashStackedSvg {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-.dashAxisLabel {
-  font-size: 9.5px;
-  fill: var(--dsw-alias-label-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.dashMarkerLabel {
-  font-size: 9px;
-  fill: var(--dsw-alias-label-tertiary);
-}
-.dashTotalCallout {
-  font-size: 10px;
-  font-weight: 600;
-  fill: var(--dsw-alias-label-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.dashStackedEmptyOverlay {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  text-align: center;
-  padding: 16px;
 }
 .dashCardFootNote {
   margin-top: 8px;
@@ -4241,10 +4188,6 @@ body[data-ds-dark-theme] .dashCoverFrame {
 }
 
 /* Top-level Platform Breakdown Chart */
-.dashChartHint {
-  font-size: 11px;
-  color: var(--dsw-alias-label-tertiary);
-}
 .dashBreakdownChart {
   display: flex;
   flex-direction: column;
@@ -4413,14 +4356,6 @@ body[data-ds-dark-theme] .dashCoverFrame {
   color: var(--dsw-alias-label-primary);
   font-variant-numeric: tabular-nums;
 }
-.dashAccountSparkWrap.compact {
-  min-height: 44px;
-  flex: none;
-  padding: 0;
-}
-.dashSparkSvg.dashSparkCompact {
-  height: 44px;
-}
 .dashAccountCardFoot {
   display: flex;
   align-items: center;
@@ -4454,26 +4389,6 @@ body[data-ds-dark-theme] .dashCoverFrame {
   letter-spacing: -0.02em;
   color: var(--dsw-alias-label-primary);
   font-variant-numeric: tabular-nums;
-}
-.dashAccountDeltas {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-height: 20px;
-}
-.dashAccountSparkWrap {
-  flex: 1;
-  min-height: 68px;
-  display: flex;
-  align-items: flex-end;
-  padding: 4px 0;
-}
-.dashSparkSvg,
-.dashSparkEmpty,
-.dashSparkEmpty svg {
-  width: 100%;
-  height: 70px;
-  display: block;
 }
 .dashAccountFoot {
   display: grid;

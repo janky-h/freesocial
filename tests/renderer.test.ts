@@ -228,7 +228,7 @@ test('queue drawer selects markdown from content library, opens native picker, a
   assert(q('dialog[open] button[role="combobox"][aria-label="待发内容"]'))
   assert.deepEqual(actions(), ['取消', '通过 DSphere 立即发布…'])
 })
-test('operations-first UI omits saved payloads, binds DSphere accounts, configures tray and monitors', async (t) => {
+test('operations-first UI omits saved payloads, binds DSphere accounts, configures tray and trends', async (t) => {
   const { doc, q, ready, enter, click, f } = await desktop(t, async (f) => {
     const brand = (await f.call('workspace.create', { name: 'Media' })).active
     await f.call('brief.save', {
@@ -327,14 +327,18 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   assert(q('.accountRow'))
 
   await click('Trends')
-  await click('Watch trends')
-  assert(doc.body.textContent?.includes('Monitoring engine'))
-  await click('Cancel')
+  assert(doc.body.textContent?.includes('https://www.douyin.com/hot'))
+  assert.equal(doc.querySelector('[aria-label="Filter by account"]'), null)
 
-  await click('Monitors')
-  await click('Monitor post')
-  assert(doc.body.textContent?.includes('Exact post URL'))
-  await click('Cancel')
+  await click('Dashboard')
+  assert.doesNotMatch(q('.sidebar').textContent!, /Monitors/)
+  assert.doesNotMatch(q('.dashView').textContent!, /monitor|Trend sources/i)
+  const inbox = q('.dashQuickMetrics .dashMiniStat')
+  assert.equal(inbox.querySelector('small')?.textContent, 'Unread')
+  inbox.click()
+  await ready()
+  assert.equal(q('main h1').textContent, 'Comments Inbox')
+  assert.doesNotMatch(doc.body.textContent!, /in Monitors/)
 
   await click('Schedule')
   assert(!doc.body.textContent?.includes('Background System Tray Mode'))
@@ -366,6 +370,9 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   await click('Settings')
   await click('简体中文')
   assert(doc.body.textContent?.includes('账号管理'))
+  assert.doesNotMatch(q('.sidebar').textContent!, /内容监测/)
+  assert.match(q('.sidebar').textContent!, /趋势监测/)
+  assert.match(q('.sidebar').textContent!, /评论收件箱/)
   f.restart()
   const data = await f.call('workspace.list', {})
   assert.equal(data.locale, 'zh-CN')
@@ -374,55 +381,28 @@ test('operations-first UI omits saved payloads, binds DSphere accounts, configur
   assert.equal(data.drafts[0].body, 'Quiet water. 安静的海面。')
 })
 
-test('desktop source selection switches from approved discovery to manual handoff without carrying consent', async (t) => {
+test('platform-level Trends switches built-in platform feeds without requiring accounts', async (t) => {
   const { doc, q, click, ready } = await desktop(t, async (f) => {
-    const brand = (await f.call('workspace.create', { name: 'Media' })).active
-    const remote = {
-      accountId: 'portal',
-      appId: 'app',
-      appName: 'Douyin',
-      accountName: 'Studio Bay',
-      enabled: true,
-      allowedActions: ['get', 'open']
-    }
-    f.ports.work = async () => ({ account: remote, remark: '' })
-    await f.call('work.import', {
-      brand,
-      instance: 'browser',
-      handle: 'bay',
-      accountId: 'portal',
-      accountName: 'Studio Bay',
-      appId: 'app'
-    })
-    await f.call('account.add', { brand, platform: 'linkedin', label: 'Hand off', handle: 'bay' })
+    await f.call('workspace.create', { name: 'Media' })
   })
   await click('Trends')
-  await click('Watch trends')
-  const choose = async (label: string) => {
-    q('dialog[open] button[role="combobox"][aria-label="Connected DSphere account"]').click()
-    await ready()
-    const option = Array.from(doc.querySelectorAll('dialog[open] [role="option"]')).find((b) =>
-      b.textContent?.includes(label)
-    ) as HTMLButtonElement
-    assert(option, label)
-    option.click()
-    await ready()
-  }
-  await choose('Studio Bay')
-  assert.equal(
-    (q('dialog[open] input[type=url]') as HTMLInputElement).value,
-    'https://www.douyin.com/hot'
+  assert(doc.body.textContent?.includes('https://www.douyin.com/hot'))
+  assert.equal(doc.querySelector('[aria-label="Filter by account"]'), null)
+  const linkedinTab = Array.from(doc.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) =>
+    b.textContent?.includes('LinkedIn')
   )
-  q('dialog[open] input[type=checkbox]').click()
+  assert(linkedinTab, 'LinkedIn platform tab')
+  linkedinTab.click()
   await ready()
-  await choose('Hand off')
-  assert(!doc.body.textContent?.includes('Approve and read'))
-  assert.equal(
-    (q('dialog[open] input[readonly]') as HTMLInputElement).value,
-    'https://www.linkedin.com/news/'
+  assert(doc.body.textContent?.includes('https://www.linkedin.com/news/'))
+  const weiboTab = Array.from(doc.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((b) =>
+    b.textContent?.includes('Weibo')
   )
-  await choose('Studio Bay')
-  assert.equal((q('dialog[open] input[type=checkbox]') as HTMLInputElement).checked, false)
+  assert(weiboTab, 'Weibo platform tab')
+  weiboTab.click()
+  await ready()
+  assert(doc.body.textContent?.includes('https://s.weibo.com/top/summary'))
+  assert(q('.trendsAutoControls select'))
 })
 
 test('browser setup automatically shows installation guidance only when missing and offers launch when offline', async (t) => {
@@ -943,7 +923,7 @@ test('Operations Dashboard renders overall account status overview and per-accou
   assert.equal(doc.querySelector('.dashInsightsCard'), null)
   assert.equal(doc.querySelector('.dashSavedProfile'), null)
   assert(doc.querySelector('.dashAudienceCard'))
-  assert.match(q('.dashAudienceCard').textContent!, /Platform Reach & Account Overview/)
+  assert.match(q('.dashAudienceCard').textContent!, /Account overview/)
   const accountCards = doc.querySelectorAll('.dashAccountCard')
   assert.equal(accountCards.length, 2)
   assert.match(doc.querySelector('.dashAccountGrid')!.textContent!, /Studio XHS/)
@@ -974,7 +954,25 @@ test('Dashboard shows reviewed profile metrics inside each account card with a t
       VALUES(?,?,'profile','desk','','dsphere-agent','https://www.douyin.com/user/self?from_tab_name=main','r1',?,?,1)`
       )
       .run(brand, id, Date.now(), JSON.stringify(details))
+    // Even two days of post history must not replace confirmed account totals.
+    const db = f.app.state.db
+    db.prepare(
+      `INSERT INTO watches(id,brand,kind,url,account,binding,engine,identity)
+      VALUES('saved-post',?,'post','https://example.com/post',?,'desk','local','sample')`
+    ).run(brand, id)
+    const sample =
+      db.prepare(`INSERT INTO samples(id,watch,at,source,url,revision,instance,engine,metrics,items,partial)
+      VALUES(?,'saved-post',?,'dsphere-agent','https://example.com/post','r1','desk','local',?,'[]',0)`)
+    sample.run('older', Date.now() - 172800000, JSON.stringify({ views: 500 }))
+    sample.run('latest', Date.now(), JSON.stringify({ views: 900 }))
+    db.prepare(
+      `INSERT INTO comments(watch,key,author,body,posted,firstSeen)
+      VALUES('saved-post','comment','Reader','Sample','today',?)`
+    ).run(Date.now())
   })
+  assert.doesNotMatch(q('.dashView').textContent!, /monitor|Trend sources/i)
+  assert.equal(doc.querySelector('.dashStackedSvg, .dashAccountSparkWrap'), null)
+  assert.equal(q('.dashQuickMetrics .dashMiniStat b').textContent, '1')
   // No top-level per-account table rows; top card displays the aggregate chart
   assert.equal(doc.querySelector('.dashSavedProfile'), null)
   assert.equal(q('.dashHeroStat').textContent, '32,000')
@@ -997,6 +995,7 @@ test('Dashboard shows reviewed profile metrics inside each account card with a t
   await click('简体中文')
   await click('控制台')
   assert.match(q('.dashAccountCard').textContent!, /粉丝/)
+  assert.doesNotMatch(q('.dashView').textContent!, /监测|趋势来源|监控/)
   checkDashboardIdentity(q('.dashAccountCard'), 'zh-CN')
 })
 

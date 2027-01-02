@@ -41,9 +41,11 @@ export class Scheduler {
          UNION
          SELECT DISTINCT brand FROM watches WHERE due<=? AND interval>0
          UNION
-         SELECT DISTINCT brand FROM account_sync_schedules WHERE due<=?`
+         SELECT DISTINCT brand FROM account_sync_schedules WHERE due<=?
+         UNION
+         SELECT DISTINCT brand FROM platform_trends WHERE enabled=1 AND interval_minutes>0 AND due<=?`
       )
-      .all(now, now, now) as Array<{ brand: string }>
+      .all(now, now, now, now) as Array<{ brand: string }>
     return rows.map((r) => String(r.brand))
   }
 

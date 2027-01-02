@@ -1,7 +1,8 @@
 import { checkBrowser, browserLabel } from './browser'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Drawer } from './Drawer'
-import { Monitors, Inbox, ScheduleView } from './Social'
+import { Inbox, ScheduleView } from './Social'
+import { Trends } from './Trends'
 import { AppSettings, useAppearance } from './AppSettings'
 import { Dashboard } from './Dashboard'
 import { ContentLibrary } from './Content'
@@ -10,7 +11,6 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   CalendarDays,
-  ChartColumn,
   CheckCircle2,
   ChevronDown,
   FileText,
@@ -49,6 +49,7 @@ import appLogo from './freesocial-logo.png'
 import './style.css'
 import './drawer.css'
 import './confirmDialog.css'
+import './trends.css'
 import type { Event } from '../../shared/types'
 
 function handleEvent(e: Event) {
@@ -180,7 +181,6 @@ function App() {
     content: [t('Content', '内容库'), FileText],
     queue: [t('Publish Queue', '发布队列'), Send],
     schedule: [t('Schedule', '调度计划'), CalendarDays],
-    monitors: [t('Monitors', '内容监测'), ChartColumn],
     trends: [t('Trends', '趋势监测'), TrendingUp],
     inbox: [t('Comments Inbox', '评论收件箱'), MessageSquare],
     accounts: [t('Accounts', '账号管理'), Users],
@@ -226,7 +226,7 @@ function App() {
           </nav>
           <nav>
             <small>{t('Monitoring', '数据监测')}</small>
-            {(['monitors', 'trends', 'inbox'] as Page[]).map(tab)}
+            {(['trends', 'inbox'] as Page[]).map(tab)}
           </nav>
           <nav>
             <small>{t('Configuration', '配置')}</small>
@@ -271,8 +271,8 @@ function App() {
           <PublishQueue key={data.active} />
         ) : page === 'schedule' ? (
           <ScheduleView />
-        ) : page === 'monitors' || page === 'trends' ? (
-          <Monitors key={page + data.active} trend={page === 'trends'} />
+        ) : page === 'trends' ? (
+          <Trends key={data.active} />
         ) : page === 'inbox' ? (
           <Inbox key={data.active} />
         ) : page === 'accounts' ? (

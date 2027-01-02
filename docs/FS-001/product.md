@@ -233,3 +233,11 @@ Each row is both a requirement and its acceptance test. P0 is required for the f
 | 26 P0 · Operator connects DSphere | Missing browser, failed discovery, disconnected browser and two online instances | Follow setup, recheck and choose the correct instance | Failures stay distinct. Only an explicitly selected instance can be bound. | Connector fixtures and both OS installation walkthroughs |
 
 **Operational defaults for validation**   On a defined reference laptop with 10,000 local variants, target cold usable Today within 3 seconds p95 and saved variant switch within 250 ms p95 over 30 trials. Confirm hardware at pilot setup. Autosave after 500 ms idle and flush on navigation. Persist drafts and owned assets until explicit deletion. Block deletion of referenced versions until dependencies are resolved. Export a portable campaign folder with UTF-8 text, optional Markdown/HTML, media, subtitles, rights notes, manifest and per-account checklist. No keys, browser data or pending authorizations in exports. Retention, rollout and outstanding product decisions are in the [design](architecture.md) and [plan](delivery.md).
+
+## Desktop navigation · 1.1
+
+Hide the standalone Monitors page. The Monitoring group keeps Trends and Comments Inbox. Neither the dashboard nor inbox should offer navigation or instructions for a hidden page in either language. The desktop renderer owns this presentation change. Existing recurring tasks, SQLite history, trend tracking and comment collection remain intact.
+
+## Desktop dashboard · 1.2
+
+Show account totals, platform distribution and growth from confirmed Account Center profiles only. Remove the monitoring counter, monitor instructions and post activity charts, even when historical post readings exist. Preserve the inbox unread count and publishing status. The renderer owns this display change. Keep saved records, schedules and other pages intact.

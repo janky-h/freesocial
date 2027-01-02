@@ -6,7 +6,6 @@ export type Page =
   | 'content'
   | 'queue'
   | 'schedule'
-  | 'monitors'
   | 'trends'
   | 'inbox'
   | 'accounts'

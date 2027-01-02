@@ -50,10 +50,6 @@ Choose public publishing or a supported platform draft, select the engine, and r
 
 Open **Dashboard → Account growth** and select an account to compare followers, following, likes received and posts over 7, 30 or 90 days. Hover over a chart or focus it and use the arrow keys to inspect the same day across all four charts. Each day uses the last confirmed profile sync saved locally. Gaps mean a reading was unavailable.
 
-Open **Monitors** to track a post by URL or discover posts for a connected account. Select a saved sample to compare counts over time. A failed read pauses the schedule and keeps the previous samples in SQLite.
-
-![Post monitors showing metric changes, a likes alert and unread comments](docs/FS-001/desktop/0.6/monitors.png)
-
 - [Trends](docs/FS-001/desktop/0.6/trends.png) shows ranked topics. Choose **Queue post** beside a topic to start a post with its source.
 - [Comments Inbox](docs/FS-001/desktop/0.6/inbox.png) groups comments from monitored posts. Read the original comment and review a reply before approving it.
 
@@ -69,7 +65,7 @@ Open **Monitors** to track a post by URL or discover posts for a connected accou
 | Weixin Official Accounts | Title, body and one JPEG or PNG cover | Visible console topics and a public article link |
 | X and LinkedIn | Manual export and copyable destination | Manual checks in DSphere Browser |
 
-Use the automated profiles only with permission for the specific site and activity. Each requires a recognized account, page and controls. The app stops if it cannot verify them. A verified publication creates a post monitor. Select **Refresh** to collect the first sample. Abbreviated counts are shown as written and excluded from numerical changes and alerts. Discovery pages require a visible trends list. A general feed is insufficient.
+Use the automated profiles only with permission for the specific site and activity. Each requires a recognized account, page and controls. The app stops if it cannot verify them. A verified publication creates a post monitor. Abbreviated counts are shown as written and excluded from numerical changes and alerts. Discovery pages require a visible trends list. A general feed is insufficient.
 
 The existing mastodon.social and bsky.app profiles remain available. The 60-platform directory includes services without automation. Verification used a local model and real DSphere Browser on disposable pages with simulated Work accounts. Live platform compatibility is unconfirmed.
 

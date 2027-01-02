@@ -91,6 +91,36 @@ CREATE TRIGGER IF NOT EXISTS invalidate_unlinked_session AFTER DELETE ON work_li
 BEGIN DELETE FROM account_sessions WHERE brand=OLD.brand AND id=OLD.id; END;
 `
 
+export const platformTrendSchema = `
+CREATE TABLE IF NOT EXISTS platform_trends (
+  brand TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  platform TEXT NOT NULL,
+  url TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  interval_minutes INTEGER NOT NULL DEFAULT 60,
+  due INTEGER,
+  last_attempt INTEGER,
+  error TEXT,
+  PRIMARY KEY (brand, platform)
+) STRICT;
+CREATE INDEX IF NOT EXISTS platform_trends_due ON platform_trends(enabled, due, brand);
+CREATE TABLE IF NOT EXISTS platform_trend_samples (
+  id TEXT PRIMARY KEY,
+  brand TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK(source='dsphere-agent'),
+  url TEXT NOT NULL,
+  revision TEXT NOT NULL,
+  instance TEXT NOT NULL,
+  items TEXT NOT NULL,
+  partial INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY (brand, platform) REFERENCES platform_trends(brand, platform) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX IF NOT EXISTS platform_trend_samples_lookup
+  ON platform_trend_samples(brand, platform, at DESC);
+`
+
 // Keep the calendar beside the immutable source rows. Older clients can still write
 // the original tables, and the triggers stamp the day in the same transaction.
 export function ensureDailyHistory(db: import('node:sqlite').DatabaseSync) {

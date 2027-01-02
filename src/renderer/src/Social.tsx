@@ -1102,8 +1102,8 @@ export function Inbox() {
             </h2>
             <p>
               {t(
-                'Refresh a post monitor in Monitors to pull new comments into SQLite.',
-                '在“内容监测”中刷新已发布内容即可拉取评论到收件箱。'
+                'New comments appear here after a monitored post syncs.',
+                '已监测的作品同步后，新评论将显示在这里。'
               )}
             </p>
           </div>
